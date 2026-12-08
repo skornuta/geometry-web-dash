@@ -225,7 +225,7 @@ export interface SimState {
 
 /** one thing the sim did that the scene may want to draw */
 export interface SimEffect {
-  kind: "orb" | "coin" | "collect";
+  kind: "orb" | "coin" | "collect" | "pad";
   /** Player slot, including events raised synchronously by simPress. */
   player: 0 | 1;
   /** Index into level.objects (not the interactive index). */
@@ -1261,6 +1261,7 @@ function stepCore(
       activatePad(it.id, player);
       spendPad(s, it);
       note(s, `pad ${it.id}`);
+      root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
     }
     touchedPadEarly = true;
     padsFired.add(it.index);
@@ -1824,6 +1825,7 @@ function stepCore(
         // (two gravity flips) or re-launches from the wrong place.
         if (!padsFired.has(it.index) && !was && !(it.id === 67 && touchedPad) && !padSpent(s, it)) {
           activatePad(it.id, player);
+          root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           spendPad(s, it);
           note(s, `pad ${it.id}`);
         }
@@ -1912,6 +1914,7 @@ function stepCore(
         nowTouching.add(o.index);
         activatePad(o.id, player);
         spendPad(s, o);
+        root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: o.obj, id: o.id, index: o.index, ...toWorld(player, o.x, o.y) });
         note(s, `pad ${o.id} at teleport exit`);
       } else if ((o.kind === "portal" || o.kind === "speed") && o.id !== 747 && o.id !== 2902
         && o.id !== 286 && o.id !== 287 && !s.usedPortals.has(o.index)) {

@@ -75,7 +75,7 @@ import {
 import { gameplaySfx, musicUrl, SFX } from "../gd/audio-map.ts";
 import { COINS_PER_LEVEL, LEVELS } from "../gd/levels.ts";
 import { BACK_LIMB_TINT } from "../gd/anim.ts";
-import { animFrame, createAnimPlayer, stepAnim, type LimbMode } from "../gd/player-anim.ts";
+import { animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim, type LimbMode } from "../gd/player-anim.ts";
 import {
   CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap,
 } from "../gd/camera.ts";
@@ -368,6 +368,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let deadFor = 0;
   // Presentation only. Two clocks because the dual partner animates on its own
   // legs — it is a second player in every respect.
+  /** the portal speed multiplier `m_playerSpeed` for each of `SPEEDS` */
+  const SPEED_MULT = [0.7, 0.9, 1.1, 1.3, 1.6];
   const limbAnim = { p1: createAnimPlayer(), p2: createAnimPlayer() };
   /**
    * The ending, once `sim.ended` has triggered it — the pull into the portal,
@@ -536,6 +538,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     effectEvents.coin = effectEvents.collect = 0;
     limbAnim.p1.name = limbAnim.p2.name = "idle";
     limbAnim.p1.t = limbAnim.p2.t = 0;
+    limbAnim.p1.tween = limbAnim.p2.tween = undefined;
     seenPads.clear();
     seenFlip = false;
     seenSpeed = sim.run.speed;
@@ -839,8 +842,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (live && (who.mode === "robot" || who.mode === "spider")) {
         if (dashArt[slot].loop?.playerAnimation === "fall_loop") {
           if (anim.name !== "fall_loop") { anim.name = "fall_loop"; anim.t = 0; }
+          anim.tween = undefined;
           anim.t += dt;
-        } else stepAnim(anim, who.mode, who.onGround, who.yVel * gravitySign(who) > 0, dt);
+        } else {
+          stepAnim(anim, who.mode, who.onGround, who.yVel * gravitySign(who) > 0, dt,
+            limbAnimRate(who.mode, SPEED_MULT[(SPEEDS as readonly number[]).indexOf(run.speed)] ?? 0.9, who.mini));
+        }
       }
     }
     for (const e of events) {
@@ -868,6 +875,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         continue;
       }
       // Never feed pickup events through orb color/type/streak consumers.
+      if (e.kind === "pad" || e.kind === "orb") {
+        const kicked = e.player === 0 ? sim.player : sim.dual?.player;
+        if (kicked && (kicked.mode === "robot" || kicked.mode === "spider")) {
+          kickAnim(e.player === 0 ? limbAnim.p1 : limbAnim.p2, kicked.mode, e.kind);
+        }
+      }
       if (e.kind !== "orb") continue;
       effectEvents.orb[e.player]++;
       const dash = e.id === 1704 || e.id === 1751;

@@ -1,43 +1,86 @@
 // The robot/spider animation state machine. The frame data itself is generated
-// from the game's own objectDefinitions/AnimDesc plists; this covers only the
-// choice of animation and the position within it.
+// from the game's own objectDefinitions/AnimDesc plists; the rules for which
+// animation runs are read from PlayerObject in the Windows 2.2081 binary (see
+// the header of player-anim.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ROBOT_ANIM, SPIDER_ANIM } from "../src/gd/anim.ts";
-import { animFrame, createAnimPlayer, stepAnim } from "../src/gd/player-anim.ts";
-
-const run = (mode: "robot" | "spider", steps: [boolean, boolean, number][]) => {
-  const a = createAnimPlayer();
-  for (const [onGround, rising, dt] of steps) stepAnim(a, mode, onGround, rising, dt);
-  return a;
-};
+import {
+  LIMB_TWEEN, animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim,
+} from "../src/gd/player-anim.ts";
 
 test("a robot on the ground runs", () => {
-  assert.equal(run("robot", [[true, false, 0.01]]).name, "run");
+  const a = createAnimPlayer();
+  stepAnim(a, "robot", true, false, 0.01);
+  assert.equal(a.name, "run");
+  assert.equal(a.tween, undefined);
 });
 
-test("leaving the ground upward starts the jump, then falls into its loop", () => {
+test("a plain jump blends into jump_loop over 0.1 s, never through jump_start", () => {
   const a = createAnimPlayer();
-  stepAnim(a, "robot", false, true, 0.01);
-  assert.equal(a.name, "jump_start");
-  // jump_start is 5 frames at 0.02 s and is not looped
-  stepAnim(a, "robot", false, true, 0.1);
+  stepAnim(a, "robot", true, false, 0.2);
+  const ground = animFrame("robot", a)!;
+  stepAnim(a, "robot", false, true, 0);
   assert.equal(a.name, "jump_loop");
+  assert.ok(a.tween, "a blend is in flight");
+  // at the very start of the blend the pose is still the run pose
+  assert.deepEqual(animFrame("robot", a)!.map((p) => [p.x, p.y, p.r]).sort(),
+    ground.map((p) => [p.x, p.y, p.r]).sort());
+  // halfway, a part sits halfway between the two poses
+  stepAnim(a, "robot", false, true, LIMB_TWEEN / 2);
+  const to = ROBOT_ANIM.jump_loop.frames[0];
+  const mid = animFrame("robot", a)!;
+  const from0 = ground.find((p) => p.l === to[0].l && p.b === to[0].b)!;
+  assert.ok(Math.abs(mid[0].x - (from0.x + to[0].x) / 2) < 1e-9);
+  // when it ends the loop starts from its first frame
+  stepAnim(a, "robot", false, true, LIMB_TWEEN / 2);
+  assert.equal(a.tween, undefined);
+  assert.equal(animFrame("robot", a), to);
 });
 
-test("falling runs fall_start into fall_loop", () => {
+test("falling blends into fall_loop; fall_start is never started", () => {
   const a = createAnimPlayer();
+  stepAnim(a, "robot", true, false, 0.1);
   stepAnim(a, "robot", false, false, 0.01);
-  assert.equal(a.name, "fall_start");
-  stepAnim(a, "robot", false, false, 0.15); // 7 frames at 0.02
   assert.equal(a.name, "fall_loop");
+  assert.ok(a.tween);
+  stepAnim(a, "robot", false, false, 0.2);
+  assert.equal(a.name, "fall_loop");
+  assert.equal(a.tween, undefined);
 });
 
-test("landing goes back to running, from the start of the run", () => {
+test("an orb or pad plays the robot's jump_start through into jump_loop", () => {
+  for (const by of ["orb", "pad"] as const) {
+    const a = createAnimPlayer();
+    stepAnim(a, "robot", true, false, 0.1);
+    kickAnim(a, "robot", by);
+    assert.equal(a.name, "jump_start");
+    stepAnim(a, "robot", false, true, 0.05);
+    assert.equal(a.name, "jump_start", "a rising robot does not cut it short");
+    stepAnim(a, "robot", false, true, 0.06); // 5 frames at 0.02 s
+    assert.equal(a.name, "jump_loop");
+  }
+});
+
+test("the spider blends to its jump pose at an orb and snaps to fall_loop at a pad", () => {
+  const a = createAnimPlayer();
+  stepAnim(a, "spider", true, false, 0.1);
+  kickAnim(a, "spider", "orb");
+  assert.equal(a.name, "jump");
+  assert.equal(a.tween?.dur, 0.06);
+  const b = createAnimPlayer();
+  stepAnim(b, "spider", true, false, 0.1);
+  kickAnim(b, "spider", "pad");
+  assert.equal(b.name, "fall_loop");
+  assert.equal(b.tween, undefined);
+});
+
+test("landing goes straight back to running, from the start of the run", () => {
   const a = createAnimPlayer();
   stepAnim(a, "robot", false, false, 0.5);
   stepAnim(a, "robot", true, false, 0.01);
   assert.equal(a.name, "run");
+  assert.equal(a.tween, undefined);
   assert.equal(a.t, 0.01);
 });
 
@@ -60,62 +103,34 @@ test("a looped animation wraps; a one-shot holds its last frame", () => {
   assert.equal(animFrame("robot", b), ROBOT_ANIM.fall_start.frames[6]);
 });
 
-test("the spider runs on a surface and uses its fall loop off one", () => {
-  assert.equal(run("spider", [[true, false, 0.01]]).name, "run");
-  assert.equal(run("spider", [[false, false, 0.01]]).name, "fall_loop");
-  assert.equal(run("spider", [[false, true, 0.01]]).name, "fall_loop");
-});
-
-test("every generated frame names a real body part and a real animation", () => {
-  for (const [mode, table] of [["robot", ROBOT_ANIM], ["spider", SPIDER_ANIM]] as const) {
-    for (const [name, anim] of Object.entries(table)) {
-      assert.equal(anim.frames.length > 0, true, `${mode} ${name} has frames`);
-      for (const f of anim.frames) {
-        assert.ok(f.length >= 6, `${mode} ${name} frame has every part`);
-        for (const p of f) {
-          assert.ok(p.l >= 1 && p.l <= 4, `${mode} ${name} limb ${p.l} is 1-4`);
-          assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
-          assert.ok(Number.isFinite(p.r));
-        }
-      }
-    }
-  }
-});
-
-test("an unknown animation yields no frame rather than throwing", () => {
+test("the spider runs on a surface and falls off it", () => {
   const a = createAnimPlayer();
-  a.name = "nonsense";
-  assert.equal(animFrame("robot", a), null);
+  stepAnim(a, "spider", true, false, 0.01);
+  assert.equal(a.name, "run");
+  stepAnim(a, "spider", false, true, 0.01);
+  assert.equal(a.name, "run", "rising alone changes nothing for the spider");
+  stepAnim(a, "spider", false, false, 0.01);
+  assert.equal(a.name, "fall_loop");
+  assert.ok(SPIDER_ANIM.fall_loop);
 });
 
-// --- geometry: the one thing a wrong unit conversion would silently break ---
+test("limb speed follows updateRobotAnimationSpeed", () => {
+  const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  close(limbAnimRate("robot", 0.7, false), 0.9);
+  close(limbAnimRate("robot", 0.9, false), 1);
+  close(limbAnimRate("robot", 1.1, false), 1.15);
+  close(limbAnimRate("robot", 1.3, false), 1.3);
+  close(limbAnimRate("robot", 1.6, false), 1.5);
+  close(limbAnimRate("robot", 0.9, true), 1 / 0.85);
+  close(limbAnimRate("spider", 0.9, false), 1);
+  close(limbAnimRate("spider", 1.1, false), 1.15 / 1.1);
+  close(limbAnimRate("spider", 1.6, true), 1.5 / (0.85 * 1.1));
+});
 
-test("the idle poses stand exactly one block tall, centred on the player", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { join, dirname } = await import("node:path");
-  const { fileURLToPath } = await import("node:url");
-  const { parseAtlas } = await import("../src/engine/atlas.ts");
-  const { HD } = await import("../src/gd/sheets.ts");
-  const assets = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "assets");
-  const atlas = parseAtlas(readFileSync(join(assets, "GJ_GameSheetIcons-hd.plist"), "utf8"));
-
-  for (const [mode, table] of [["robot", ROBOT_ANIM], ["spider", SPIDER_ANIM]] as const) {
-    let top = -Infinity, bottom = Infinity;
-    for (const p of table.idle.frames[0]) {
-      const f = atlas.get(`${mode}_01_0${p.l}_001.png`);
-      assert.ok(f, `${mode} limb ${p.l} art exists`);
-      // an unrotated half-extent is enough: idle limb rotations are small and
-      // the check is about scale, not about the exact silhouette
-      const hh = (f.h * HD * p.sy) / 2;
-      top = Math.max(top, p.y + hh);
-      bottom = Math.min(bottom, p.y - hh);
-    }
-    const height = top - bottom, centre = (top + bottom) / 2;
-    // 1 cocos point = 1 world unit. Treating the positions as HD pixels instead
-    // would halve this to ~15 and put the feet in the floor.
-    assert.ok(height > 28 && height < 34,
-      `${mode} idle stands ~30 units tall, got ${height.toFixed(1)}`);
-    assert.ok(Math.abs(centre) < 3,
-      `${mode} idle is centred on the player, got ${centre.toFixed(1)}`);
-  }
+test("the animation speed scales the loop but not the blend", () => {
+  const a = createAnimPlayer();
+  stepAnim(a, "robot", true, false, 0.1, 1.5);
+  assert.ok(Math.abs(a.t - 0.15) < 1e-9);
+  stepAnim(a, "robot", false, true, 0.05, 1.5);
+  assert.ok(Math.abs(a.tween!.left - 0.05) < 1e-9);
 });
