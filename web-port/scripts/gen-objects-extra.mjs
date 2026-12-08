@@ -182,6 +182,8 @@ for (const id of Object.keys(opengd).map(Number).sort((a, b) => a - b)) {
   if (EDITOR_ONLY_21.includes(id)) { editorOnly.push(id); continue; }
   const o = opengd[id];
   const name = FRAME_FIX[id] && frames.get(FRAME_FIX[id]) ? FRAME_FIX[id] : o.texture_name;
+  // an editor icon here too means invisible in play (34, a start position)
+  if (name.startsWith("edit_")) { editorOnly.push(id); continue; }
   const f = frames.get(name);
   if (!f) { unresolved++; continue; }
   const kids = convertChildren(o.children, f, frames);

@@ -5,7 +5,7 @@
 // web page cannot talk to it. This relay makes exactly three kinds of request
 // on the page's behalf and passes the answer back unchanged:
 //
-//   GET /search?q=<text>&page=<n>[&type=<n>]  -> getGJLevels21.php
+//   GET /search?q=<text>&page=<n>[&type=<n>][&diff=..][&len=..][&star=1]  -> getGJLevels21.php
 //   GET /level?id=<levelID>                   -> downloadGJLevel22.php
 //   GET /song?id=<songID>                     -> the song's audio, streamed
 //
@@ -20,8 +20,14 @@ const SERVER = "https://www.boomlings.com/database/";
 /** the game client's own shared secret for level requests (public knowledge) */
 const SECRET = "Wmfd2893gb7";
 const SONG_HOSTS = new Set(["audio.ngfiles.com", "geometrydashfiles.b-cdn.net"]);
-/** search types the page may ask for: 0 text, 1 downloads, 2 likes, 3 trending, 4 recent, 6 featured, 16 hall of fame */
-const SEARCH_TYPES = new Set(["0", "1", "2", "3", "4", "6", "16"]);
+/**
+ * search types the page may ask for: 0 text, 1 downloads, 2 likes, 3 trending,
+ * 4 recent, 5 one user's levels (q = the user id), 6 featured, 7 magic,
+ * 11 awarded, 16 hall of fame, 27 sent
+ */
+const SEARCH_TYPES = new Set(["0", "1", "2", "3", "4", "5", "6", "7", "11", "16", "27"]);
+/** `diff`: comma list of -3 auto, -2 demon, -1 N/A, 1 easy .. 5 insane; `len`: 0 tiny .. 5 platformer */
+const listOf = (v, re) => typeof v === "string" && v.length <= 24 && v.split(",").every((x) => re.test(x));
 
 async function post(endpoint, fields) {
   const body = new URLSearchParams({ gameVersion: "22", binaryVersion: "42", ...fields, secret: SECRET });
@@ -78,11 +84,17 @@ export async function handle(request, opts = {}) {
       const str = (q.get("q") ?? "").slice(0, 60);
       const page = q.get("page") ?? "0";
       const type = q.get("type") ?? "0";
-      if (!digits(page, 5) || !SEARCH_TYPES.has(type)) return text("bad request", 400, headers);
-      const body = await post("getGJLevels21.php", {
-        type, str, page, total: "0", diff: "-", len: "-", uncompleted: "0", onlyCompleted: "0",
+      const diff = q.get("diff") || "-", len = q.get("len") || "-";
+      const star = q.get("star") === "1" ? "1" : "0";
+      if (!digits(page, 5) || !SEARCH_TYPES.has(type)
+        || (diff !== "-" && !listOf(diff, /^(-[123]|[1-5])$/)) || (len !== "-" && !listOf(len, /^[0-5]$/))
+        || (type === "5" && !digits(str))) return text("bad request", 400, headers);
+      const form = {
+        type, str, page, total: "0", diff, len, uncompleted: "0", onlyCompleted: "0",
         featured: "0", original: "0", twoPlayer: "0", coins: "0", epic: "0",
-      });
+      };
+      if (star === "1") form.star = "1";
+      const body = await post("getGJLevels21.php", form);
       return text(body, 200, headers, 60);
     }
     if (path === "/level") {

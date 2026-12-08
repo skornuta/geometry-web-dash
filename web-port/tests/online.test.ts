@@ -107,6 +107,13 @@ test("the relay only makes the three requests it is for", async () => {
     assert.equal((await get("/level?id=1;drop")).status, 400);
     assert.equal((await get("/search?q=a&page=x")).status, 400);
     assert.equal((await get("/search?q=a&type=99")).status, 400);
+    // filters are passed through only in the server's own vocabulary
+    assert.equal((await get("/search?q=&type=2&diff=3,-2&len=2&star=1")).status, 200);
+    assert.equal((await get("/search?q=&type=2&diff=9")).status, 400);
+    assert.equal((await get("/search?q=&type=2&len=x")).status, 400);
+    // a user's levels are asked for by user id
+    assert.equal((await get("/search?q=abc&type=5")).status, 400);
+    assert.equal((await get("/search?q=123&type=5")).status, 200);
     assert.equal((await get("/anything")).status, 404);
     // a song link outside the game's own music hosts is refused, not fetched
     const before = calls.length;

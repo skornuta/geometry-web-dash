@@ -36,6 +36,8 @@ export interface OnlineLevel {
   id: number;
   name: string;
   author: string;
+  /** the creator's user id — what a "levels by this user" search takes */
+  authorId: number;
   description: string;
   difficulty: Difficulty;
   stars: number;
@@ -124,6 +126,7 @@ function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs:
     id: int(m.get("1")),
     name: m.get("2") ?? "",
     author: creators.get(int(m.get("6"))) ?? "-",
+    authorId: int(m.get("6")),
     description: decodeBase64Text(m.get("3") ?? ""),
     difficulty: difficultyOf(m),
     stars: int(m.get("18")),
@@ -202,11 +205,34 @@ async function relayText(path: string): Promise<string> {
 }
 
 /**
- * `type` 0 is a text search (a level id typed in full finds that level, as in
- * the game); 6 is the featured list, 2 most liked, 4 recent.
+ * What a search asks the server for. `type` is the server's own: 0 a text
+ * search (a level id typed in full finds that level, as in the game), 1 most
+ * downloaded, 2 most liked, 3 trending, 4 recent, 5 one user's levels (`query`
+ * is the user id), 6 featured, 7 magic, 11 awarded, 27 sent.
  */
-export async function searchLevels(query: string, page = 0, type = 0): Promise<SearchPage> {
-  return parseSearch(await relayText(`/search?q=${encodeURIComponent(query.trim())}&page=${page}&type=${type}`));
+export interface SearchRequest {
+  type: number;
+  query: string;
+  /** -3 auto, -2 demon, -1 N/A, 1 easy .. 5 insane; empty = any */
+  diffs: number[];
+  /** 0 tiny .. 5 platformer; empty = any */
+  lengths: number[];
+  /** rated levels only */
+  star: boolean;
+}
+
+export const emptySearch = (): SearchRequest => ({ type: 0, query: "", diffs: [], lengths: [], star: false });
+
+export function searchPath(req: SearchRequest, page: number): string {
+  let path = `/search?q=${encodeURIComponent(req.query.trim())}&page=${page}&type=${req.type}`;
+  if (req.diffs.length) path += `&diff=${req.diffs.join(",")}`;
+  if (req.lengths.length) path += `&len=${req.lengths.join(",")}`;
+  if (req.star) path += "&star=1";
+  return path;
+}
+
+export async function searchLevels(req: SearchRequest, page = 0): Promise<SearchPage> {
+  return parseSearch(await relayText(searchPath(req, page)));
 }
 
 export async function downloadLevel(id: number): Promise<CustomLevel> {

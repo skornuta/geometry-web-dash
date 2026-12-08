@@ -32,6 +32,7 @@ import {
 } from "../gd/newBest.ts";
 import { circleWaveAt, LEVEL_TIMESTAMP, progressPercent, type CircleWaveSpec } from "../gd/levelEnd.ts";
 import { OBJECT_DEFS } from "../gd/objects.ts";
+import { recordOnlineProgress } from "../gd/onlineProgress.ts";
 import { P, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
 import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign } from "../gd/physics.ts";
@@ -649,6 +650,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   const bankProgress = () => {
     if (scored) save.recordProgress(levelNum, percentNow(), practice);
+    else if (custom?.onlineId && startX0 === 0 && !params.has("manual")) recordOnlineProgress(custom.onlineId, percentNow(), practice);
     // the session's best run, as the info label shows it: the longest start-to-death stretch
     const from = checkpoints.last && practice ? Math.min(100, (checkpoints.last.x / L) * 100) : startPercentNow();
     const to = percentNow();

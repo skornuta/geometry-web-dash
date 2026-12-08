@@ -1,19 +1,28 @@
 /**
- * Online levels: search the Geometry Dash level server and play what it returns.
+ * Online levels: search the Geometry Dash level server, browse the results and
+ * play one. Three screens in one scene, after the game's own three layers:
  *
- * **This screen is the port's own design**, not a decoded `LevelSearchLayer` /
- * `LevelBrowserLayer`: those two layers (and `LevelInfoLayer` behind them) were
- * not read out of the binary. It is assembled from the game's own art — the
- * gradient background, the difficulty faces, the download / like / length
- * icons, the bigFont and goldFont — so it sits with the rest of the game, but
- * no position or size here is a native measurement.
+ *  - **search** (`LevelSearchLayer`): the text field with its clear / search
+ *    buttons, the Quick Search buttons, and the difficulty and length filters;
+ *  - **browse** (`LevelBrowserLayer`): the framed, scrolling list of level
+ *    cells, ten to a page, with the page arrows and the "1 to 10 of N" counter;
+ *  - **info** (`LevelInfoLayer`): one level, with the play button, its stats,
+ *    the two progress bars and its song.
+ *
+ * **What is and is not measured.** The structure, the art (the game's own
+ * sprites, nine-slices and fonts), the panel sizes and tints of the search
+ * screen, the list's 356 x 220 box, the 90-unit cells and their two row colours
+ * are the game's. The exact positions inside each screen were laid out against
+ * the real screens by eye, not read out of `LevelSearchLayer::init` /
+ * `LevelCell::loadCustomLevelCell` / `LevelInfoLayer::init`; they are marked
+ * APPROXIMATION where they stand. Three Quick Search buttons differ on purpose:
+ * Followed and Friends need an account, so Featured and Sent stand there.
  *
  * The data is real: `gd/online.ts` talks to the server through the relay
  * (`proxy/`), and a chosen level goes down the same path a dropped `.gmd`
  * does (`?custom=1`).
  */
 import type { Renderer } from "../engine/renderer.ts";
-import { createTexture, loadImage, type SpriteFrame } from "../engine/atlas.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
 import { SceneFade } from "../engine/transition.ts";
 import { ASSET, BASE } from "../assetBase.ts";
@@ -21,21 +30,15 @@ import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
 import { HD } from "../gd/sheets.ts";
 import {
-  LENGTH_NAMES, downloadLevel, searchLevels, type Difficulty, type OnlineLevel, type SearchPage,
+  LENGTH_NAMES, downloadLevel, emptySearch, searchLevels,
+  type Difficulty, type OnlineLevel, type SearchRequest,
 } from "../gd/online.ts";
-import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
-import { drawLabel } from "../ui/optionsMenu.ts";
-import { UiSprites, drawNineSlice, drawUiSprite, fromGdUi, screenBounds, type LooseTexture } from "../ui/sprites.ts";
+import { onlineProgress } from "../gd/onlineProgress.ts";
+import { MenuHost, MenuItem, UiMenu, toDesignSpace } from "../ui/controls.ts";
+import { UiSprites, drawUiSprite, loadLooseTexture, type LooseTexture, type UiFrame } from "../ui/sprites.ts";
 
-type Loose = LooseTexture & { frame: SpriteFrame };
-
-async function loadLoose(renderer: Renderer, url: string): Promise<Loose> {
-  const img = await loadImage(url);
-  return {
-    tex: createTexture(renderer.ctx, img), texW: img.width, texH: img.height,
-    frame: { x: 0, y: 0, w: img.width, h: img.height, rotated: false, offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height },
-  };
-}
+type Rgb = readonly [number, number, number];
+const rgb = (r: number, g: number, b: number): Rgb => [r / 255, g / 255, b / 255];
 
 const FACE: Record<Difficulty, string> = {
   na: "difficulty_00_btn_001.png",
@@ -51,195 +54,534 @@ const FACE: Record<Difficulty, string> = {
   "demon-extreme": "difficulty_10_btn_001.png",
   auto: "difficulty_auto_btn_001.png",
 };
+/** the coin behind a rated level's face: featured, epic, legendary, mythic */
+const RATING_COIN = ["", "GJ_featuredCoin_001.png", "GJ_epicCoin_001.png", "GJ_epicCoin2_001.png", "GJ_epicCoin3_001.png"];
 
-const FRAMES = [
-  ...Object.values(FACE), "GJ_arrow_03_001.png", "GJ_arrow_01_001.png", "GJ_playBtn2_001.png",
-  "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
-  "gj_findBtn_001.png",
+/** the search screen's difficulty row: the server's `diff` value under each face */
+const DIFF_FILTERS: readonly { frame: string; diff: number }[] = [
+  { frame: FACE.na, diff: -1 }, { frame: FACE.easy, diff: 1 }, { frame: FACE.normal, diff: 2 },
+  { frame: FACE.hard, diff: 3 }, { frame: FACE.harder, diff: 4 }, { frame: FACE.insane, diff: 5 },
+  { frame: FACE["demon-hard"], diff: -2 }, { frame: FACE.auto, diff: -3 },
 ];
 
-// --- the port's own layout, in design units (480 x 320 view, origin centred) ---
-const ROWS = 5;
-const ROW_H = 40;
-const LIST_W = 380;
-const LIST_Y = -22;
-const LIST_H = ROWS * ROW_H;
-const FIELD_Y = 122;
-const FIELD_W = 250;
-const FIELD_H = 26;
-/** the gradient's tint — the blue the game's online screens share */
-const BG: readonly [number, number, number] = [0, 102 / 255, 1];
+/** Quick Search: the server's search type behind each button, in the game's rows */
+const QUICK: readonly { label: string; icon: string; type: number; row: number; col: number }[] = [
+  { label: "Most Downloaded", icon: "GJ_sDownloadIcon_001.png", type: 1, row: 0, col: 0 },
+  { label: "Most Liked", icon: "GJ_sLikeIcon_001.png", type: 2, row: 0, col: 1 },
+  { label: "Trending", icon: "GJ_sTrendingIcon_001.png", type: 3, row: 1, col: 0 },
+  { label: "Recent", icon: "GJ_sRecentIcon_001.png", type: 4, row: 1, col: 1 },
+  { label: "Magic", icon: "GJ_sMagicIcon_001.png", type: 7, row: 1, col: 2 },
+  { label: "Awarded", icon: "GJ_sStarsIcon_001.png", type: 11, row: 2, col: 0 },
+  // the game has Followed and Friends here; both need an account
+  { label: "Featured", icon: "GJ_sFollowedIcon_001.png", type: 6, row: 2, col: 1 },
+  { label: "Sent", icon: "GJ_sModIcon_001.png", type: 27, row: 2, col: 2 },
+];
+const TITLES: Record<number, string> = {
+  0: "Online Levels", 1: "Most Downloaded", 2: "Most Liked", 3: "Trending", 4: "Recent",
+  5: "Online Levels", 6: "Featured", 7: "Magic", 11: "Awarded", 27: "Sent",
+};
 
-const LAST_QUERY = "gd-online-query";
+const FRAMES = [
+  ...Object.values(FACE), ...RATING_COIN.filter(Boolean), ...QUICK.map((q) => q.icon),
+  "GJ_arrow_01_001.png", "GJ_arrow_03_001.png", "GJ_playBtn2_001.png", "GJ_sideArt_001.png",
+  "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
+  "GJ_moonsIcon_001.png", "GJ_longBtn03_001.png", "GJ_longBtn04_001.png", "GJ_longBtn05_001.png",
+  "GJ_longBtn06_001.png", "GJ_longBtn07_001.png", "GJ_table_top_001.png", "GJ_table_bottom_001.png",
+  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png",
+];
+
+// ---- the search screen (cocos points on a 320-high view; x from the centre) ----
+/** `GJ_gradientBG` tint shared by the game's online layers */
+const BG = rgb(0, 102, 255);
+const PANEL_W = 365;
+const BAR = { y: 290, h: 40, color: rgb(0, 56, 141) };
+const FIELD = { x: -71.5, w: 210, h: 30, color: rgb(0, 39, 98) };
+const QUICK_PANEL = { y: 200, h: 115, color: rgb(0, 46, 117) };
+const DIFF_PANEL = { y: 100, h: 52, color: rgb(0, 36, 91) };
+const LEN_PANEL = { y: 50, h: 37, color: rgb(0, 31, 79) };
+/** the placeholder's blue, and an unselected filter's grey */
+const PLACEHOLDER = rgb(108, 153, 216);
+const DIM = rgb(125, 125, 125);
+
+// ---- the list (GJListLayer 356 x 220 of 90-unit LevelCells) ----
+const LIST = { w: 356, h: 220, y: 160 };
+const CELL_H = 90;
+const LIST_BG = rgb(191, 114, 62);
+const CELL_ODD = rgb(161, 88, 44);
+const CELL_EVEN = rgb(194, 114, 62);
+const SONG_PINK = rgb(255, 132, 211);
+const SONG_BLUE = rgb(39, 206, 250);
+const VIEW_BTN = { x: 308, y: 45, w: 62, h: 30 };
+
+const STATE_KEY = "gd-online-state";
+const OFFICIAL_SONGS = [
+  "Stereo Madness", "Back On Track", "Polargeist", "Dry Out", "Base After Base", "Cant Let Go", "Jumper",
+  "Time Machine", "Cycles", "xStep", "Clutterfunk", "Theory of Everything", "Electroman Adventures",
+  "Clubstep", "Electrodynamix", "Hexagon Force", "Blast Processing", "Theory of Everything 2",
+  "Geometrical Dominator", "Deadlocked", "Fingerdash", "Dash",
+];
 
 const compact = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : `${n}`;
+const songOf = (l: OnlineLevel) => (l.songId ? l.songName : OFFICIAL_SONGS[l.officialSong] ?? "Stereo Madness");
+
+type View = "search" | "browse" | "info";
+interface Stored { view: View; req: SearchRequest; page: number; scroll: number; level: OnlineLevel | null; text: string }
 
 export async function startOnlineLevels(renderer: Renderer) {
   const fade = new SceneFade(renderer);
   const sprites = await UiSprites.load(renderer, ["GJ_GameSheet03-hd"]);
   sprites.requireAll(FRAMES);
-  const [gradient, panel, font, goldFont] = await Promise.all([
-    loadLoose(renderer, `${ASSET}GJ_gradientBG-hd.png`),
-    loadLoose(renderer, `${ASSET}square02_001-hd.png`),
+  const F = (name: string): UiFrame => sprites.require(name);
+  const tex = (name: string) => loadLooseTexture(renderer, `${ASSET}${name}-hd.png`);
+  const [gradient, square, squareSmall, button, bar, circle, font, goldFont, chatFont] = await Promise.all([
+    tex("GJ_gradientBG"), tex("square02b_001"), tex("square02b_small"), tex("GJ_button_01"),
+    tex("GJ_progressBar_001"), tex("loadingCircle"),
     LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`),
     LoadedFont.load(renderer, `${ASSET}goldFont-hd.fnt`, `${ASSET}goldFont-hd.png`),
+    LoadedFont.load(renderer, `${ASSET}chatFont-hd.fnt`, `${ASSET}chatFont-hd.png`).catch(() => null),
   ]);
 
-  const whiteCanvas = document.createElement("canvas");
-  whiteCanvas.width = whiteCanvas.height = 2;
-  const wg = whiteCanvas.getContext("2d")!;
-  wg.fillStyle = "#fff";
-  wg.fillRect(0, 0, 2, 2);
-  const white = createTexture(renderer.ctx, whiteCanvas);
-  const whiteFrame: SpriteFrame = { x: 0, y: 0, w: 2, h: 2, rotated: false, offsetX: 0, offsetY: 0, sourceW: 2, sourceH: 2 };
-  /** a flat black rect at an opacity */
-  const rect = (cx: number, cy: number, w: number, h: number, a: number) =>
-    renderer.draw(white, 2, 2, whiteFrame, cx, cy, w, h, 0, 0, 0, 0, a);
+  // ---- drawing helpers (design space: origin at the screen centre, y up) ----
+  const white = square; // any texture; `flat` samples one opaque texel of it
+  const flat = (cx: number, cy: number, w: number, h: number, c: Rgb, a = 1) =>
+    renderer.draw(white.tex, white.texW, white.texH,
+      { x: white.texW / 2, y: white.texH / 2, w: 1, h: 1, rotated: false, offsetX: 0, offsetY: 0, sourceW: 1, sourceH: 1 },
+      cx, cy, w, h, 0, c[0], c[1], c[2], a);
+  /** `CCScale9Sprite` with thirds for caps, the caps shrunk to fit a box smaller than two of them */
+  const nine = (t: LooseTexture, cx: number, cy: number, w: number, h: number, c: Rgb = [1, 1, 1], a = 1) => {
+    const bw = Math.min((t.texW * HD) / 3, w / 2), bh = Math.min((t.texH * HD) / 3, h / 2);
+    const cols = [bw, w - bw * 2, bw], rows = [bh, h - bh * 2, bh];
+    let x = cx - w / 2;
+    for (let i = 0; i < 3; i++) {
+      let y = cy + h / 2;
+      for (let j = 0; j < 3; j++) {
+        if (cols[i] > 0 && rows[j] > 0) {
+          renderer.draw(t.tex, t.texW, t.texH, {
+            x: (t.texW * i) / 3, y: (t.texH * j) / 3, w: t.texW / 3, h: t.texH / 3,
+            rotated: false, offsetX: 0, offsetY: 0, sourceW: t.texW / 3, sourceH: t.texH / 3,
+          }, x + cols[i] / 2, y - rows[j] / 2, cols[i], rows[j], 0, c[0], c[1], c[2], a);
+        }
+        y -= rows[j];
+      }
+      x += cols[i];
+    }
+  };
+  const widthOf = (f: LoadedFont, text: string, scale: number) => f.measure(text) * HD * scale;
+  /** a cocos label: `scale` is the node scale, the anchor is the line box's middle */
+  const label = (
+    f: LoadedFont, text: string, x: number, y: number, scale: number,
+    align: -1 | 0 | 1 = 0, c: Rgb = [1, 1, 1], a = 1, maxW = 0,
+  ) => {
+    if (maxW > 0) { const w = widthOf(f, text, scale); if (w > maxW) scale *= maxW / w; }
+    const sc = HD * scale;
+    f.draw(renderer, text, x, y - (f.font.base - f.font.lineHeight / 2) * sc, sc, c[0], c[1], c[2], a, align);
+  };
+  /** `ButtonSprite`: the green nine-slice with a caption */
+  const textButton = (text: string, x: number, y: number, w: number, h: number, scale: number, k = 1) => {
+    nine(button, x, y, w * k, h * k);
+    label(font, text, x, y + 1 * k, scale * k, 0, [1, 1, 1], 1, (w - 10) * k);
+  };
 
-  // --- state ---
-  let query = "";
-  try { query = sessionStorage.getItem(LAST_QUERY) ?? ""; } catch { /* private mode */ }
-  /** every level fetched for `query` so far, in server order */
+  // ---- state ----
+  let view: View = "search";
+  let req: SearchRequest = emptySearch();
+  /** the search screen's own filter choices (a search copies them into `req`) */
+  const filters = { diffs: new Set<number>(), lengths: new Set<number>(), star: false };
+  let page = 0;
   let levels: OnlineLevel[] = [];
   let total = 0;
-  let serverPage = 0;
-  let exhausted = false;
-  /** index of the first row shown */
-  let top = 0;
   let status = "";
   let busy = false;
   let request = 0;
+  let scroll = 0; // how far the list is scrolled down from its top, in units
+  let level: OnlineLevel | null = null;
+  let spin = 0;
 
-  const fetchMore = async () => {
-    if (busy || exhausted) return;
-    busy = true;
-    status = "Loading...";
+  const persist = () => {
+    const s: Stored = { view, req, page, scroll, level, text: field.value };
+    try { sessionStorage.setItem(STATE_KEY, JSON.stringify(s)); } catch { /* private mode */ }
+  };
+
+  const maxScroll = () => Math.max(0, levels.length * CELL_H - LIST.h);
+  const load = async () => {
     const mine = ++request;
+    busy = true; status = ""; levels = []; scroll = 0;
     try {
-      // nothing typed: the featured list, as the game's own front page shows
-      const page: SearchPage = await searchLevels(query, serverPage, query ? 0 : 6);
+      const res = await searchLevels(req, page);
       if (mine !== request) return;
-      levels = levels.concat(page.levels);
-      total = Math.max(page.total, levels.length);
-      serverPage++;
-      if (page.levels.length === 0 || levels.length >= total) { exhausted = true; total = levels.length; }
-      status = levels.length ? "" : "No levels found.";
+      levels = res.levels;
+      total = Math.max(res.total, page * 10 + levels.length);
+      status = levels.length ? "" : "Nothing found";
     } catch (e) {
       if (mine !== request) return;
-      exhausted = true;
-      status = "Could not reach the level server.";
+      status = "Could not reach the level server";
       console.error("online levels:", e);
     } finally {
-      if (mine === request) { busy = false; rebuildRows(); }
+      if (mine === request) { busy = false; persist(); }
     }
   };
 
-  const search = (q: string) => {
-    query = q.trim();
-    try { sessionStorage.setItem(LAST_QUERY, query); } catch { /* private mode */ }
-    request++;
-    busy = false;
-    levels = []; total = 0; serverPage = 0; exhausted = false; top = 0;
-    rebuildRows();
-    void fetchMore();
+  const show = (v: View) => {
+    view = v;
+    field.style.display = v === "search" ? "block" : "none";
+    if (v !== "search") field.blur();
+    layout = "";
+    persist();
   };
-
-  const play = async (level: OnlineLevel) => {
-    if (busy || fade.leaving) return;
+  const startSearch = (type: number, query: string) => {
+    req = {
+      type, query: query.trim(),
+      diffs: [...filters.diffs], lengths: [...filters.lengths], star: filters.star,
+    };
+    page = 0;
+    show("browse");
+    void load();
+  };
+  const turnPage = (d: number) => {
+    if (busy) return;
+    const next = page + d;
+    if (next < 0 || (d > 0 && (page + 1) * 10 >= total)) return;
+    page = next;
+    void load();
+  };
+  const play = async () => {
+    if (!level || busy || fade.leaving) return;
     busy = true;
-    status = `Downloading ${level.name}...`;
+    status = "Downloading...";
     try {
       const custom = await downloadLevel(level.id);
       storeCustomLevel({ ...custom, name: level.name });
+      persist();
       fade.go(() => { location.href = "?custom=1"; });
     } catch (e) {
-      status = e instanceof DOMException
-        ? "That level is too large for this browser to hold."
-        : "Could not download that level.";
+      status = e instanceof DOMException ? "That level is too large for this browser" : "Download failed";
       console.error("online level download:", e);
       busy = false;
     }
   };
-
-  // --- controls ---
-  const corner = new UiMenu("onlineCorner");
-  const back = corner.add(new MenuItem({
-    id: "back", frame: sprites.require("GJ_arrow_03_001.png"), sizeMult: 1.6,
-    onActivate: () => fade.go(() => { location.href = BASE; }),
-  }));
-  const nav = new UiMenu("onlineNav");
-  const prev = nav.add(new MenuItem({
-    id: "prev", frame: sprites.require("GJ_arrow_03_001.png"), sizeMult: 1.6,
-    onActivate: () => { top = Math.max(0, top - ROWS); rebuildRows(); },
-  }));
-  const next = nav.add(new MenuItem({
-    id: "next", frame: sprites.require("GJ_arrow_03_001.png"), sizeMult: 1.6,
-    onActivate: () => {
-      if (top + ROWS >= levels.length && exhausted) return;
-      top += ROWS;
-      if (top + ROWS > levels.length) void fetchMore();
-      rebuildRows();
-    },
-  }));
-  const find = nav.add(new MenuItem({
-    id: "find", frame: sprites.require("gj_findBtn_001.png"), spriteScale: 0.8,
-    onActivate: () => search(field.value),
-  }));
-  const rows = new UiMenu("onlineRows");
-  const rebuildRows = () => {
-    rows.items.length = 0;
-    levels.slice(top, top + ROWS).forEach((level, i) => {
-      rows.add(new MenuItem({
-        id: `play-${level.id}`, frame: sprites.require("GJ_playBtn2_001.png"), spriteScale: 0.42,
-        x: LIST_W / 2 - 26, y: LIST_Y + LIST_H / 2 - ROW_H * (i + 0.5),
-        onActivate: () => { void play(level); },
-      }));
-    });
+  const goBack = () => {
+    if (fade.leaving) return;
+    if (view === "info") { status = ""; busy = false; request++; show("browse"); }
+    else if (view === "browse") { request++; busy = false; status = ""; show("search"); }
+    else fade.go(() => { location.href = BASE; });
   };
 
-  const viewScale = () => resolveView(renderer.canvas.width, renderer.canvas.height).scale;
-  const host = new MenuHost(renderer.canvas, [corner, nav, rows], viewScale);
-
-  // --- the text field: a real <input>, laid over the canvas where the box is drawn ---
+  // ---- the text field: a real <input> (focus, IME, the on-screen keyboard), drawn by the canvas ----
   const field = document.createElement("input");
-  field.type = "search";
-  field.value = query;
-  field.placeholder = "Search by name or level ID";
+  field.type = "text";
   field.maxLength = 40;
   field.autocapitalize = "off";
+  field.autocomplete = "off";
   field.spellcheck = false;
-  field.setAttribute("aria-label", "Search online levels");
+  field.enterKeyHint = "search";
+  field.setAttribute("aria-label", "Search online levels by name, user or level ID");
   Object.assign(field.style, {
     position: "fixed", zIndex: "5", border: "0", outline: "0", background: "transparent",
-    color: "#fff", textAlign: "center", fontFamily: "'Pusab', 'Arial Rounded MT Bold', Arial, sans-serif",
-    fontWeight: "bold", padding: "0", margin: "0",
+    color: "transparent", caretColor: "transparent", padding: "0", margin: "0", opacity: "0",
   } satisfies Partial<CSSStyleDeclaration>);
   document.body.appendChild(field);
   field.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "Enter") { search(field.value); field.blur(); }
+    if (e.key === "Enter") { startSearch(0, field.value); }
     if (e.key === "Escape") field.blur();
   });
-  const placeField = (scale: number) => {
+  field.addEventListener("input", persist);
+  const placeField = (scale: number, viewH: number) => {
     const c = renderer.canvas;
     const r = c.getBoundingClientRect();
     const k = (r.width / c.width) * scale; // CSS pixels per design unit
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    field.style.left = `${cx - (FIELD_W / 2) * k}px`;
-    field.style.top = `${cy - (FIELD_Y + FIELD_H / 2) * k}px`;
-    field.style.width = `${FIELD_W * k}px`;
-    field.style.height = `${FIELD_H * k}px`;
-    field.style.fontSize = `${12 * k}px`;
+    field.style.left = `${cx + (FIELD.x - FIELD.w / 2) * k}px`;
+    field.style.top = `${cy - (BAR.y - viewH / 2 + FIELD.h / 2) * k}px`;
+    field.style.width = `${FIELD.w * k}px`;
+    field.style.height = `${FIELD.h * k}px`;
+    field.style.fontSize = `${Math.max(16, 12 * k)}px`; // 16px+: iOS does not zoom the page on focus
   };
+
+  // ---- controls: one menu, rebuilt for the screen being shown ----
+  const menu = new UiMenu("online");
+  const viewScale = () => resolveView(renderer.canvas.width, renderer.canvas.height).scale;
+  const host = new MenuHost(renderer.canvas, [menu], viewScale);
+  let layout = "";
+  const sprite = (id: string, frame: string, x: number, y: number, onActivate: () => void, opts: { scale?: number; flipX?: boolean; sizeMult?: number } = {}) =>
+    menu.add(new MenuItem({
+      id, frame: F(frame), x, y, spriteScale: opts.scale ?? 1, sizeMult: opts.sizeMult ?? 1.2, onActivate,
+      render: (r, px, py, s) => drawUiSprite(r, F(frame), px, py, { scale: s, flipX: opts.flipX }),
+    }));
+  const build = (viewW: number, viewH: number) => {
+    menu.items.length = 0;
+    const L = -viewW / 2, R = viewW / 2, T = viewH / 2, Y = (y: number) => y - viewH / 2;
+    sprite("back", "GJ_arrow_01_001.png", L + 25, T - 22, goBack, { sizeMult: 1.6 });
+    if (view === "search") {
+      // APPROXIMATION: the three bar buttons' spacing
+      const bx = FIELD.x + FIELD.w / 2 + 4 + 19.75;
+      sprite("clear", "GJ_longBtn07_001.png", bx, Y(BAR.y), () => { field.value = ""; persist(); });
+      sprite("find", "GJ_longBtn06_001.png", bx + 42.5, Y(BAR.y), () => startSearch(0, field.value));
+      // the user button: the typed text as a creator's name is what a text search already matches
+      sprite("user", "GJ_longBtn05_001.png", bx + 85, Y(BAR.y), () => startSearch(0, field.value));
+      for (const q of QUICK) {
+        const wide = q.row === 0;
+        const frame = wide ? "GJ_longBtn03_001.png" : "GJ_longBtn04_001.png";
+        const x = wide ? (q.col - 0.5) * 173.5 : (q.col - 1) * 117.5;
+        const y = Y(QUICK_PANEL.y + 35 - q.row * 35);
+        menu.add(new MenuItem({
+          id: `quick-${q.type}`, frame: F(frame), x, y,
+          onActivate: () => startSearch(q.type, ""),
+          render: (r, px, py, s) => {
+            drawUiSprite(r, F(frame), px, py, { scale: s });
+            const w = (wide ? 168.5 : 112.5) * s;
+            label(font, q.label, px - 9 * s, py + 1.5 * s, 0.45 * s, 0, [1, 1, 1], 1, w - 42 * s);
+            drawUiSprite(r, F(q.icon), px + w / 2 - 15 * s, py + 0.5 * s, { scale: s });
+          },
+        }));
+      }
+      DIFF_FILTERS.forEach((d, i) => {
+        menu.add(new MenuItem({
+          id: `diff-${d.diff}`, frame: F(d.frame), x: (i - 3.5) * 43, y: Y(DIFF_PANEL.y), spriteScale: 0.8,
+          onActivate: () => { if (!filters.diffs.delete(d.diff)) filters.diffs.add(d.diff); },
+          render: (r, px, py, s) => {
+            const c = filters.diffs.has(d.diff) ? [1, 1, 1] : DIM;
+            drawUiSprite(r, F(d.frame), px, py, { scale: s, r: c[0], g: c[1], b: c[2] });
+          },
+        }));
+      });
+      LENGTH_NAMES.forEach((name, i) => {
+        menu.add(new MenuItem({
+          id: `len-${i}`, content: { w: 44, h: 26 }, x: (i - 3) * 50, y: Y(LEN_PANEL.y),
+          onActivate: () => { if (!filters.lengths.delete(i)) filters.lengths.add(i); },
+          render: (_r, px, py, s) => label(font, name, px, py, 0.5 * s, 0, filters.lengths.has(i) ? [1, 1, 1] : DIM, 1, 44 * s),
+        }));
+      });
+      menu.add(new MenuItem({
+        id: "star", frame: F("GJ_starsIcon_001.png"), x: 3 * 50, y: Y(LEN_PANEL.y),
+        onActivate: () => { filters.star = !filters.star; },
+        render: (r, px, py, s) => {
+          const c = filters.star ? [1, 1, 1] : DIM;
+          drawUiSprite(r, F("GJ_starsIcon_001.png"), px, py, { scale: s, r: c[0], g: c[1], b: c[2] });
+        },
+      }));
+    } else if (view === "browse") {
+      sprite("prev", "GJ_arrow_03_001.png", L + 24, Y(LIST.y), () => turnPage(-1), { sizeMult: 1.6 });
+      sprite("next", "GJ_arrow_03_001.png", R - 24, Y(LIST.y), () => turnPage(1), { flipX: true, sizeMult: 1.6 });
+      sprite("refresh", "GJ_updateBtn_001.png", R - 26, Y(26), () => { if (!busy) void load(); });
+    } else {
+      sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
+    }
+  };
+
+  // ---- the list: drag / wheel to scroll, tap a cell's View button (or the cell) to open it ----
+  const listRect = (viewH: number) => ({ x0: -LIST.w / 2, y0: LIST.y - viewH / 2 - LIST.h / 2, w: LIST.w, h: LIST.h });
+  let drag: { id: number; y: number; scroll: number; moved: boolean } | null = null;
+  const inList = (p: { x: number; y: number }) => {
+    const r = listRect(resolveView(renderer.canvas.width, renderer.canvas.height).viewH);
+    return p.x >= r.x0 && p.x <= r.x0 + r.w && p.y >= r.y0 && p.y <= r.y0 + r.h;
+  };
+  renderer.canvas.addEventListener("pointerdown", (e) => {
+    if (view !== "browse" || e.button !== 0 || drag || host.touch.selectedItem) return;
+    const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
+    if (!inList(p)) return;
+    drag = { id: e.pointerId, y: p.y, scroll, moved: false };
+    renderer.canvas.setPointerCapture(e.pointerId);
+  });
+  renderer.canvas.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
+    if (Math.abs(p.y - drag.y) > 4) drag.moved = true;
+    if (drag.moved) scroll = Math.max(0, Math.min(maxScroll(), drag.scroll + (p.y - drag.y)));
+  });
+  const endDrag = (e: PointerEvent, tap: boolean) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!tap || d.moved || busy) return;
+    const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
+    if (!inList(p)) return;
+    const r = listRect(resolveView(renderer.canvas.width, renderer.canvas.height).viewH);
+    const i = Math.floor((r.y0 + r.h + scroll - p.y) / CELL_H);
+    if (levels[i]) { level = levels[i]; status = ""; show("info"); }
+  };
+  renderer.canvas.addEventListener("pointerup", (e) => endDrag(e, true));
+  renderer.canvas.addEventListener("pointercancel", (e) => endDrag(e, false));
+  renderer.canvas.addEventListener("wheel", (e) => {
+    if (view !== "browse") return;
+    e.preventDefault();
+    scroll = Math.max(0, Math.min(maxScroll(), scroll + e.deltaY * (e.deltaMode === 1 ? 30 : 0.6)));
+  }, { passive: false });
 
   addEventListener("keydown", (e) => {
     if (fade.leaving) return;
-    if (e.code === "Escape") { e.preventDefault(); back.onActivate?.(); }
-    else if (e.code === "ArrowRight") next.onActivate?.();
-    else if (e.code === "ArrowLeft") prev.onActivate?.();
-    else if (e.code === "Slash" || e.code === "Enter") { e.preventDefault(); field.focus(); }
+    if (e.code === "Escape") { e.preventDefault(); goBack(); return; }
+    if (view === "search") {
+      if (e.code === "Enter") { e.preventDefault(); startSearch(0, field.value); }
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) field.focus(); // typing anywhere goes to the field
+    } else if (view === "browse") {
+      if (e.code === "ArrowRight") turnPage(1);
+      else if (e.code === "ArrowLeft") turnPage(-1);
+      else if (e.code === "ArrowDown") scroll = Math.min(maxScroll(), scroll + CELL_H);
+      else if (e.code === "ArrowUp") scroll = Math.max(0, scroll - CELL_H);
+    } else if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); void play(); }
   });
+
+  // ---- the screens ----
+  const drawCorners = (viewW: number, viewH: number) => {
+    const art = F("GJ_sideArt_001.png");
+    drawUiSprite(renderer, art, -viewW / 2 + 35.75, -viewH / 2 + 35.25);
+    drawUiSprite(renderer, art, viewW / 2 - 35.75, -viewH / 2 + 35.25, { flipX: true });
+  };
+  const drawFace = (l: OnlineLevel, x: number, y: number, scale: number) => {
+    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), x, y + 5.5 * scale, { scale });
+    drawUiSprite(renderer, F(FACE[l.difficulty]), x, y, { scale });
+  };
+  const drawStars = (l: OnlineLevel, x: number, y: number, scale: number) => {
+    if (l.stars <= 0) return;
+    const icon = l.length === 5 ? "GJ_moonsIcon_001.png" : "GJ_starsIcon_001.png";
+    const w = widthOf(font, `${l.stars}`, 0.4 * scale);
+    label(font, `${l.stars}`, x - 5 * scale, y, 0.4 * scale, 0);
+    drawUiSprite(renderer, F(icon), x + w / 2 + 3 * scale, y, { scale: 0.6 * scale });
+  };
+
+  const drawSearch = (viewW: number, viewH: number, now: number) => {
+    const Y = (y: number) => y - viewH / 2;
+    drawCorners(viewW, viewH);
+    nine(square, 0, Y(BAR.y), PANEL_W, BAR.h, BAR.color);
+    nine(squareSmall, FIELD.x, Y(BAR.y), FIELD.w, FIELD.h, FIELD.color);
+    const typed = field.value;
+    const focused = document.activeElement === field;
+    if (typed) label(font, typed, FIELD.x, Y(BAR.y) + 1, 0.6, 0, [1, 1, 1], 1, FIELD.w - 16);
+    else if (!focused) label(font, "Enter a level, user or id", FIELD.x, Y(BAR.y) + 1, 0.6, 0, PLACEHOLDER, 1, FIELD.w - 16);
+    if (focused && Math.floor(now / 500) % 2 === 0) {
+      const w = Math.min(FIELD.w - 16, widthOf(font, typed, 0.6));
+      flat(FIELD.x + w / 2 + 2, Y(BAR.y), 1.5, 16, [1, 1, 1]);
+    }
+    label(font, "Quick Search", 0, Y(QUICK_PANEL.y + QUICK_PANEL.h / 2 + 6.5), 0.5);
+    nine(square, 0, Y(QUICK_PANEL.y), PANEL_W, QUICK_PANEL.h, QUICK_PANEL.color);
+    label(font, "Filters", 0, Y(DIFF_PANEL.y + DIFF_PANEL.h / 2 + 8), 0.5);
+    nine(square, 0, Y(DIFF_PANEL.y), PANEL_W, DIFF_PANEL.h, DIFF_PANEL.color);
+    nine(square, 0, Y(LEN_PANEL.y), PANEL_W, LEN_PANEL.h, LEN_PANEL.color);
+  };
+
+  const drawCell = (l: OnlineLevel, x0: number, y0: number, odd: boolean) => {
+    // x0, y0: the cell's bottom-left corner. APPROXIMATION: positions inside the cell.
+    flat(x0 + LIST.w / 2, y0 + CELL_H / 2, LIST.w, CELL_H, odd ? CELL_ODD : CELL_EVEN);
+    drawFace(l, x0 + 26, y0 + (l.stars > 0 ? 54 : 46), 0.9);
+    drawStars(l, x0 + 26, y0 + 19, 1);
+    label(font, l.name, x0 + 52, y0 + 72, 0.8, -1, [1, 1, 1], 1, 190);
+    label(goldFont, `By ${l.author}`, x0 + 52, y0 + 51, 0.6, -1, [1, 1, 1], 1, 190);
+    label(font, songOf(l), x0 + 52, y0 + 33, 0.45, -1, l.songId ? SONG_PINK : SONG_BLUE, 1, 190);
+    let x = x0 + 52;
+    const stat = (icon: string, text: string) => {
+      drawUiSprite(renderer, F(icon), x + 6, y0 + 14, { scale: 0.55 });
+      label(font, text, x + 15, y0 + 14.5, 0.4, -1);
+      x += 15 + widthOf(font, text, 0.4) + 9;
+    };
+    stat("GJ_timeIcon_001.png", LENGTH_NAMES[l.length]);
+    stat("GJ_downloadsIcon_001.png", compact(l.downloads));
+    stat("GJ_likesIcon_001.png", compact(l.likes));
+    for (let c = 0; c < Math.min(3, l.coins); c++) {
+      drawUiSprite(renderer, F("usercoin_small01_001.png"), x + 8 + c * 11, y0 + 14, { scale: 0.8 });
+    }
+    textButton("View", x0 + VIEW_BTN.x, y0 + VIEW_BTN.y, VIEW_BTN.w, VIEW_BTN.h, 0.6);
+  };
+
+  const drawBrowse = (viewW: number, viewH: number, scale: number) => {
+    const Y = (y: number) => y - viewH / 2;
+    drawCorners(viewW, viewH);
+    const r = listRect(viewH);
+    flat(0, Y(LIST.y), LIST.w, LIST.h, LIST_BG);
+    // the cells, clipped to the list box
+    renderer.flush();
+    const gl = renderer.ctx, c = renderer.canvas;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.round(c.width / 2 + r.x0 * scale), Math.round(c.height / 2 + r.y0 * scale),
+      Math.round(r.w * scale), Math.round(r.h * scale));
+    levels.forEach((l, i) => {
+      const y0 = r.y0 + r.h + scroll - (i + 1) * CELL_H;
+      if (y0 > r.y0 + r.h || y0 + CELL_H < r.y0) return;
+      drawCell(l, r.x0, y0, i % 2 === 0);
+    });
+    renderer.flush();
+    gl.disable(gl.SCISSOR_TEST);
+    // GJListLayer's frame. APPROXIMATION: how far the four pieces overlap the box.
+    const side = F("GJ_table_side_001.png");
+    drawUiSprite(renderer, side, r.x0 - 7, Y(LIST.y), { scaleY: LIST.h / 64 });
+    drawUiSprite(renderer, side, r.x0 + r.w + 7, Y(LIST.y), { scaleY: LIST.h / 64, flipX: true });
+    drawUiSprite(renderer, F("GJ_table_bottom_001.png"), 0, r.y0 - 8);
+    drawUiSprite(renderer, F("GJ_table_top_001.png"), 0, r.y0 + r.h + 14);
+    label(font, TITLES[req.type] ?? "Online Levels", 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
+    if (levels.length) {
+      const first = page * 10 + 1;
+      label(goldFont, `${first} to ${first + levels.length - 1} of ${total}`, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
+    }
+    for (const it of menu.items) {
+      if (it.id === "prev" && page === 0) it.scale = 0;
+      else if (it.id === "next" && (page + 1) * 10 >= total) it.scale = 0;
+      else if ((it.id === "prev" || it.id === "next") && it.scale === 0) it.scale = 1;
+    }
+  };
+
+  const drawInfo = (viewW: number, viewH: number, l: OnlineLevel) => {
+    // APPROXIMATION: every position on this screen
+    const Y = (y: number) => y - viewH / 2;
+    drawCorners(viewW, viewH);
+    label(font, l.name, 0, Y(303), 0.8, 0, [1, 1, 1], 1, 300);
+    label(goldFont, `By ${l.author}`, 0, Y(281), 0.8, 0, [1, 1, 1], 1, 200);
+    drawFace(l, -120, Y(l.stars > 0 ? 218 : 211), 1.1);
+    drawStars(l, -120, Y(177), 1.25);
+    for (let c = 0; c < Math.min(3, l.coins); c++) {
+      drawUiSprite(renderer, F("usercoin_small01_001.png"), -120 + (c - (Math.min(3, l.coins) - 1) / 2) * 14, Y(160));
+    }
+    const stat = (icon: string, text: string, y: number) => {
+      drawUiSprite(renderer, F(icon), 100, Y(y));
+      label(font, text, 116, Y(y) + 0.5, 0.5, -1);
+    };
+    stat("GJ_downloadsIcon_001.png", `${l.downloads}`, 239);
+    stat("GJ_timeIcon_001.png", LENGTH_NAMES[l.length], 211);
+    stat("GJ_likesIcon_001.png", `${l.likes}`, 183);
+
+    const prog = onlineProgress(l.id);
+    const progress = (title: string, pct: number, y: number, c: Rgb) => {
+      const w = 238, h = 14;
+      label(font, title, 0, Y(y + 15), 0.5);
+      renderer.draw(bar.tex, bar.texW, bar.texH, bar.frame, 0, Y(y), w, h, 0, 0, 0, 0, 0.5);
+      if (pct > 0) {
+        const fw = (w - 4) * pct / 100, fx = bar.texW * pct / 100;
+        renderer.draw(bar.tex, bar.texW, bar.texH,
+          { x: 0, y: 0, w: fx, h: bar.texH, rotated: false, offsetX: 0, offsetY: 0, sourceW: fx, sourceH: bar.texH },
+          -(w - 4) / 2 + fw / 2, Y(y), fw, h - 4, 0, c[0], c[1], c[2], 1);
+      }
+      label(font, `${pct}%`, 0, Y(y) + 0.5, 0.4);
+    };
+    progress("Normal Mode", prog.normal, 123, rgb(0, 255, 0));
+    progress("Practice Mode", prog.practice, 86, rgb(0, 255, 255));
+
+    // the song. APPROXIMATION: a plain panel where the game has CustomSongWidget
+    nine(square, 0, Y(36), 358, 50, [0, 0, 0], 0.3);
+    label(font, songOf(l), -168, Y(45), 0.6, -1, l.songId ? SONG_PINK : SONG_BLUE, 1, 330);
+    label(goldFont, l.songId ? `Song ID: ${l.songId}` : "Geometry Dash soundtrack", -168, Y(25), 0.5, -1);
+    if (chatFont && l.description) label(chatFont, l.description, 0, Y(262), 0.7, 0, [1, 1, 1], 0.8, 380);
+    label(goldFont, `ID: ${l.id}`, 168, Y(25), 0.5, 1);
+  };
+
+  // ---- come back where the player left (after playing a level, or a reload) ----
+  try {
+    const s = JSON.parse(sessionStorage.getItem(STATE_KEY) ?? "null") as Stored | null;
+    if (s && s.req && typeof s.page === "number") {
+      field.value = s.text ?? "";
+      req = { ...emptySearch(), ...s.req };
+      for (const d of req.diffs) filters.diffs.add(d);
+      for (const n of req.lengths) filters.lengths.add(n);
+      filters.star = req.star;
+      page = s.page;
+      level = s.level;
+      if (s.view !== "search") {
+        const keep = s.scroll ?? 0;
+        void load().then(() => { scroll = Math.min(maxScroll(), keep); });
+      }
+      view = s.view === "info" && level ? "info" : s.view === "search" ? "search" : "browse";
+    }
+  } catch { /* unreadable state: start at the search screen */ }
+  field.style.display = view === "search" ? "block" : "none";
 
   let last = performance.now();
   const loop = () => {
@@ -248,83 +590,43 @@ export async function startOnlineLevels(renderer: Renderer) {
     last = now;
     renderer.resize();
     const { scale, viewW, viewH } = resolveView(renderer.canvas.width, renderer.canvas.height);
-    const s = screenBounds(viewW, viewH);
-    placeField(scale);
-
-    const bp = fromGdUi(s.left + 24, s.top - 23, viewW, viewH);
-    back.x = bp.x; back.y = bp.y;
-    prev.x = -LIST_W / 2 - 22; prev.y = LIST_Y;
-    next.x = LIST_W / 2 + 22; next.y = LIST_Y;
-    find.x = FIELD_W / 2 + 26; find.y = FIELD_Y;
+    const key = `${view}:${viewW}:${viewH}`;
+    if (key !== layout) { layout = key; build(viewW, viewH); }
+    if (view === "search") placeField(scale, viewH);
     host.update(dt);
+    spin += dt;
 
     renderer.camera = { x: 0, y: 0, scale };
     renderer.begin();
     renderer.draw(gradient.tex, gradient.texW, gradient.texH, gradient.frame,
       0, 0, viewW + 10, viewH + 10, 0, BG[0], BG[1], BG[2], 1);
+    if (view === "search") drawSearch(viewW, viewH, now);
+    else if (view === "browse") drawBrowse(viewW, viewH, scale);
+    else if (level) drawInfo(viewW, viewH, level);
+    for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
 
-    // search field and list panel: the game's dark rounded square
-    // (the field is shorter than the square's own corners, so it is a flat rect)
-    rect(0, FIELD_Y, FIELD_W + 16, FIELD_H + 4, 0.5);
-    drawNineSlice(renderer, panel, 0, LIST_Y, LIST_W + 12, LIST_H + 12, { a: 0.5 });
-
-    const shown = levels.slice(top, top + ROWS);
-    shown.forEach((level, i) => {
-      const y = LIST_Y + LIST_H / 2 - ROW_H * (i + 0.5);
-      const x0 = -LIST_W / 2;
-      if (i % 2 === 1) rect(0, y, LIST_W, ROW_H, 0.2);
-      drawUiSprite(renderer, sprites.require(FACE[level.difficulty]), x0 + 22, y + 3, { scale: 0.62 });
-      if (level.stars > 0) {
-        drawLabel(renderer, font, `${level.stars}`, x0 + 19, y - 14, 0.28, 1);
-        drawUiSprite(renderer, sprites.require("GJ_starsIcon_001.png"), x0 + 26, y - 14, { scale: 0.42 });
-      }
-      const nameW = font.measure(level.name) * HD * 0.48;
-      drawLabel(renderer, font, level.name, x0 + 44, y + 10, nameW > 200 ? 0.48 * 200 / nameW : 0.48, -1);
-      drawLabel(renderer, goldFont, `By ${level.author}`, x0 + 44, y - 3, 0.42, -1);
-      // length, downloads, likes
-      let x = x0 + 44;
-      const stat = (icon: string, text: string) => {
-        drawUiSprite(renderer, sprites.require(icon), x + 5, y - 14, { scale: 0.42 });
-        drawLabel(renderer, font, text, x + 12, y - 14, 0.26, -1);
-        x += 16 + font.measure(text) * HD * 0.26 + 8;
-      };
-      stat("GJ_timeIcon_001.png", LENGTH_NAMES[level.length]);
-      stat("GJ_downloadsIcon_001.png", compact(level.downloads));
-      stat("GJ_likesIcon_001.png", compact(level.likes));
-      const song = level.songId ? level.songName : "";
-      if (song) {
-        const sw = font.measure(song) * HD * 0.22;
-        drawLabel(renderer, font, song, LIST_W / 2 - 52, y - 14, sw > 110 ? 0.22 * 110 / sw : 0.22, 1, "middle", 0.75);
-      }
-    });
-    for (const it of rows.items) it.draw(renderer, rows.x, rows.y);
-
-    if (status) drawLabel(renderer, font, status, 0, levels.length ? LIST_Y - LIST_H / 2 - 16 : LIST_Y, 0.4);
-    else if (levels.length) {
-      drawLabel(renderer, goldFont, `${top + 1} to ${Math.min(top + ROWS, levels.length)} of ${total}`,
-        0, LIST_Y - LIST_H / 2 - 16, 0.5);
+    if (busy) {
+      const y = view === "info" ? 160 - viewH / 2 - 15 : 0;
+      renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, 40, 40, -spin * 360, 1, 1, 1, 0.9);
     }
-
-    drawUiSprite(renderer, sprites.require("GJ_arrow_03_001.png"), back.x, back.y, { scale: back.scale });
-    if (top > 0) drawUiSprite(renderer, sprites.require("GJ_arrow_03_001.png"), prev.x, prev.y, { scale: prev.scale });
-    if (top + ROWS < levels.length || !exhausted) {
-      drawUiSprite(renderer, sprites.require("GJ_arrow_03_001.png"), next.x, next.y, { scale: next.scale, flipX: true });
-    }
-    drawUiSprite(renderer, sprites.require("gj_findBtn_001.png"), find.x, find.y, { scale: 0.8 * find.scale });
+    if (status) label(font, status, 0, view === "info" ? 160 - viewH / 2 - 15 + (busy ? -32 : 0) : busy ? -34 : 0, 0.5);
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();
     requestAnimationFrame(loop);
   };
-
-  rebuildRows();
-  void fetchMore();
   loop();
 
   (window as unknown as Record<string, unknown>).__online = {
     get info() {
-      return { query, status, busy, top, total, levels: levels.map((l) => ({ id: l.id, name: l.name })) };
+      return {
+        view, query: req.query, type: req.type, status, busy, page, total, scroll,
+        level: level ? { id: level.id, name: level.name } : null,
+        levels: levels.map((l) => ({ id: l.id, name: l.name })),
+        items: menu.items.map((i) => ({ id: i.id, x: i.x, y: i.y })),
+      };
     },
-    search,
+    search: (q: string, type = 0) => startSearch(type, q),
+    open: (i: number) => { if (levels[i]) { level = levels[i]; show("info"); } },
   };
 }
