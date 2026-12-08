@@ -56,6 +56,12 @@ const start = custom
 const inGameplay = !!custom || (params.has("level") && !params.has("static"));
 mountBugReport(canvas, !inGameplay);
 
+// A phone or tablet held upright shows the "rotate your device" cover
+// (index.html). The level underneath must not keep running blind, so entering
+// portrait pauses it the way leaving the window does.
+const portrait = window.matchMedia("(orientation: portrait) and (pointer: coarse)");
+portrait.addEventListener("change", (e) => { if (e.matches) window.dispatchEvent(new Event("blur")); });
+
 // Drop a `.gmd` (a level exported from the game) anywhere to play it.
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {

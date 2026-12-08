@@ -11,12 +11,26 @@
         font: 600 20px/1.4 system-ui, sans-serif; color: #fff; text-align: center; padding: 24px;
         pointer-events: none; }
       #boot.error { color: #ffb4b4; pointer-events: auto; }
+      /* phones and tablets held upright: the game is landscape-only, as the original is */
+      #rotate { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column;
+        align-items: center; justify-content: center; gap: 18px; background: #000; color: #fff;
+        font: 600 20px/1.4 system-ui, sans-serif; text-align: center; padding: 24px; }
+      #rotate svg { width: 96px; height: 96px; animation: rotate-hint 2.4s ease-in-out infinite; }
+      @keyframes rotate-hint { 0%, 25% { transform: rotate(0deg); } 60%, 100% { transform: rotate(-90deg); } }
+      @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
       #boot small { display: block; margin-top: 12px; font-weight: 400; font-size: 13px; opacity: .6; }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
     <div id="boot">Loading…</div>
+    <div id="rotate" role="alert">
+      <svg viewBox="0 0 96 96" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" aria-hidden="true">
+        <rect x="30" y="12" width="36" height="72" rx="7" />
+        <line x1="42" y1="74" x2="54" y2="74" stroke-linecap="round" />
+      </svg>
+      Rotate your device to play
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
