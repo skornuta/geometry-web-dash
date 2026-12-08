@@ -156,7 +156,7 @@ test("the file name and format tag are the agreed constants", () => {
   const out = JSON.parse(exportSave(save.save()));
   assert.equal(out.format, "gd-web-save-file");
   assert.equal(out.version, 1);
-  assert.deepEqual(Object.keys(out.save).sort(), ["icons", "levels", "settings", "v"]);
+  assert.deepEqual(Object.keys(out.save).sort(), ["icons", "keybinds", "levels", "settings", "v"]);
 });
 
 test("applying a refused file leaves the save and storage untouched and does not reload", () => {

@@ -26,12 +26,12 @@ export const SAVE_FILE_NAME = "geometry-dash-save.json";
 export const SAVE_FORMAT = "gd-web-save-file";
 const FILE_VERSION = 1;
 
-/** the file text for a save: the four fields the save holds, under the envelope */
+/** the file text for a save: the fields the save holds, under the envelope */
 export function exportSave(data: SaveData): string {
   return JSON.stringify({
     format: SAVE_FORMAT,
     version: FILE_VERSION,
-    save: { v: data.v, levels: data.levels, settings: data.settings, icons: data.icons },
+    save: { v: data.v, levels: data.levels, settings: data.settings, icons: data.icons, keybinds: data.keybinds },
   }, null, 2);
 }
 

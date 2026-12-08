@@ -15,6 +15,7 @@
  * degrades to an in-memory save rather than throwing.
  */
 
+import { defaultKeybinds, migrateKeybinds, type Keybinds } from "./keybinds.ts";
 import { EXTRA_COUNTS, EXTRA_KEYS, ICON_COUNTS, ICON_TABS, PLAYER_COLORS } from "./icons.ts";
 
 const KEY = "gd-web-save";
@@ -163,6 +164,8 @@ export interface SaveData {
   levels: Record<string, LevelStats>;
   settings: Settings;
   icons: IconKit;
+  /** which keys drive which action — see keybinds.ts */
+  keybinds: Keybinds;
 }
 
 export function emptyStats(): LevelStats {
@@ -188,6 +191,7 @@ function defaults(): SaveData {
       jetpack: 1, trail: 1, deathEffect: 1,
       col1: 0, col2: 3, glow: false,
     },
+    keybinds: defaultKeybinds(),
   };
 }
 
@@ -222,6 +226,7 @@ function migrate(raw: unknown): SaveData {
     if (isIndex(ic.col2, 0, PLAYER_COLORS.length - 1)) out.icons.col2 = ic.col2;
     out.icons.glow = ic.glow === true;
   }
+  out.keybinds = migrateKeybinds(o.keybinds);
   if (o.levels && typeof o.levels === "object") {
     for (const [k, v] of Object.entries(o.levels as Record<string, unknown>)) {
       if (!v || typeof v !== "object") continue;
@@ -337,6 +342,16 @@ export function settings(): Settings {
 
 export function setSettings(patch: Partial<Settings>) {
   Object.assign(save().settings, patch);
+  flush();
+}
+
+/** the live keybinds; mutate through keybinds.ts, then `flush()` */
+export function keybinds(): Keybinds {
+  return save().keybinds;
+}
+
+export function resetKeybinds() {
+  save().keybinds = defaultKeybinds();
   flush();
 }
 

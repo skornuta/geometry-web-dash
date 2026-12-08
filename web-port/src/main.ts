@@ -5,6 +5,7 @@ import { startPlayLevel } from "./scenes/playLevel.ts";
 import { startMainMenu } from "./scenes/mainMenu.ts";
 import { startMenu } from "./scenes/menu.ts";
 import { startGarage } from "./scenes/garage.ts";
+import { mountFullscreen } from "./fullscreen.ts";
 import { loadCustomLevel, parseGmd, storeCustomLevel } from "./gd/gmd.ts";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -61,6 +62,8 @@ mountBugReport(canvas, !inGameplay);
 // portrait pauses it the way leaving the window does.
 const portrait = window.matchMedia("(orientation: portrait) and (pointer: coarse)");
 portrait.addEventListener("change", (e) => { if (e.matches) window.dispatchEvent(new Event("blur")); });
+
+mountFullscreen();
 
 // Drop a `.gmd` (a level exported from the game) anywhere to play it.
 window.addEventListener("dragover", (e) => e.preventDefault());

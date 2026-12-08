@@ -75,6 +75,7 @@ import {
 import { gameplaySfx, musicUrl, SFX } from "../gd/audio-map.ts";
 import { COINS_PER_LEVEL, LEVELS } from "../gd/levels.ts";
 import { BACK_LIMB_TINT } from "../gd/anim.ts";
+import { actionForKey } from "../gd/keybinds.ts";
 import { animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim, type LimbMode } from "../gd/player-anim.ts";
 import {
   CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap,
@@ -947,7 +948,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     pointer = null;
     if (!active) return;
     if (renderer.canvas.hasPointerCapture(active.id)) renderer.canvas.releasePointerCapture(active.id);
-    release();
+    if (jumpHolds.size === 0) release();
   };
   const pointerButton = (e: PointerEvent) => {
     if (!pointer || pointer.canceled || gameOptions || pointer.paused !== paused
@@ -957,8 +958,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     return uiButtons.find(b => b.id === pointer!.button
       && Math.abs(p.x - b.x) <= b.w / 2 && Math.abs(p.y - b.y) <= b.h / 2);
   };
-  const isJumpKey = (e: KeyboardEvent) =>
-    e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW";
+  /** the action a key is bound to (keybinds.ts); the binds are read live */
+  const keyAction = (e: KeyboardEvent) => actionForKey(save.keybinds(), e.code);
+  /**
+   * Everything currently holding the jump down: bound keys ("k:Space") and
+   * extra fingers ("p:<pointerId>"). The input is only released when the last
+   * of them lets go, so rolling from one key or finger to another keeps the
+   * hold, and each new one is a fresh press — as separate touches are in GD.
+   */
+  const jumpHolds = new Set<string>();
+  const dropHold = (id: string) => {
+    if (jumpHolds.delete(id) && jumpHolds.size === 0 && !pointer) release();
+  };
   /**
    * Pausing must freeze the music too, not just the sim — otherwise the track
    * runs on under the menu and is out of sync with the level when you resume.
@@ -971,7 +982,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     paused = v;
     showBugReport(v);
     cancelPointer();
-    if (v) release();
+    if (v) { jumpHolds.clear(); release(); }
     void audio.setSuspended(v);
   };
 
@@ -1031,7 +1042,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (e.code === "Escape") { e.preventDefault(); closeGameOptions(); }
       return;
     }
-    if (e.code === "Escape") {
+    const action = keyAction(e);
+    if (e.code === "Escape" || action === "pause") {
       e.preventDefault();
       if (e.repeat) return;
       if (sim.ended && !completed) return;
@@ -1067,25 +1079,41 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       return;
     }
     // Z places a checkpoint and X removes the last one — the original's Steam
-    // keybinds. Both are practice-only and do nothing while dead.
-    if (practice && !sim.dead && (e.code === "KeyZ" || e.code === "KeyX")) {
+    // keys, and the defaults here. Both are practice-only and do nothing while dead.
+    if (action === "placeCheckpoint" || action === "removeCheckpoint") {
+      if (!practice || sim.dead) return;
       e.preventDefault();
       if (e.repeat) return;
-      if (e.code === "KeyZ") {
+      if (action === "placeCheckpoint") {
         if (!save.settings().disableCheckpoints) checkpoints.place(sim, camY, true);
       } else checkpoints.remove();
       return;
     }
-    if (!isJumpKey(e)) return;
+    if (action === "restart") {
+      e.preventDefault();
+      if (!e.repeat && !sim.ended) { jumpHolds.clear(); release(); reset(); }
+      return;
+    }
+    if (action !== "jump") return;
     e.preventDefault();
-    if (!e.repeat) press(); else holding = true;
+    if (!e.repeat) { jumpHolds.add(`k:${e.code}`); press(); } else holding = true;
   });
-  addEventListener("keyup", (e) => { if (isJumpKey(e)) release(); });
+  // by code, not by action: a key rebound while held must still let go
+  addEventListener("keyup", (e) => dropHold(`k:${e.code}`));
   renderer.canvas.style.touchAction = "none";
   addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !e.isPrimary || pointer) return;
+    if (e.button !== 0) return;
     // Popup menus and slider thumbs claim their own gestures before this handler.
     if (gameOptions || e.target !== renderer.canvas) return;
+    if (pointer) {
+      // a second finger while the first is still down: another press. Buttons
+      // stay with the first finger, so a stray thumb cannot hit Pause.
+      if (e.pointerType !== "touch" || paused || completed || sim.ended) return;
+      e.preventDefault();
+      jumpHolds.add(`p:${e.pointerId}`);
+      press();
+      return;
+    }
     e.preventDefault();
     const canvas = renderer.canvas;
     const { scale } = resolveView(canvas.width, canvas.height);
@@ -1101,7 +1129,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!renderer.canvas.hasPointerCapture(e.pointerId) || !pointerButton(e)) pointer.canceled = true;
   });
   addEventListener("pointerup", (e) => {
-    if (pointer?.id !== e.pointerId || !e.isPrimary || e.button !== 0) return;
+    dropHold(`p:${e.pointerId}`);
+    if (pointer?.id !== e.pointerId || e.button !== 0) return;
     // Explicit release can precede delivery of `lostpointercapture`.
     const button = renderer.canvas.hasPointerCapture(e.pointerId) ? pointerButton(e) : undefined;
     cancelPointer();
@@ -1110,7 +1139,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       button.action();
     }
   });
-  addEventListener("pointercancel", (e) => { if (pointer?.id === e.pointerId) cancelPointer(); });
+  addEventListener("pointercancel", (e) => {
+    dropHold(`p:${e.pointerId}`);
+    if (pointer?.id === e.pointerId) cancelPointer();
+  });
   renderer.canvas.addEventListener("lostpointercapture", (e) => {
     if (pointer?.id === e.pointerId) cancelPointer();
   });

@@ -18,6 +18,7 @@ import { HD } from "../gd/sheets.ts";
 import * as save from "../gd/save.ts";
 import { MenuHost, MenuItem, UiMenu } from "./controls.ts";
 import { VolumeSliders } from "./volumeSliders.ts";
+import { KeybindsPopup } from "./keybindsPopup.ts";
 import {
   UiSprites, drawNineSlice, drawUiSprite, type LooseTexture,
 } from "./sprites.ts";
@@ -95,7 +96,7 @@ export class OptionsOverlay {
   private readonly toggles: UiMenu;
   private readonly sliders: VolumeSliders;
   private host: MenuHost | null = null;
-  private popup: TogglePopup | null = null;
+  private popup: TogglePopup | KeybindsPopup | null = null;
   private readonly disposers: (() => void)[] = [];
 
   constructor(deps: OptionsDeps) {
@@ -191,6 +192,11 @@ export class OptionsOverlay {
   /** Escape closes the popup first, then the drop-down. Returns true if handled. */
   handleKey(code: string): boolean {
     if (code !== "Escape") return false;
+    if (this.popup instanceof KeybindsPopup) {
+      // back to the Options popup it was opened from
+      if (!this.popup.capturing) this.openMoreOptions();
+      return true;
+    }
     if (this.popup) { this.closePopup(); return true; }
     this.deps.onClose();
     return true;
@@ -198,7 +204,23 @@ export class OptionsOverlay {
 
   /** the `Options` button — `MoreOptionsLayer`, filtered to what this port stores */
   openMoreOptions() {
+    this.popup?.dispose();
+    // The "Keys" button. `MoreOptionsLayer` has an `onKeybindings` handler in
+    // 2.2081; its button's place was not decoded, so this one sits in the
+    // popup's bottom-left corner as the port's own choice.
+    const kw = 50 + BUTTON_SPRITE_PAD;
+    const kh = this.deps.goldFont.font.lineHeight * HD + 4;
+    const keys = new MenuItem({
+      id: "keys", content: { w: kw, h: kh },
+      x: -POPUP_W / 2 + 46, y: -POPUP_H / 2 + 24, spriteScale: 0.8,
+      render: (r, x, y, scale) => {
+        drawNineSlice(r, this.deps.textures.button, x, y, kw * scale, kh * scale);
+        drawLabel(r, this.deps.goldFont, "Keys", x, y + 2 * scale, scale);
+      },
+      onActivate: () => this.openKeybinds(),
+    });
     this.popup = new TogglePopup({
+      extra: [keys],
       renderer: this.deps.renderer,
       sprites: this.deps.sprites,
       font: this.deps.font,
@@ -212,6 +234,19 @@ export class OptionsOverlay {
       closeScale: MORE_OPTIONS_CLOSE_SCALE,
       closeInset: MORE_OPTIONS_CLOSE_INSET,
       onClose: () => this.closePopup(),
+    });
+    this.rebuildHost();
+  }
+
+  /** the custom keybinds popup; closing it returns to the Options popup */
+  openKeybinds() {
+    this.popup?.dispose();
+    this.popup = new KeybindsPopup({
+      renderer: this.deps.renderer, sprites: this.deps.sprites,
+      font: this.deps.font, goldFont: this.deps.goldFont,
+      panel: this.deps.textures.square01, button: this.deps.textures.button,
+      white: this.deps.textures.white,
+      onClose: () => this.openMoreOptions(),
     });
     this.rebuildHost();
   }
@@ -410,6 +445,8 @@ export interface TogglePopupDeps {
   /** the close button's scale and inset from the panel corner (see MORE_OPTIONS_CLOSE_*) */
   closeScale?: number;
   closeInset?: number;
+  /** further controls drawn on every page (the port's "Keys" button) */
+  extra?: readonly MenuItem[];
   /** `didToggleGV`: the scene may hold live state mirroring a setting */
   onChange?(key: keyof save.Settings, value: boolean): void;
   onClose(): void;
@@ -555,6 +592,7 @@ export class TogglePopup {
       if (row.info) items.push(row.info);
     }
     items.push(this.close);
+    if (this.deps.extra) items.push(...this.deps.extra);
     if (this.arrows) items.push(...this.arrows);
   }
 
@@ -616,6 +654,7 @@ export class TogglePopup {
     drawUiSprite(renderer, sprites.require(POPUP_CLOSE_FRAME),
       this.menu.x + this.close.x, this.menu.y + this.close.y,
       { scale: (this.deps.closeScale ?? POPUP_CLOSE_SCALE) * this.close.scale });
+    if (!this.infoOpen) for (const it of this.deps.extra ?? []) it.draw(renderer, this.menu.x, this.menu.y);
     if (this.arrows) {
       const [prev, next] = this.arrows;
       const frame = sprites.require(MORE_OPTIONS_ARROW_FRAME);
