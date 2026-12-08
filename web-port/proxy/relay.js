@@ -31,7 +31,11 @@ async function post(endpoint, fields) {
     headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "" },
     body: body.toString(),
   });
-  return res.text();
+  const answer = await res.text();
+  // a refusal from the server's front door (Cloudflare "error code: 1005" with a
+  // 403, say) is not an answer: report it, so it is neither parsed nor cached
+  if (!res.ok) throw new Error(`the level server answered ${res.status}: ${answer.trim().slice(0, 80)}`);
+  return answer;
 }
 
 const digits = (v, max = 12) => typeof v === "string" && v.length <= max && /^\d+$/.test(v);
@@ -90,7 +94,8 @@ export async function handle(request, opts = {}) {
     if (path === "/song") {
       const id = q.get("id");
       if (!digits(id)) return text("bad request", 400, headers);
-      const info = await post("getGJSongInfo.php", { songID: id });
+      // a failed lookup still leaves the library CDN to try
+      const info = await post("getGJSongInfo.php", { songID: id }).catch(() => "");
       const parts = info.split("~|~");
       const at = parts.indexOf("10");
       let link = at >= 0 && at % 2 === 0 ? decodeURIComponent(parts[at + 1] ?? "") : "";

@@ -117,6 +117,13 @@ test("the relay only makes the three requests it is for", async () => {
     assert.equal((await get("/level?id=1", "https://elsewhere.example")).status, 403);
     assert.equal((await get("/level?id=1", "https://geometryweb.me")).headers.get("Access-Control-Allow-Origin"),
       "https://geometryweb.me");
+    // a refusal by the server's front door is an error, not a cacheable answer
+    globalThis.fetch = (async () => new Response("error code: 1005\n", { status: 403 })) as typeof fetch;
+    r = await get("/search?q=a&page=0");
+    assert.equal(r.status, 502);
+    assert.equal(r.headers.get("Cache-Control"), "no-store");
+    assert.match(await r.text(), /403: error code: 1005/);
+    assert.equal((await get("/level?id=128")).status, 502);
   } finally {
     globalThis.fetch = real;
   }
