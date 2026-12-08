@@ -387,12 +387,29 @@ export class LevelScene {
     if (!this.rt || (!this.rt.colors.has(ch) && ch !== 1007 && ch !== 1005 && ch !== 1006)) return fallback;
     // resolveColor, not a raw lookup: a channel may copy another one, and the
     // source is still being animated by its own triggers
+    // One resolve per channel per frame: a frame draws thousands of sprites
+    // from a few dozen channels, and each resolve walks copy sources and
+    // pulses. The cache is dropped whenever the runtime or its clock changes
+    // (every sim step) and at the top of each frame (`drawBackground`).
+    // Callers treat the result as read-only (they spread before changing it).
+    if (this.rgbaCacheRt !== this.rt || this.rgbaCacheTime !== this.rt.time) {
+      this.rgbaCache.clear();
+      this.rgbaCacheRt = this.rt;
+      this.rgbaCacheTime = this.rt.time;
+    }
+    const hit = this.rgbaCache.get(ch);
+    if (hit) return hit;
     const c = channelColor(this.rt, ch);
-    return {
+    const out: Rgba = {
       r: c.r / 255, g: c.g / 255, b: c.b / 255, a: c.opacity,
       blend: c.blending ? "additive" : "normal", ch,
     };
+    this.rgbaCache.set(ch, out);
+    return out;
   }
+  private rgbaCache = new Map<number, Rgba>();
+  private rgbaCacheRt: TriggerRuntime | null = null;
+  private rgbaCacheTime = NaN;
 
   /** whether an object's main sprite draws in the blending layer (`[0x458]`) */
   private mainBlending(o: LevelObject): boolean {
@@ -1121,6 +1138,7 @@ export class LevelScene {
 
   drawBackground(camX: number, camY: number, viewW: number, viewH = VIEW_H) {
     const r = this.renderer;
+    this.rgbaCache.clear(); // the frame's first draw: see `liveRgba`
     const bgTex = (this.rt?.bgIndex != null ? this.bgTexes.get(this.rt.bgIndex) : undefined) ?? this.bgTex;
     const t = bgTex.frame.w * HD;
     const left = camX - viewW / 2, right = camX + viewW / 2;
@@ -1466,6 +1484,16 @@ export class LevelScene {
           if (!gs.enabled) hidden = true;
         }
         if (hidden || alpha <= 0.001) continue;
+      }
+      // A sprite that is only *moved* (no rotate/scale trigger, no animation,
+      // spin, beast pose or music pulse of its own) sits at `it.x + dx`, which
+      // is exactly what the cull further down tests — so test it here, before
+      // the rest of the work. Trigger-moved sprites are not in the x index, so
+      // this is the only early exit they get.
+      if (!rot && gsx === 1 && gsy === 1 && !it.beast && !it.animFrames && !it.outlineFrames
+        && !it.spin && (this.audioPulse === null || !this.audioObjs.has(it.obj))) {
+        const qx = it.x + dx;
+        if (qx + it.cull < left || qx - it.cull > right) continue;
       }
       // A rotate trigger orbits the sprite about its group's centre — and the
       // collision world does exactly the same in `near`, so the art cannot end

@@ -1138,10 +1138,13 @@ function resolveChannel(rt: TriggerRuntime, ch: number): ColorState {
   }
   const self = playerChannel(rt, ch);
   let src = self;
-  const seen = new Set<number>([ch]);
+  // most channels copy nothing; and the chain is at most MAX_COPY_DEPTH long,
+  // so a scan of the channels visited replaces a per-call Set
+  if (!self.copyChannel) return self;
+  const seen: number[] = [ch];
   for (let i = 0; i < MAX_COPY_DEPTH && src.copyChannel; i++) {
-    if (seen.has(src.copyChannel)) break;
-    seen.add(src.copyChannel);
+    if (seen.includes(src.copyChannel)) break;
+    seen.push(src.copyChannel);
     src = playerChannel(rt, src.copyChannel);
   }
   if (src === self) return self;

@@ -331,33 +331,45 @@ export class Renderer {
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
 
-    const cos = Math.cos(rot), sin = Math.sin(rot);
+    // rot 0 is the common case; cos 0 = 1 and sin 0 = 0 exactly
+    const cos = rot === 0 ? 1 : Math.cos(rot), sin = rot === 0 ? 0 : Math.sin(rot);
     const hw = w / 2, hh = h / 2;
-    // corners: TL, TR, BR, BL (y-up world)
-    const corners: [number, number][] = [
-      [-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh],
-    ];
     // UV rect (texture pixels -> 0..1)
-    let u0 = frame.x / texW, v0 = frame.y / texH;
-    let u1 = (frame.x + (frame.rotated ? frame.h : frame.w)) / texW;
-    let v1 = (frame.y + (frame.rotated ? frame.w : frame.h)) / texH;
-    // Rotated frames are packed 90° CW, so displayed TL comes from the stored
-    // rect's TR corner, TR from BR, and so on.
-    let uvs: [number, number][] = frame.rotated
-      ? [[u1, v0], [u1, v1], [u0, v1], [u0, v0]]
-      : [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-    if (flipX) uvs = [uvs[1], uvs[0], uvs[3], uvs[2]];
-    if (flipY) uvs = [uvs[3], uvs[2], uvs[1], uvs[0]];
-
-    for (let k = 0; k < 4; k++) {
-      const [lx, ly] = corners[k];
-      d[o] = cx + lx * cos - ly * sin;
-      d[o + 1] = cy + lx * sin + ly * cos;
-      d[o + 2] = uvs[k][0];
-      d[o + 3] = uvs[k][1];
-      d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a + ab;
-      o += FLOATS_PER_VERTEX;
+    const u0 = frame.x / texW, v0 = frame.y / texH;
+    const u1 = (frame.x + (frame.rotated ? frame.h : frame.w)) / texW;
+    const v1 = (frame.y + (frame.rotated ? frame.w : frame.h)) / texH;
+    // Per-corner texture coordinates, TL TR BR BL. Rotated frames are packed
+    // 90° CW, so displayed TL comes from the stored rect's TR corner, TR from
+    // BR, and so on. Scalars, not arrays: this runs for every quad every frame.
+    let tlu: number, tlv: number, tru: number, trv: number;
+    let bru: number, brv: number, blu: number, blv: number;
+    if (frame.rotated) {
+      tlu = u1; tlv = v0; tru = u1; trv = v1; bru = u0; brv = v1; blu = u0; blv = v0;
+    } else {
+      tlu = u0; tlv = v0; tru = u1; trv = v0; bru = u1; brv = v1; blu = u0; blv = v1;
     }
+    let t: number;
+    if (flipX) {
+      t = tlu; tlu = tru; tru = t; t = tlv; tlv = trv; trv = t;
+      t = blu; blu = bru; bru = t; t = blv; blv = brv; brv = t;
+    }
+    if (flipY) {
+      t = tlu; tlu = blu; blu = t; t = tlv; tlv = blv; blv = t;
+      t = tru; tru = bru; bru = t; t = trv; trv = brv; brv = t;
+    }
+    const aa = a + ab;
+    // corners in the sprite's own frame: TL (-hw, hh), TR (hw, hh), BR (hw, -hh), BL (-hw, -hh)
+    d[o] = cx + -hw * cos - hh * sin; d[o + 1] = cy + -hw * sin + hh * cos;
+    d[o + 2] = tlu; d[o + 3] = tlv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    o += FLOATS_PER_VERTEX;
+    d[o] = cx + hw * cos - hh * sin; d[o + 1] = cy + hw * sin + hh * cos;
+    d[o + 2] = tru; d[o + 3] = trv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    o += FLOATS_PER_VERTEX;
+    d[o] = cx + hw * cos - -hh * sin; d[o + 1] = cy + hw * sin + -hh * cos;
+    d[o + 2] = bru; d[o + 3] = brv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    o += FLOATS_PER_VERTEX;
+    d[o] = cx + -hw * cos - -hh * sin; d[o + 1] = cy + -hw * sin + -hh * cos;
+    d[o + 2] = blu; d[o + 3] = blv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
     this.quadCount++;
   }
 
@@ -385,15 +397,17 @@ export class Renderer {
     const ab = blend === "additive" ? 2 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
-    const put = (x: number, y: number, u: number, v: number, a: number) => {
-      d[o] = x; d[o + 1] = y; d[o + 2] = u; d[o + 3] = v;
-      d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a + ab;
-      o += FLOATS_PER_VERTEX;
-    };
-    put(x0, y0, u0, v0, a0);
-    put(x1, y1, u1, v1, a1);
-    put(x2, y2, u2, v2, a2);
-    put(x3, y3, u3, v3, a3);
+    d[o] = x0; d[o + 1] = y0; d[o + 2] = u0; d[o + 3] = v0;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a0 + ab;
+    o += FLOATS_PER_VERTEX;
+    d[o] = x1; d[o + 1] = y1; d[o + 2] = u1; d[o + 3] = v1;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a1 + ab;
+    o += FLOATS_PER_VERTEX;
+    d[o] = x2; d[o + 1] = y2; d[o + 2] = u2; d[o + 3] = v2;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a2 + ab;
+    o += FLOATS_PER_VERTEX;
+    d[o] = x3; d[o + 1] = y3; d[o + 2] = u3; d[o + 3] = v3;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a3 + ab;
     this.quadCount++;
   }
 
