@@ -135,7 +135,9 @@ test("known object ids map to the frames the original game uses", () => {
     17: "rod_03_001.png",
     18: "d_spikes_01_001.png",
     39: "spike_02_001.png",
-    40: "colorPlank_01_001.png",
+    // the name ObjectToolbox itself gives id 40 (Windows 2.2081 exe); the same
+    // atlas pixels as OpenGD's `colorPlank_01_001.png`
+    40: "plank_01_001.png",
     103: "spike_03_001.png",
     142: "secretCoin_01_001.png",
   };

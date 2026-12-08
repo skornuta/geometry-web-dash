@@ -18,6 +18,8 @@ const SRC_URL = "https://raw.githubusercontent.com/Open-GD/OpenGD/main/Content/C
 const DATA = path.join(ROOT, "data", "opengd-object.json");
 /** the game's own id -> frame table, from `npm run gen:toolbox` (optional) */
 const TOOLBOX = path.join(ROOT, "data", "toolbox-frames.json");
+/** corrections read from the game binary and the native dump — scripts/binary/object-corrections.json */
+const CORRECTIONS = JSON.parse(fs.readFileSync(path.join(ROOT, "scripts", "binary", "object-corrections.json"), "utf8"));
 /** per-id sprite layout dumped from the running game (gd-ui-capture `geometry`) */
 const NATIVE = path.join(ROOT, "data", "native-geometry.jsonl");
 /** the same for the detail sprite, from the per-instance `sprites` dumps */
@@ -342,6 +344,9 @@ async function main() {
       };
       fromToolbox++;
     }
+    // the game's own frame name / z order where OpenGD's differs (see the file)
+    if (CORRECTIONS.frames[id] && frames.get(CORRECTIONS.frames[id])) o = { ...o, texture_name: CORRECTIONS.frames[id] };
+    if (CORRECTIONS.zOrder[id] !== undefined) o = { ...o, default_z_order: CORRECTIONS.zOrder[id] };
     let f = frames.get(o.texture_name);
     if (!f) {
       // OpenGD has an entry for this id, but names a frame that is in no sheet
