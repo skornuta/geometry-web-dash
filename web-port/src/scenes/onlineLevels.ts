@@ -81,13 +81,27 @@ const TITLES: Record<number, string> = {
   5: "Online Levels", 6: "Featured", 7: "Magic", 11: "Awarded", 27: "Sent",
 };
 
+/** the two-line demon faces LevelInfoLayer uses ("Extreme Demon") */
+const FACE_LONG: Partial<Record<string, string>> = {
+  "demon-hard": "difficulty_06_btn2_001.png", "demon-easy": "difficulty_07_btn2_001.png",
+  "demon-medium": "difficulty_08_btn2_001.png", "demon-insane": "difficulty_09_btn2_001.png",
+  "demon-extreme": "difficulty_10_btn2_001.png",
+};
+/** mana orbs a rated level is worth, by stars */
+const ORBS = [0, 0, 50, 75, 125, 175, 225, 275, 350, 425, 500];
+const OFFICIAL_ARTISTS = [
+  "ForeverBound", "DJVI", "Step", "DJVI", "DJVI", "DJVI", "Waterflame", "Waterflame", "DJVI", "DJVI",
+  "Waterflame", "DJ-Nate", "Waterflame", "DJ-Nate", "DJ-Nate", "Waterflame", "Waterflame", "DJ-Nate",
+  "Waterflame", "F-777", "MDK", "MDK",
+];
 const FRAMES = [
   ...Object.values(FACE), ...RATING_COIN.filter(Boolean), ...QUICK.map((q) => q.icon),
   "GJ_arrow_01_001.png", "GJ_arrow_03_001.png", "GJ_playBtn2_001.png", "GJ_sideArt_001.png",
   "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
   "GJ_moonsIcon_001.png", "GJ_longBtn03_001.png", "GJ_longBtn04_001.png", "GJ_longBtn05_001.png",
   "GJ_longBtn06_001.png", "GJ_longBtn07_001.png", "GJ_table_top_001.png", "GJ_table_bottom_001.png",
-  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png",
+  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png", "currencyOrbIcon_001.png",
+  ...Object.values(FACE_LONG) as string[],
 ];
 
 // ---- the search screen (cocos points on a 320-high view; x from the centre) ----
@@ -134,12 +148,11 @@ export async function startOnlineLevels(renderer: Renderer) {
   sprites.requireAll(FRAMES);
   const F = (name: string): UiFrame => sprites.require(name);
   const tex = (name: string) => loadLooseTexture(renderer, `${ASSET}${name}-hd.png`);
-  const [gradient, square, squareSmall, button, bar, circle, font, goldFont, chatFont] = await Promise.all([
+  const [gradient, square, squareSmall, button, bar, circle, brown, font, goldFont] = await Promise.all([
     tex("GJ_gradientBG"), tex("square02b_001"), tex("square02b_small"), tex("GJ_button_01"),
-    tex("GJ_progressBar_001"), tex("loadingCircle"),
+    tex("GJ_progressBar_001"), tex("loadingCircle"), tex("GJ_square01"),
     LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`),
     LoadedFont.load(renderer, `${ASSET}goldFont-hd.fnt`, `${ASSET}goldFont-hd.png`),
-    LoadedFont.load(renderer, `${ASSET}chatFont-hd.fnt`, `${ASSET}chatFont-hd.png`).catch(() => null),
   ]);
 
   // ---- drawing helpers (design space: origin at the screen centre, y up) ----
@@ -521,46 +534,61 @@ export async function startOnlineLevels(renderer: Renderer) {
   };
 
   const drawInfo = (viewW: number, viewH: number, l: OnlineLevel) => {
-    // APPROXIMATION: every position on this screen
+    // LevelInfoLayer. APPROXIMATION: positions and scales, measured off a 2.2 screenshot
     const Y = (y: number) => y - viewH / 2;
     drawCorners(viewW, viewH);
-    label(font, l.name, 0, Y(303), 0.8, 0, [1, 1, 1], 1, 300);
-    label(goldFont, `By ${l.author}`, 0, Y(281), 0.8, 0, [1, 1, 1], 1, 200);
-    drawFace(l, -120, Y(l.stars > 0 ? 218 : 211), 1.1);
-    drawStars(l, -120, Y(177), 1.25);
+    label(font, l.name, 0, Y(300.5), 0.8, 0, [1, 1, 1], 1, 300);
+    label(goldFont, `By ${l.author}`, 0, Y(275.5), 0.7, 0, [1, 1, 1], 1, 200);
+
+    const demon = FACE_LONG[l.difficulty];
+    const fy = l.stars > 0 ? 231.5 : 222;
+    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), -100, Y(fy + (demon ? 10 : 5.5)));
+    drawUiSprite(renderer, F(demon ?? FACE[l.difficulty]), -100, Y(fy));
+    drawStars(l, -100, Y(demon ? 191.5 : 200), 1);
     for (let c = 0; c < Math.min(3, l.coins); c++) {
-      drawUiSprite(renderer, F("usercoin_small01_001.png"), -120 + (c - (Math.min(3, l.coins) - 1) / 2) * 14, Y(160));
+      drawUiSprite(renderer, F("usercoin_small01_001.png"), -100 + (c - (Math.min(3, l.coins) - 1) / 2) * 12,
+        Y((demon ? 191.5 : 200) - (l.stars > 0 ? 14 : 0)), { scale: 0.9 });
     }
-    const stat = (icon: string, text: string, y: number) => {
-      drawUiSprite(renderer, F(icon), 100, Y(y));
-      label(font, text, 116, Y(y) + 0.5, 0.5, -1);
-    };
-    stat("GJ_downloadsIcon_001.png", `${l.downloads}`, 239);
-    stat("GJ_timeIcon_001.png", LENGTH_NAMES[l.length], 211);
-    stat("GJ_likesIcon_001.png", `${l.likes}`, 183);
 
     const prog = onlineProgress(l.id);
+    const orbs = ORBS[Math.min(10, l.stars)] ?? 0;
+    const rows: [string, string][] = [
+      ["GJ_downloadsIcon_001.png", `${l.downloads}`],
+      ["GJ_likesIcon_001.png", `${l.likes}`],
+      ["GJ_timeIcon_001.png", LENGTH_NAMES[l.length]],
+    ];
+    if (orbs) rows.push(["currencyOrbIcon_001.png", `${Math.floor(orbs * prog.normal / 100)}/${orbs}`]);
+    rows.forEach(([icon, text], i) => {
+      const y = Y(249 - i * 28.2);
+      drawUiSprite(renderer, F(icon), 92, y);
+      label(font, text, 113, y + 0.5, 0.4, -1, [1, 1, 1], 1, 80);
+    });
+
+    // GJ_progressBar: a black bar with the coloured one inside it
     const progress = (title: string, pct: number, y: number, c: Rgb) => {
-      const w = 238, h = 14;
-      label(font, title, 0, Y(y + 15), 0.5);
-      renderer.draw(bar.tex, bar.texW, bar.texH, bar.frame, 0, Y(y), w, h, 0, 0, 0, 0, 0.5);
+      const w = 238, h = 14, iw = w - 3, ih = h - 3;
+      label(font, title, 0, Y(y + 14.5), 0.4);
+      renderer.draw(bar.tex, bar.texW, bar.texH, bar.frame, 0, Y(y), w, h, 0, 0, 0, 0, 1);
       if (pct > 0) {
-        const fw = (w - 4) * pct / 100, fx = bar.texW * pct / 100;
+        const fw = iw * pct / 100, fx = bar.texW * pct / 100;
         renderer.draw(bar.tex, bar.texW, bar.texH,
           { x: 0, y: 0, w: fx, h: bar.texH, rotated: false, offsetX: 0, offsetY: 0, sourceW: fx, sourceH: bar.texH },
-          -(w - 4) / 2 + fw / 2, Y(y), fw, h - 4, 0, c[0], c[1], c[2], 1);
+          -iw / 2 + fw / 2, Y(y), fw, ih, 0, c[0], c[1], c[2], 1);
       }
-      label(font, `${pct}%`, 0, Y(y) + 0.5, 0.4);
+      label(font, `${pct}%`, 0, Y(y) + 0.5, 0.35);
     };
-    progress("Normal Mode", prog.normal, 123, rgb(0, 255, 0));
-    progress("Practice Mode", prog.practice, 86, rgb(0, 255, 255));
+    progress("Normal Mode", prog.normal, 136, rgb(0, 255, 0));
+    progress("Practice Mode", prog.practice, 104, rgb(0, 255, 255));
 
-    // the song. APPROXIMATION: a plain panel where the game has CustomSongWidget
-    nine(square, 0, Y(36), 358, 50, [0, 0, 0], 0.3);
-    label(font, songOf(l), -168, Y(45), 0.6, -1, l.songId ? SONG_PINK : SONG_BLUE, 1, 330);
-    label(goldFont, l.songId ? `Song ID: ${l.songId}` : "Geometry Dash soundtrack", -168, Y(25), 0.5, -1);
-    if (chatFont && l.description) label(chatFont, l.description, 0, Y(262), 0.7, 0, [1, 1, 1], 0.8, 380);
-    label(goldFont, `ID: ${l.id}`, 168, Y(25), 0.5, 1);
+    // CustomSongWidget: the brown GJ_square01 panel
+    nine(brown, 0, Y(45.5), 298, 87);
+    label(font, songOf(l), -139, Y(73), 0.55, -1, [1, 1, 1], 1, 270);
+    const artist = l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "";
+    if (artist) label(goldFont, `By: ${artist}`, -139, Y(48), 0.65, -1, [1, 1, 1], 1, 200);
+    const idLine = l.songId
+      ? `SongID: ${l.songId}` + (l.songSize ? `  Size: ${l.songSize.toFixed(2)}MB` : "")
+      : "Geometry Dash soundtrack";
+    label(font, idLine, 0, Y(13), 0.35, 0, [1, 1, 1], 1, 270);
   };
 
   // ---- come back where the player left (after playing a level, or a reload) ----

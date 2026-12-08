@@ -51,6 +51,9 @@ export interface OnlineLevel {
   /** Newgrounds / library song id, or 0 */
   songId: number;
   songName: string;
+  /** the custom song's artist and size in MB ("" / 0 when the server sent none) */
+  songArtist: string;
+  songSize: number;
   objects: number;
   /** 0 none, 1 featured, 2 epic, 3 legendary, 4 mythic */
   rating: number;
@@ -119,7 +122,9 @@ export function difficultyOf(m: Map<string, string>): Difficulty {
   }
 }
 
-function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs: Map<number, string>): OnlineLevel {
+interface SongInfo { name: string; artist: string; size: number }
+
+function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs: Map<number, SongInfo>): OnlineLevel {
   const songId = int(m.get("35"));
   const epic = int(m.get("42"));
   return {
@@ -136,7 +141,9 @@ function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs:
     coins: int(m.get("37")),
     officialSong: int(m.get("12")),
     songId,
-    songName: songId ? (songs.get(songId) ?? `Song ${songId}`) : "",
+    songName: songId ? (songs.get(songId)?.name ?? `Song ${songId}`) : "",
+    songArtist: songs.get(songId)?.artist ?? "",
+    songSize: songs.get(songId)?.size ?? 0,
     objects: int(m.get("45")),
     rating: epic > 0 ? epic + 1 : int(m.get("19")) > 0 ? 1 : 0,
     twoPlayer: m.get("31") === "1",
@@ -157,10 +164,12 @@ export function parseSearch(text: string): SearchPage {
     const [pid, name] = c.split(":");
     if (pid && name) creators.set(int(pid), name);
   }
-  const songs = new Map<number, string>();
+  const songs = new Map<number, SongInfo>();
   for (const s of songsPart.split("~:~")) {
     const m = pairs(s, "~|~");
-    if (m.has("1")) songs.set(int(m.get("1")), m.get("2") ?? "");
+    if (m.has("1")) {
+      songs.set(int(m.get("1")), { name: m.get("2") ?? "", artist: m.get("4") ?? "", size: Number(m.get("5")) || 0 });
+    }
   }
   const levels = levelsPart.split("|").filter(Boolean)
     .map((l) => levelFrom(pairs(l, ":"), creators, songs))
