@@ -1780,9 +1780,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           break;
         case "robot":
           // the robot never spins — it runs and jumps through its own
-          // animation, upright (Geometrical Dominator 50%: airborne at
-          // y 365, the native robot is level; USER-01)
+          // animation (Geometrical Dominator 50%: airborne at y 365, the
+          // native robot is level; USER-01). Under reversed gravity the
+          // whole skeleton mirrors, as the spider's does: it runs on the
+          // ceiling feet-up, it does not stay upright.
           angle = 0;
+          flipY = player.gravityFlipped;
           break;
         case "ship":
         case "ufo":
@@ -2008,7 +2011,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           const who = g.player === 2 && sim.dual ? sim.dual.player : player;
           const sz = HD * (who.mini ? MINI_SCALE : 1) * k;
           drawIconSprite(vehicle, g.x, g.y, (-g.spin * Math.PI) / 180, sz, 1, 1,
-            false, who.gravityFlipped && who.mode !== "cube" && who.mode !== "robot",
+            false, who.gravityFlipped && who.mode !== "cube",
             P1.r, P1.g, P1.b, alpha, "additive");
         });
         drawPlayerIcon({ ...player, x: pose1!.x, y: pose1!.y }, pose1!.spin, limbAnim.p1, 0);
