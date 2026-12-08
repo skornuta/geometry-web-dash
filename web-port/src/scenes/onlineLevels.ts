@@ -443,7 +443,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     drawUiSprite(renderer, art, viewW / 2 - 35.75, -viewH / 2 + 35.25, { flipX: true });
   };
   const drawFace = (l: OnlineLevel, x: number, y: number, scale: number) => {
-    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), x, y + 5.5 * scale, { scale });
+    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), x, y + 1 * scale, { scale });
     drawUiSprite(renderer, F(FACE[l.difficulty]), x, y, { scale });
   };
   const drawStars = (l: OnlineLevel, x: number, y: number, scale: number) => {
@@ -542,7 +542,7 @@ export async function startOnlineLevels(renderer: Renderer) {
 
     const demon = FACE_LONG[l.difficulty];
     const fy = l.stars > 0 ? 231.5 : 222;
-    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), -100, Y(fy + (demon ? 10 : 5.5)));
+    if (l.rating > 0) drawUiSprite(renderer, F(RATING_COIN[Math.min(4, l.rating)]), -100, Y(fy + (demon ? 3 : 1)));
     drawUiSprite(renderer, F(demon ?? FACE[l.difficulty]), -100, Y(fy));
     drawStars(l, -100, Y(demon ? 191.5 : 200), 1);
     for (let c = 0; c < Math.min(3, l.coins); c++) {
