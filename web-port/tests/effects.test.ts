@@ -10,6 +10,7 @@ import { ParticleSystem } from "../src/engine/particles.ts";
 import {
   PlayerEffects, Shake, DEATH_SHAKE, EFFECT_PLISTS, particleColors, strongColor,
   type EffectLibrary, type EffectName, type PlayerView,
+  emitterAnchor,
 } from "../src/gd/effects.ts";
 import type { Gamemode } from "../src/gd/gamemodes.ts";
 import { readFileSync } from "node:fs";
@@ -239,3 +240,29 @@ test("swingBurstEffect is loaded and fires alternating bursts on direction flip 
   assert.equal(fx.swingBurst[1].active, false);
 });
 
+
+// `PlayerObject::setPosition` (2.2081 Windows 0x39c640): see `emitterAnchor`
+test("the classic ship's flame sits at the ship sprite's (0, −5) plus (−12, −4), not the jetpack's −18", () => {
+  const a = emitterAnchor("ship", 1, 1, 0);
+  assert.equal(a.x, -12);
+  assert.equal(a.y, -9);
+});
+
+test("the flame turns with the ship and mirrors under reversed gravity", () => {
+  // nose up a quarter turn: the point behind-below the ship swings to below-ahead… of its tail
+  const up = emitterAnchor("ship", 1, 1, Math.PI / 2);
+  assert.ok(Math.abs(up.x - 9) < 1e-9 && Math.abs(up.y - -12) < 1e-9);
+  const flipped = emitterAnchor("ship", 1, -1, 0);
+  assert.equal(flipped.x, -12);
+  assert.equal(flipped.y, 9);
+});
+
+test("the UFO's flame is its sprite's (0, −7) plus (0, −3); the swing's is (−10, 0)", () => {
+  assert.deepEqual(emitterAnchor("ufo", 1, 1, 0), { x: 0, y: -10 });
+  assert.deepEqual(emitterAnchor("swing", 1, 1, 0), { x: -10, y: 0 });
+});
+
+test("ground modes keep the default (−12·size, −4), mirrored with gravity", () => {
+  assert.deepEqual(emitterAnchor("cube", 1, 1, 1.23), { x: -12, y: -4 });
+  assert.deepEqual(emitterAnchor("robot", 0.6, -1, 0), { x: -12 * 0.6, y: 4 });
+});

@@ -830,7 +830,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (live) {
           const p = who!;
           fx.update(dt, p, holding, p.mode === "robot" && p.jumping && holding
-            && !p.onGround && p.holdTime < ROBOT_HOLD_MAX, run.speed);
+            && !p.onGround && p.holdTime < ROBOT_HOLD_MAX, run.speed,
+            // the emitters ride in the icon's frame: the rotation it was last drawn at
+            ghostPose[slot]?.rot ?? 0);
         } else { fx.stopAll(); fx.tick(dt); }
       }
       const anim = slot === 0 ? limbAnim.p1 : limbAnim.p2;

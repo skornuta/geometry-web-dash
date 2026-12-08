@@ -96,6 +96,46 @@ export interface PlayerView extends DashArtPlayer {
 }
 
 /**
+ * Where the ground drag, the vehicle flame, the ship thrust and the robot
+ * boost sit, relative to the player's position.
+ *
+ * `PlayerObject::setPosition` (2.2081 Windows, 0x39c640) builds a point in the
+ * space of `m_mainLayer` (`[0x558]`) and places the emitters at its world
+ * position (`convertToWorldSpace`, then each emitter's parent's
+ * `convertToNodeSpace`):
+ *
+ * - swing (`[0x9c4]`): (−10·size, 0);
+ * - otherwise `m_vehicleSprite`'s own position (`[0x758]`) plus
+ *   (−10·size, −18) for the **jetpack** (ship `[0x9b9]` in platformer mode
+ *   `[0xb70]`), (0, −3) for the UFO (`[0x9ba]`), (−12·size, −4) for everything
+ *   else — the classic ship included.
+ *
+ * `toggleFlyMode` (0x39a4f0) puts the ship sprite at (0, −5) and
+ * `toggleBirdMode` the UFO at (0, −7), which is what `[0x758]` holds in those
+ * modes. The port used the jetpack's (−10, −18) for the classic ship and
+ * applied every offset in world space, so the flame sat too low and did not
+ * turn with the ship.
+ *
+ * The point rides in the icon's own frame exactly as the vehicle sprite does
+ * in `playLevel.ts`: scaled with the player, mirrored under reversed gravity,
+ * turned by the drawn rotation `rot` (radians CCW).
+ *
+ * APPROXIMATION, ground modes only: `[0x758]`'s position outside the ship and
+ * the UFO is not decoded (taken as 0, 0), and the cube's and ball's spin is
+ * not applied — their offset stays in world space, as before.
+ */
+export function emitterAnchor(mode: Gamemode, size: number, g: number, rot: number): { x: number; y: number } {
+  let lx = -12 * size, ly = -4;
+  if (mode === "swing") { lx = -10 * size; ly = 0; }
+  else if (mode === "ship") { ly += -5; }
+  else if (mode === "ufo") { lx = 0; ly = -3 + -7; }
+  else return { x: lx, y: ly * g };
+  const wx = lx * size, wy = ly * size * g;
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  return { x: wx * cos - wy * sin, y: wx * sin + wy * cos };
+}
+
+/**
  * One player's effects: the emitters `PlayerObject::init` builds
  * (+2560..3888), the motion streak `setupStreak` builds (`0x375058`), and the
  * wave trail. Driven once per rendered frame from the player's state — this
@@ -285,7 +325,7 @@ export class PlayerEffects {
     this.streakOn = true;
   }
 
-  update(dt: number, p: PlayerView, holding: boolean, robotCharging: boolean, speed: number) {
+  update(dt: number, p: PlayerView, holding: boolean, robotCharging: boolean, speed: number, rot = 0) {
     const size = p.mini ? 0.6 : 1;
     const g = p.gravityFlipped ? -1 : 1;
     const ground = GROUND_MODES.has(p.mode);
@@ -296,15 +336,9 @@ export class PlayerEffects {
       this.lastMode = p.mode;
     }
 
-    // --- emitter placement (`PlayerObject::setPosition` 0x38e200 +88..252) ---
-    // the flame and its companions sit behind and below the icon: ship
-    // (−10·size, −18)… APPROXIMATION: the `[0x550]` node's transform is not
-    // decoded, so the offsets are applied in world space, mirrored with gravity
-    let ox = -12 * size, oy = -4;
-    if (p.mode === "ship") { ox = -10 * size; oy = -18 * size; }
-    else if (p.mode === "ufo") { ox = 0; oy = -3; }
-    else if (p.mode === "swing") { ox = -10 * size; oy = 0; }
-    const ex = p.x + ox, ey = p.y + oy * g;
+    // --- emitter placement (`PlayerObject::setPosition`, win 0x39c640) ---
+    const a = emitterAnchor(p.mode, size, g, rot);
+    const ex = p.x + a.x, ey = p.y + a.y;
     for (const e of [this.drag, this.flame, this.thrust, this.robotBurst]) {
       e.x = ex; e.y = ey;
     }
