@@ -3,6 +3,7 @@
 // Shared by the static viewer (levelView) and gameplay (playLevel).
 import { Renderer, type BlendMode } from "../engine/renderer.ts";
 import { loadAtlas, loadImage, createTexture, type SpriteFrame } from "../engine/atlas.ts";
+import * as save from "../gd/save.ts";
 import {
   decodeLevelString, type Level, type LevelObject, type ColorChannel,
 } from "../gd/level.ts";
@@ -982,12 +983,16 @@ export class LevelScene {
     return 15 * propFloat(o.props, P.SCALE, 1);
   }
 
+  private readonly lowDetail = save.settings().lowDetail;
+
   private emitObject(o: LevelObject, i: number) {
     // Key 135 is the editor's **Hide** (`objectFromVector` m1 0x4f1bdc →
     // `m_isHide`, +0x50e): the object is not drawn in play (it still collides)
     // — native Dash x 2300 (dump 2026-09-29): the id-1 blocks under the rock
     // art have `m_isHide` and are invisible; the port drew them over the art.
     if (propBool(o.props, GLOW_OFF_KEYS.NO_GLOW_135)) return;
+    // Low Detail Mode drops what the level's author marked high-detail (key 103)
+    if (this.lowDetail && propBool(o.props, P.HIGH_DETAIL)) return;
     if (o.id === COUNTER_OBJECT_ID) {
       this.curObj = i;
       if (this.font) {

@@ -1,5 +1,6 @@
 // WebGL2 batched quad renderer: positions, UVs, RGBA tint per vertex.
 // One draw call per (texture, blendMode) batch — mirrors cocos2d SpriteBatchNode.
+import * as save from "../gd/save.ts";
 import type { SpriteFrame } from "./atlas.ts";
 
 export type BlendMode = "normal" | "additive";
@@ -213,6 +214,21 @@ export interface PostFx {
 const FLOATS_PER_VERTEX = 8; // x y u v r g b a
 const MAX_QUADS = 16384;
 
+/**
+ * The most pixels the canvas is ever given: 2560 x 1440. Fill cost grows with
+ * the pixel count, and past this a 4K or high-density screen pays several times
+ * the work for detail the 2x art does not have.
+ */
+export const MAX_CANVAS_PIXELS = 2560 * 1440;
+
+/** the canvas's backing size for a CSS size, device pixel ratio and detail mode */
+export function backingSize(cssW: number, cssH: number, dpr: number, lowDetail: boolean): { w: number; h: number } {
+  let k = Math.min(dpr, lowDetail ? 1 : 2);
+  const px = cssW * cssH * k * k;
+  if (px > MAX_CANVAS_PIXELS) k *= Math.sqrt(MAX_CANVAS_PIXELS / px);
+  return { w: Math.floor(cssW * k), h: Math.floor(cssH * k) };
+}
+
 export class Renderer {
   ctx: WebGL2RenderingContext;
   canvas: HTMLCanvasElement;
@@ -244,10 +260,23 @@ export class Renderer {
   private postActive = false;
   private uRot: WebGLUniformLocation;
 
+  /** read once: anti-aliasing is fixed when the context is created */
+  private readonly lowDetail: boolean;
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const ctx = canvas.getContext("webgl2", { alpha: false, antialias: true });
+    this.lowDetail = save.settings().lowDetail;
+    const ctx = canvas.getContext("webgl2", { alpha: false, antialias: !this.lowDetail });
     if (!ctx) throw new Error("WebGL2 not supported");
+    // A lost context (GPU reset, a backgrounded tab on a phone) leaves every
+    // texture and buffer dead. Scenes are whole pages here, so the honest
+    // recovery is to pause, let the browser restore the context, and load the
+    // page again; without `preventDefault` it would never be restored at all.
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      window.dispatchEvent(new Event("blur"));
+    });
+    canvas.addEventListener("webglcontextrestored", () => location.reload());
     this.ctx = ctx;
     this.prog = makeProgram(ctx, VERT, FRAG);
     ctx.useProgram(this.prog);
@@ -282,9 +311,8 @@ export class Renderer {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.floor(this.canvas.clientWidth * dpr);
-    const h = Math.floor(this.canvas.clientHeight * dpr);
+    const { w, h } = backingSize(this.canvas.clientWidth, this.canvas.clientHeight,
+      window.devicePixelRatio || 1, this.lowDetail);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;

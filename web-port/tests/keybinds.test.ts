@@ -62,3 +62,19 @@ test("keys are shown by a short name", () => {
   assert.equal(keyName("Numpad7"), "Num 7");
   assert.equal(keyName("F8"), "F8");
 });
+
+// --- the canvas pixel budget (src/engine/renderer.ts) ---
+import { MAX_CANVAS_PIXELS, backingSize } from "../src/engine/renderer.ts";
+
+test("the canvas follows the screen up to 2x and never passes the pixel budget", () => {
+  assert.deepEqual(backingSize(1366, 768, 1, false), { w: 1366, h: 768 });
+  assert.deepEqual(backingSize(960, 540, 2, false), { w: 1920, h: 1080 });
+  // a 3x phone is drawn at 2x
+  assert.deepEqual(backingSize(400, 200, 3, false), { w: 800, h: 400 });
+  // 4K at 2x would be 33 million pixels
+  const big = backingSize(3840, 2160, 2, false);
+  assert.ok(big.w * big.h <= MAX_CANVAS_PIXELS);
+  assert.ok(Math.abs(big.w / big.h - 16 / 9) < 0.01, "the shape is kept");
+  // low detail: one canvas pixel per CSS pixel
+  assert.deepEqual(backingSize(960, 540, 2, true), { w: 960, h: 540 });
+});

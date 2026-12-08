@@ -120,6 +120,12 @@ export interface Settings {
   showHitboxes: boolean;
   /** `Hitbox On Death` ("0179"): the collision boxes once the player has died */
   hitboxOnDeath: boolean;
+  /**
+   * `Enable Low Detail Mode` ("0108"): drops every object marked high-detail
+   * (key 103). The port also renders without anti-aliasing and at one canvas
+   * pixel per CSS pixel while it is on, which is its own performance measure.
+   */
+  lowDetail: boolean;
 }
 
 /**
@@ -132,7 +138,7 @@ export const SETTINGS_KEYS = [
   "showProgressBar", "showPercentage", "showPauseButton", "pauseButtonOnLeft",
   "menuMusic", "autoCheckpoints", "hideAttempts", "percentageDecimals", "clickedPractice",
   "fastMenu", "autoRetry", "showTime", "showInfoLabel", "disableCheckpoints",
-  "showHitboxes", "hitboxOnDeath",
+  "showHitboxes", "hitboxOnDeath", "lowDetail",
 ] as const satisfies readonly (keyof Settings)[];
 
 /** the icon kit selection; indices are 1-based frame numbers as in the game */
@@ -183,7 +189,7 @@ function defaults(): SaveData {
       menuMusic: true, autoCheckpoints: true, hideAttempts: false,
       percentageDecimals: false, clickedPractice: false, fastMenu: false,
       autoRetry: true, showTime: false, showInfoLabel: false, disableCheckpoints: false,
-      showHitboxes: false, hitboxOnDeath: false,
+      showHitboxes: false, hitboxOnDeath: false, lowDetail: false,
     },
     // the game's own starting kit: cube 1, default green/white, no glow
     icons: {
@@ -209,7 +215,7 @@ function migrate(raw: unknown): SaveData {
     for (const k of ["showProgressBar", "showPercentage", "showPauseButton",
       "pauseButtonOnLeft", "menuMusic", "autoCheckpoints", "hideAttempts",
       "percentageDecimals", "clickedPractice", "fastMenu", "autoRetry", "showTime",
-      "showInfoLabel", "disableCheckpoints", "showHitboxes", "hitboxOnDeath"] as const) {
+      "showInfoLabel", "disableCheckpoints", "showHitboxes", "hitboxOnDeath", "lowDetail"] as const) {
       if (typeof s[k] === "boolean") out.settings[k] = s[k];
     }
   }

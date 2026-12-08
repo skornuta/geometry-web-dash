@@ -58,14 +58,32 @@ export function parseAtlas(plistXml: string): Atlas {
   return atlas;
 }
 
-/** Load atlas plist + texture in the browser. */
-export async function loadAtlas(gl: GL, plistUrl: string, pngUrl: string): Promise<{ atlas: Atlas; tex: WebGLTexture; texW: number; texH: number }> {
-  const [xml, img] = await Promise.all([
-    fetch(plistUrl).then((r) => r.text()),
-    loadImage(pngUrl),
-  ]);
-  const tex = createTexture(gl.ctx, img);
-  return { atlas: parseAtlas(xml), tex, texW: img.width, texH: img.height };
+type LoadedAtlas = { atlas: Atlas; tex: WebGLTexture; texW: number; texH: number };
+/** one page has one GL context, so a sheet asked for twice is the same texture */
+const atlasCache = new Map<string, Promise<LoadedAtlas>>();
+
+/**
+ * Load atlas plist + texture in the browser. Each sheet is fetched, decoded and
+ * uploaded once per page however many callers ask for it — the game sheets are
+ * tens of megabytes of pixels each. A failed load is forgotten so it can be
+ * tried again.
+ */
+export function loadAtlas(gl: GL, plistUrl: string, pngUrl: string): Promise<LoadedAtlas> {
+  const key = `${plistUrl}\n${pngUrl}`;
+  let hit = atlasCache.get(key);
+  if (!hit) {
+    hit = (async () => {
+      const [xml, img] = await Promise.all([
+        fetch(plistUrl).then((r) => r.text()),
+        loadImage(pngUrl),
+      ]);
+      const tex = createTexture(gl.ctx, img);
+      return { atlas: parseAtlas(xml), tex, texW: img.width, texH: img.height };
+    })();
+    atlasCache.set(key, hit);
+    hit.catch(() => atlasCache.delete(key));
+  }
+  return hit;
 }
 
 export function loadImage(url: string): Promise<HTMLImageElement> {

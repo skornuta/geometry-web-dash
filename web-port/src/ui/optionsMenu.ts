@@ -584,6 +584,17 @@ export const MORE_OPTIONS_PAGES: readonly MoreOptionsPage[] = [
     ],
   },
   {
+    // "Performance". The page's native slot order was not decoded, so this row
+    // sits in the first slot as the port's own placement.
+    page: 4, title: MORE_OPTIONS_PAGE_TITLES[4],
+    options: [
+      {
+        label: "Enable Low Detail\nMode", gameVariable: "0108 (slot not decoded)", setting: "lowDetail",
+        info: "Toggles off all high detail objects automatically. Also lowers the rendering quality for more speed. Applies from the next screen.",
+      },
+    ],
+  },
+  {
     // the "Other" page, `init` +2268..2456
     page: 6, title: MORE_OPTIONS_PAGE_TITLES[6],
     options: [
