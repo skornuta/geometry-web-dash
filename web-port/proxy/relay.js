@@ -1,0 +1,117 @@
+// The online-levels relay: the only server-side code this project has.
+//
+// The Geometry Dash level server answers form POSTs that carry the game's
+// shared secret and an empty User-Agent, and it sends no CORS headers — so a
+// web page cannot talk to it. This relay makes exactly three kinds of request
+// on the page's behalf and passes the answer back unchanged:
+//
+//   GET /search?q=<text>&page=<n>[&type=<n>]  -> getGJLevels21.php
+//   GET /level?id=<levelID>                   -> downloadGJLevel22.php
+//   GET /song?id=<songID>                     -> the song's audio, streamed
+//
+// It is deliberately not a general proxy: the upstream hosts are fixed, ids
+// must be numbers, and a song is only ever fetched from the two hosts the game
+// itself downloads music from.
+//
+// `handle(request, opts)` uses only `fetch`/`Request`/`Response`, so the same
+// file runs as a Cloudflare Worker (worker.js) and inside the Vite dev server.
+
+const SERVER = "https://www.boomlings.com/database/";
+/** the game client's own shared secret for level requests (public knowledge) */
+const SECRET = "Wmfd2893gb7";
+const SONG_HOSTS = new Set(["audio.ngfiles.com", "geometrydashfiles.b-cdn.net"]);
+/** search types the page may ask for: 0 text, 1 downloads, 2 likes, 3 trending, 4 recent, 6 featured, 16 hall of fame */
+const SEARCH_TYPES = new Set(["0", "1", "2", "3", "4", "6", "16"]);
+
+async function post(endpoint, fields) {
+  const body = new URLSearchParams({ gameVersion: "22", binaryVersion: "42", ...fields, secret: SECRET });
+  const res = await fetch(SERVER + endpoint, {
+    method: "POST",
+    // the server rejects any real browser or library User-Agent
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "" },
+    body: body.toString(),
+  });
+  return res.text();
+}
+
+const digits = (v, max = 12) => typeof v === "string" && v.length <= max && /^\d+$/.test(v);
+
+function cors(origin, allowed) {
+  const ok = allowed.includes("*") || (origin && allowed.includes(origin));
+  return {
+    "Access-Control-Allow-Origin": allowed.includes("*") ? "*" : ok ? origin : allowed[0] ?? "null",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+
+const text = (body, status, headers, maxAge = 0) => new Response(body, {
+  status,
+  headers: { ...headers, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": maxAge ? `public, max-age=${maxAge}` : "no-store" },
+});
+
+/**
+ * @param {Request} request
+ * @param {{ allowedOrigins?: string[], prefix?: string }} [opts]
+ *   allowedOrigins: who may call (default everyone). prefix: a path prefix to strip ("/gdproxy").
+ * @returns {Promise<Response>}
+ */
+export async function handle(request, opts = {}) {
+  const allowed = opts.allowedOrigins?.length ? opts.allowedOrigins : ["*"];
+  const headers = cors(request.headers.get("Origin"), allowed);
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  if (request.method !== "GET") return text("method not allowed", 405, headers);
+  const origin = request.headers.get("Origin");
+  if (!allowed.includes("*") && origin && !allowed.includes(origin)) return text("origin not allowed", 403, headers);
+
+  const url = new URL(request.url);
+  let path = url.pathname;
+  if (opts.prefix && path.startsWith(opts.prefix)) path = path.slice(opts.prefix.length);
+  const q = url.searchParams;
+
+  try {
+    if (path === "/search") {
+      const str = (q.get("q") ?? "").slice(0, 60);
+      const page = q.get("page") ?? "0";
+      const type = q.get("type") ?? "0";
+      if (!digits(page, 5) || !SEARCH_TYPES.has(type)) return text("bad request", 400, headers);
+      const body = await post("getGJLevels21.php", {
+        type, str, page, total: "0", diff: "-", len: "-", uncompleted: "0", onlyCompleted: "0",
+        featured: "0", original: "0", twoPlayer: "0", coins: "0", epic: "0",
+      });
+      return text(body, 200, headers, 60);
+    }
+    if (path === "/level") {
+      const id = q.get("id");
+      if (!digits(id)) return text("bad request", 400, headers);
+      const body = await post("downloadGJLevel22.php", { levelID: id });
+      return text(body, 200, headers, 300);
+    }
+    if (path === "/song") {
+      const id = q.get("id");
+      if (!digits(id)) return text("bad request", 400, headers);
+      const info = await post("getGJSongInfo.php", { songID: id });
+      const parts = info.split("~|~");
+      const at = parts.indexOf("10");
+      let link = at >= 0 && at % 2 === 0 ? decodeURIComponent(parts[at + 1] ?? "") : "";
+      // library songs carry no link of their own: the game fetches them from its CDN by id
+      if (!link) link = `https://geometrydashfiles.b-cdn.net/music/${id}.ogg`;
+      let target;
+      try { target = new URL(link); } catch { return text("song not found", 404, headers); }
+      if (target.protocol !== "https:" || !SONG_HOSTS.has(target.hostname)) return text("song host not allowed", 502, headers);
+      const range = request.headers.get("Range");
+      const audio = await fetch(target, { headers: range ? { Range: range } : {} });
+      if (!audio.ok && audio.status !== 206) return text("song not found", 404, headers);
+      const out = new Headers(headers);
+      for (const h of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
+        const v = audio.headers.get(h);
+        if (v) out.set(h, v);
+      }
+      out.set("Cache-Control", "public, max-age=86400");
+      return new Response(audio.body, { status: audio.status, headers: out });
+    }
+  } catch (e) {
+    return text(`relay error: ${String(e && e.message ? e.message : e)}`, 502, headers);
+  }
+  return text("not found", 404, headers);
+}

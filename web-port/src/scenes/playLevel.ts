@@ -582,7 +582,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // The engine needs a user gesture before it will make a sound, so the music
   // starts on the first input rather than on load.
   const audio = new AudioEngine(save.settings());
-  const music = custom ? (custom.songLevel ? musicUrl(custom.songLevel) : null) : musicUrl(levelNum);
+  const music = custom
+    ? (custom.songLevel ? musicUrl(custom.songLevel) : custom.songUrl ?? null)
+    : musicUrl(levelNum);
   const songOffset = headerFloat(scene.level, "kA13", 0);
   // Dynamic Level Height (kA37): the camera's height cap follows the level
   setLevelHeightCap(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader)
@@ -1022,7 +1024,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
     if (pick === "quit") {
       bankProgress();
-      fade.go(() => { audio.stopMusic(); location.href = custom ? BASE : `?levels=1&sel=${levelNum}`; });
+      fade.go(() => { audio.stopMusic(); location.href = custom ? (custom.onlineId ? "?online=1" : BASE) : `?levels=1&sel=${levelNum}`; });
       return;
     }
     // --- the sourced results row ---

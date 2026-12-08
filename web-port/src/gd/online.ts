@@ -1,0 +1,216 @@
+/**
+ * Online levels: the Geometry Dash level server's wire format.
+ *
+ * The server (`www.boomlings.com/database/*.php`) only answers form POSTs
+ * carrying the game's shared secret and an empty User-Agent, and sends no CORS
+ * headers, so a web page cannot call it. Requests therefore go through a small
+ * relay (`proxy/worker.js`, or the dev server's own copy of it) which exposes
+ *
+ *   GET {relay}/search?q=<text>&page=<n>   -> getGJLevels21.php, verbatim
+ *   GET {relay}/level?id=<levelID>         -> downloadGJLevel22.php, verbatim
+ *   GET {relay}/song?id=<songID>           -> the song's audio, streamed
+ *
+ * and this module parses what comes back. The parsers are pure, so they are
+ * tested against responses of the documented shape without a network.
+ *
+ * Response shapes (the game's own, unchanged since 2.1):
+ *   search:   levels # creators # songs # total:offset:pageSize # hash
+ *     levels    level|level|…          each  key:value:key:value…
+ *     creators  playerID:name:accountID|…
+ *     songs     song~:~song~:~…        each  key~|~value~|~…
+ *   download: key:value:key:value… # hash # hash
+ *   an error is a bare negative number ("-1")
+ */
+import type { CustomLevel } from "./gmd.ts";
+
+/** set at build time (`VITE_GD_PROXY=https://…`); the dev server serves `/gdproxy` itself */
+export const RELAY: string =
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_GD_PROXY
+    ?? "/gdproxy").replace(/\/+$/, "");
+
+export type Difficulty =
+  | "na" | "auto" | "easy" | "normal" | "hard" | "harder" | "insane"
+  | "demon-easy" | "demon-medium" | "demon-hard" | "demon-insane" | "demon-extreme";
+
+export interface OnlineLevel {
+  id: number;
+  name: string;
+  author: string;
+  description: string;
+  difficulty: Difficulty;
+  stars: number;
+  downloads: number;
+  likes: number;
+  /** 0 tiny … 4 XL, 5 platformer */
+  length: number;
+  coins: number;
+  /** official song index (0 = Stereo Madness), used when `songId` is 0 */
+  officialSong: number;
+  /** Newgrounds / library song id, or 0 */
+  songId: number;
+  songName: string;
+  objects: number;
+  /** 0 none, 1 featured, 2 epic, 3 legendary, 4 mythic */
+  rating: number;
+  twoPlayer: boolean;
+}
+
+export interface SearchPage {
+  levels: OnlineLevel[];
+  total: number;
+  offset: number;
+  pageSize: number;
+}
+
+export const LENGTH_NAMES = ["Tiny", "Short", "Medium", "Long", "XL", "Plat."] as const;
+
+/** `key<sep>value<sep>key<sep>value…` -> map */
+function pairs(text: string, sep: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const parts = text.split(sep);
+  for (let i = 0; i + 1 < parts.length; i += 2) out.set(parts[i], parts[i + 1]);
+  return out;
+}
+
+const int = (v: string | undefined) => {
+  const n = parseInt(v ?? "", 10);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** URL-safe base64 of UTF-8 text, as descriptions are stored */
+export function decodeBase64Text(b64: string): string {
+  if (!b64) return "";
+  try {
+    let norm = b64.replace(/-/g, "+").replace(/_/g, "/");
+    norm += "=".repeat((4 - (norm.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(norm), (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The face a level shows. Key 9 is the difficulty numerator (10 easy … 50
+ * insane) over key 8; key 17 marks a demon and key 43 which one (3 easy,
+ * 4 medium, 0 hard, 5 insane, 6 extreme); key 25 marks auto.
+ */
+export function difficultyOf(m: Map<string, string>): Difficulty {
+  if (m.get("25") === "1") return "auto";
+  if (m.get("17") === "1") {
+    switch (int(m.get("43"))) {
+      case 3: return "demon-easy";
+      case 4: return "demon-medium";
+      case 5: return "demon-insane";
+      case 6: return "demon-extreme";
+      default: return "demon-hard";
+    }
+  }
+  if (int(m.get("8")) === 0) return "na";
+  switch (int(m.get("9"))) {
+    case 10: return "easy";
+    case 20: return "normal";
+    case 30: return "hard";
+    case 40: return "harder";
+    case 50: return "insane";
+    default: return "na";
+  }
+}
+
+function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs: Map<number, string>): OnlineLevel {
+  const songId = int(m.get("35"));
+  const epic = int(m.get("42"));
+  return {
+    id: int(m.get("1")),
+    name: m.get("2") ?? "",
+    author: creators.get(int(m.get("6"))) ?? "-",
+    description: decodeBase64Text(m.get("3") ?? ""),
+    difficulty: difficultyOf(m),
+    stars: int(m.get("18")),
+    downloads: int(m.get("10")),
+    likes: int(m.get("14")),
+    length: Math.min(5, Math.max(0, int(m.get("15")))),
+    coins: int(m.get("37")),
+    officialSong: int(m.get("12")),
+    songId,
+    songName: songId ? (songs.get(songId) ?? `Song ${songId}`) : "",
+    objects: int(m.get("45")),
+    rating: epic > 0 ? epic + 1 : int(m.get("19")) > 0 ? 1 : 0,
+    twoPlayer: m.get("31") === "1",
+  };
+}
+
+/** the server's way of saying no: a bare negative number, or nothing at all */
+export function isServerError(text: string): boolean {
+  const t = text.trim();
+  return t === "" || /^-\d+$/.test(t) || t.startsWith("error code") || t.startsWith("<");
+}
+
+export function parseSearch(text: string): SearchPage {
+  if (isServerError(text)) return { levels: [], total: 0, offset: 0, pageSize: 10 };
+  const [levelsPart = "", creatorsPart = "", songsPart = "", pagePart = ""] = text.split("#");
+  const creators = new Map<number, string>();
+  for (const c of creatorsPart.split("|")) {
+    const [pid, name] = c.split(":");
+    if (pid && name) creators.set(int(pid), name);
+  }
+  const songs = new Map<number, string>();
+  for (const s of songsPart.split("~:~")) {
+    const m = pairs(s, "~|~");
+    if (m.has("1")) songs.set(int(m.get("1")), m.get("2") ?? "");
+  }
+  const levels = levelsPart.split("|").filter(Boolean)
+    .map((l) => levelFrom(pairs(l, ":"), creators, songs))
+    .filter((l) => l.id > 0);
+  const [total, offset, pageSize] = pagePart.split(":").map((v) => int(v));
+  return { levels, total: total || levels.length, offset: offset || 0, pageSize: pageSize || 10 };
+}
+
+export interface Download {
+  /** the level string, still encoded — what `decodeLevelString` takes */
+  data: string;
+  name: string;
+  officialSong: number;
+  songId: number;
+}
+
+export function parseDownload(text: string): Download | null {
+  if (isServerError(text)) return null;
+  const m = pairs(text.split("#")[0], ":");
+  const data = m.get("4");
+  if (!data) return null;
+  return { data, name: m.get("2") ?? "Online level", officialSong: int(m.get("12")), songId: int(m.get("35")) };
+}
+
+/** what the play scene needs to run a downloaded level */
+export function toCustomLevel(d: Download, id: number): CustomLevel {
+  return {
+    name: d.name,
+    data: d.data,
+    // official songs 0..21 are the main levels' own tracks
+    songLevel: d.songId > 0 ? null : d.officialSong >= 0 && d.officialSong < 22 ? d.officialSong + 1 : 1,
+    customSongId: d.songId > 0 ? d.songId : null,
+    songUrl: d.songId > 0 ? `${RELAY}/song?id=${d.songId}` : undefined,
+    onlineId: id,
+  };
+}
+
+async function relayText(path: string): Promise<string> {
+  const res = await fetch(`${RELAY}${path}`);
+  if (!res.ok) throw new Error(`the level server relay answered ${res.status}`);
+  return res.text();
+}
+
+/**
+ * `type` 0 is a text search (a level id typed in full finds that level, as in
+ * the game); 6 is the featured list, 2 most liked, 4 recent.
+ */
+export async function searchLevels(query: string, page = 0, type = 0): Promise<SearchPage> {
+  return parseSearch(await relayText(`/search?q=${encodeURIComponent(query.trim())}&page=${page}&type=${type}`));
+}
+
+export async function downloadLevel(id: number): Promise<CustomLevel> {
+  const d = parseDownload(await relayText(`/level?id=${id}`));
+  if (!d) throw new Error("the server has no such level");
+  return toCustomLevel(d, id);
+}

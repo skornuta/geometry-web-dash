@@ -228,6 +228,10 @@ export async function startMainMenu(renderer: Renderer) {
   const fade = new SceneFade(renderer);
   const navigate = (go: () => void) => fade.go(go);
   const goPlay = () => navigate(() => { audio.leaveMenuMusic(); location.search = "?levels=1"; });
+  const goOnline = () => navigate(() => {
+    audio.leaveMenuMusic();
+    location.search = "?online=1";
+  });
   const goGarage = () => navigate(() => {
     // `onGarage` sets GameManager+0x377, which is what removes the GJ_chrSel flag
     save.setSettings({ seenGarage: true });
@@ -307,9 +311,9 @@ export async function startMainMenu(renderer: Renderer) {
   mainMenu.add(item("play", "GJ_playBtn_001.png", { onActivate: goPlay }));
   const garageBtn = mainMenu.add(item("garage", "GJ_garageBtn_001.png",
     { x: -SIDE_BUTTON_DX, onActivate: goGarage }));
-  // Creator opens the editor/online hub, which is outside the locked scope, so
-  // it draws and presses exactly as the original does but has no destination.
-  mainMenu.add(item("creator", "GJ_creatorBtn_001.png", { x: SIDE_BUTTON_DX }));
+  // Creator opens the game's editor/online hub. The port has no editor, so it
+  // goes straight to the one part of that hub it does have: online levels.
+  mainMenu.add(item("creator", "GJ_creatorBtn_001.png", { x: SIDE_BUTTON_DX, onActivate: goOnline }));
 
   // 2. the bottom row, laid out by the original's own alignment rule
   const bottomMenu = new UiMenu("bottom");

@@ -1,0 +1,7 @@
+name = "geometry-web-dash-relay"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# the sites allowed to call the relay, comma-separated
+ALLOWED_ORIGINS = "https://geometryweb.me,https://www.geometryweb.me"

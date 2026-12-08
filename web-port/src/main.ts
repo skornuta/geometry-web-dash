@@ -5,6 +5,7 @@ import { startPlayLevel } from "./scenes/playLevel.ts";
 import { startMainMenu } from "./scenes/mainMenu.ts";
 import { startMenu } from "./scenes/menu.ts";
 import { startGarage } from "./scenes/garage.ts";
+import { startOnlineLevels } from "./scenes/onlineLevels.ts";
 import { mountFullscreen } from "./fullscreen.ts";
 import { loadCustomLevel, parseGmd, storeCustomLevel } from "./gd/gmd.ts";
 
@@ -40,6 +41,8 @@ const params = new URLSearchParams(location.search);
 const custom = params.has("custom") ? loadCustomLevel() : null;
 const start = custom
   ? () => startPlayLevel(renderer, custom.songLevel ?? 1, custom)
+  : params.has("online")
+  ? () => startOnlineLevels(renderer)
   : params.has("icons")
   ? () => startGarage(renderer)
   : params.has("settings")

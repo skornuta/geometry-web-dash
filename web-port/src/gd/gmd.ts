@@ -17,6 +17,10 @@ export interface CustomLevel {
   /** main level whose song plays (official song k8 + 1), or null */
   songLevel: number | null;
   customSongId: number | null;
+  /** where a custom song can be fetched from (online levels: the relay's /song) */
+  songUrl?: string;
+  /** the server's level id, for a level downloaded from it */
+  onlineId?: number;
 }
 
 export function parseGmd(xml: string): CustomLevel {

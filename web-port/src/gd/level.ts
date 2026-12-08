@@ -49,9 +49,12 @@ export async function decodeLevelString(b64: string): Promise<Level> {
     .replace(/[\x00-\x1f]/g, "") // strip control chars (22.txt is wrapped in NULs)
     .replace(/-/g, "+").replace(/_/g, "/");
   norm += "=".repeat((4 - (norm.length % 4)) % 4);
+  // a very old online level is stored as the plain string, not compressed
+  if (/^kS\d+,|^kA\d+,/.test(b64)) return parseLevelString(b64);
   const bytes = Uint8Array.from(atob(norm), (c) => c.charCodeAt(0));
-  // DecompressionStream exists in modern browsers AND node >= 18
-  const ds = new DecompressionStream("gzip");
+  // DecompressionStream exists in modern browsers AND node >= 18.
+  // Levels are gzip (1f 8b); some older uploads are raw zlib (78 ..).
+  const ds = new DecompressionStream(bytes[0] === 0x78 ? "deflate" : "gzip");
   const stream = new Blob([bytes]).stream().pipeThrough(ds);
   const data = await new Response(stream).text();
   return parseLevelString(data);
