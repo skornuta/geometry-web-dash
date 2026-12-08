@@ -508,7 +508,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const seenPads = new Set<number>();
 
   let seenFlip = false;
-  let seenSpeed: number = startSpeed0;
+  let seenSpeed: number = sim.run.speed;
   const shake = new Shake();
   /**
    * `EndPortalObject::init` +112..400: `endEffectPortal.plist`, a radius-mode
@@ -2532,6 +2532,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
   (window as unknown as Record<string, unknown>).__play = {
     state: player,
+    // tooling only: why the last attempt ended
+    get death() { return sim.deathCause; },
     // tooling only: the robot/spider limb clocks, so a headless check can hold
     // a chosen pose instead of catching whatever frame the animation is on
     limbAnim,

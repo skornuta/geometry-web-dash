@@ -334,6 +334,12 @@ function killHeightFor(level?: Level): number {
 }
 
 export function createSim(startX: number, startSpeed: number, level?: Level): SimState {
+  const s = newSim(startX, startSpeed, level);
+  applyStartSettings(s);
+  return s;
+}
+
+function newSim(startX: number, startSpeed: number, level?: Level): SimState {
   return {
     levelLength: level ? levelLength(lastObjectX(level)) : Infinity,
     killHeight: killHeightFor(level),
@@ -370,6 +376,53 @@ export function createSim(startX: number, startSpeed: number, level?: Level): Si
   };
 }
 
+/**
+ * What the player starts a level as: the level settings' own choices, stored in
+ * the header — `kA2` gamemode (0 cube, 1 ship, 2 ball, 3 UFO, 4 wave, 5 robot,
+ * 6 spider, 7 swing), `kA3` mini, `kA4` speed (0 normal, 1 slow, 2 fast,
+ * 3 faster, 4 fastest), `kA8` dual, `kA11` flipped gravity, `kA28` mirrored.
+ * Each is applied the way the matching portal applies it, on a player standing
+ * at the start. The 22 main levels leave every one at 0.
+ */
+const START_MODE_PORTAL = [12, 13, 47, 111, 660, 745, 1331, 1933];
+const START_SPEED = [SPEEDS[1], SPEEDS[0], SPEEDS[2], SPEEDS[3], SPEEDS[4]];
+export function startSettings(level: Level) {
+  const get = (key: string) => {
+    const m = new RegExp(`(?:^|,)${key},(-?\\d+)(?:,|$)`).exec(level.rawHeader);
+    return m ? parseInt(m[1], 10) : 0;
+  };
+  return {
+    mode: get("kA2"), mini: get("kA3") === 1, speed: get("kA4"),
+    dual: get("kA8") === 1, flipped: get("kA11") === 1, mirrored: get("kA28") === 1,
+  };
+}
+
+function applyStartSettings(s: SimState) {
+  const level = s.triggers?.level;
+  if (!level) return;
+  const st = startSettings(level);
+  const p = s.player;
+  if (st.speed >= 1 && st.speed <= 4) s.run.speed = START_SPEED[st.speed];
+  const none = new Map<number, string>();
+  if (st.mini) {
+    applyPortal(101, none, p, s.run);
+    // keep its underside on the ground it starts on
+    p.y -= 15 - 15 * MINI_SCALE;
+  }
+  const portal = START_MODE_PORTAL[st.mode];
+  if (portal && portal !== 12) applyPortal(portal, none, p, s.run);
+  if (st.flipped) applyPortal(11, none, p, s.run);
+  if (st.mirrored) s.run.mirrored = true;
+  if (st.dual) {
+    s.dual = spawnDual(s, p.y);
+    // APPROXIMATION: a portal's partner starts on player 1 in mid-air; here
+    // player 1 stands on the ground, where a flipped partner would be inside
+    // the floor. It starts one player-height up instead and rises from there.
+    s.dual.player.y += PLAYER_SIZE * (p.mini ? MINI_SCALE : 1) * gravitySign(p);
+    s.dual.player.onGround = false;
+  }
+}
+
 /** reset in place, so the scene can keep its object identities */
 export function resetSim(s: SimState, startX: number, startSpeed: number) {
   Object.assign(s.player, freshPlayer(startX, HALF0), { kA32: s.player.kA32, fixRobotJump: s.player.fixRobotJump, squeeze: s.player.squeeze });
@@ -393,6 +446,7 @@ export function resetSim(s: SimState, startX: number, startSpeed: number) {
   s.touching.clear();
   s.collected.clear();
   if (s.triggers) resetRuntime(s.triggers.rt, s.triggers.level);
+  applyStartSettings(s);
 }
 
 /** deep enough copy that rolling the copy forward cannot touch the original */
