@@ -1,6 +1,7 @@
 // Loads a level into everything needed to draw it: the flattened sprite list,
 // the background/ground textures, and the resolved channel colours.
 // Shared by the static viewer (levelView) and gameplay (playLevel).
+import "../gd/objectsExtra.ts";
 import { Renderer, type BlendMode } from "../engine/renderer.ts";
 import { loadAtlas, loadImage, createTexture, type SpriteFrame } from "../engine/atlas.ts";
 import * as save from "../gd/save.ts";

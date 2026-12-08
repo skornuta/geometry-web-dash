@@ -1,6 +1,7 @@
 // Builds the collision world for a level and answers overlap queries.
 // Bounding boxes are bucketed into vertical columns; rotated hazards retain
 // their oriented rectangle for the narrow-phase test.
+import "../gd/objectsExtra.ts";
 import type { Level } from "../gd/level.ts";
 import { OBJECT_DEFS, type ObjectKind } from "../gd/objects.ts";
 import { HITBOXES, HITBOX_RADII } from "../gd/hitboxes.ts";
