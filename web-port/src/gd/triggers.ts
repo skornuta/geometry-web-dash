@@ -95,6 +95,8 @@ export interface Trigger {
    */
   moveTo?: GroupPoint[];
   moveFrom?: GroupPoint[];
+  /** a Follow Player Y trigger's (1814) target members: the first is where the group is measured from */
+  followYOf?: GroupPoint[];
   /** an Animate Keyframe trigger's (3033) animations, resolved at build time */
   keyframeAnims?: KeyframeAnim[];
 }
@@ -388,6 +390,16 @@ type Tween = Eased & (
   | { kind: "alpha"; group: number; from: number; to: number; t: number; dur: number }
   /** Follow (1347): `group` takes `modX`/`modY` of whatever `follow` moves by while it runs */
   | { kind: "follow"; group: number; follow: number; modX: number; modY: number; lastDx: number; lastDy: number; t: number; dur: number }
+  /**
+   * Follow Player Y (1814), `GJBaseGameLayer::processPlayerFollowActions`
+   * (win 0x22ded0): each step the target closes `min(1, 60·dt·speed)` of its
+   * gap to the player's y (+ `offset`), by at most `60·dt·maxSpeed` when that
+   * is set. With a delay it aims at where the player was (`hist`).
+   */
+  | {
+    kind: "followY"; group: number; anchor: GroupPoint; speed: number; delay: number; offset: number;
+    maxSpeed: number; hist: number[]; t: number; dur: number;
+  }
   /** Animate Keyframe (3033): `group` follows `anim`'s path; `last*` is the pose already applied */
   | {
     kind: "keyframe"; group: number; anim: KeyframeAnim; t: number; dur: number;
@@ -808,14 +820,13 @@ const LEGACY_COLOR_BLENDING = new Set([104, 915]);
 /** parsed and intentionally inert this milestone */
 /** parsed and intentionally inert — see FIDELITY.md 4.x for the reason each one has */
 const UNIMPLEMENTED = new Set([
-  1814, // follow-player-Y
   1816, // collision block: it *is* a block, not a trigger (`triggerObject` +516 returns)
 ]);
 
 const TRIGGER_IDS = new Set<number>([
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
-  899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1520, 1612, 1613,
+  899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1520, 1612, 1613,
   1585, 1611, 1616, 1811, 1812, 1815, 1817, 3620, 1913, 1914, 1916, 1935, 2015, 2067, 2903, 2904, 2910, 2911, 2905, 2907, 2913, 2914, 2916, 2919, 2920, 2921, 2922, 2923, 2900, 2899, 2999, 3029, 2062, 3006, 3007, 3008, 3009, 3024, 3033, 3608, 3010, 3600,
   ...UNIMPLEMENTED,
 ]);
@@ -956,6 +967,7 @@ export function buildTriggers(level: Level): Trigger[] {
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
       centre, moveTo, moveFrom,
+      followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
       keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
     });
   }
@@ -1000,7 +1012,7 @@ export function buildCollisionBlocks(level: Level): CollisionBlock[] {
 export function movableGroups(triggers: Trigger[]): Set<number> {
   const s = new Set<number>();
   for (const t of triggers) {
-    if (t.id === 901 || t.id === 1347 || t.id === 1007 || t.id === 1049 || t.id === 1346 || t.id === 2067) {
+    if (t.id === 901 || t.id === 1347 || t.id === 1814 || t.id === 1007 || t.id === 1049 || t.id === 1346 || t.id === 2067) {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
@@ -1023,7 +1035,7 @@ export function movableGroups(triggers: Trigger[]): Set<number> {
 export function positionedGroups(triggers: Trigger[]): Set<number> {
   const s = new Set<number>();
   for (const t of triggers) {
-    if (t.id === 901 || t.id === 1347 || t.id === 1346 || t.id === 2067) {
+    if (t.id === 901 || t.id === 1347 || t.id === 1814 || t.id === 1346 || t.id === 2067) {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
@@ -1118,7 +1130,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.tweens.length = 0;
   for (const w of snap.tweens) {
     rt.tweens.push(w.kind === "color"
-      ? { ...w, from: { ...w.from }, to: { ...w.to } } : { ...w });
+      ? { ...w, from: { ...w.from }, to: { ...w.to } } : w.kind === "followY" ? { ...w, hist: w.hist.slice() } : { ...w });
   }
   rt.pending.length = 0;
   for (const p of snap.pending) rt.pending.push({ ...p });
@@ -1189,7 +1201,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     playerColors: rt.playerColors,
     shake: { ...rt.shake },
     tweens: rt.tweens.map((w) => (w.kind === "color"
-      ? { ...w, from: { ...w.from }, to: { ...w.to } } : { ...w })),
+      ? { ...w, from: { ...w.from }, to: { ...w.to } } : w.kind === "followY" ? { ...w, hist: w.hist.slice() } : { ...w })),
     pending: rt.pending.map((p) => ({ ...p })),
     pulses: rt.pulses.map((p) => ({ ...p })),
     pulseIndex: new Map(),
@@ -1866,6 +1878,19 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   }
 
   switch (t.id) {
+    case 1814: { // follow player Y (keys 90 speed, 91 delay, 92 max speed, 105 offset)
+      const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
+      if (group < 0 || !t.followYOf) return;
+      groupState(rt, group);
+      rt.tweens = rt.tweens.filter((w) => !(w.kind === "followY" && w.group === group));
+      rt.tweens.push({
+        // `createPlayerFollowCommand` (win 0x25cbf0): the speed is capped at 500
+        kind: "followY", group, anchor: t.followYOf[0], speed: Math.max(0, Math.min(500, propFloat(t.props, 90, 1))),
+        delay: propFloat(t.props, 91, 0), offset: propInt(t.props, 105, 0), maxSpeed: propFloat(t.props, 92, 0),
+        hist: [], t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
+      });
+      return;
+    }
     case 1347: { // follow
       // APPROXIMATION: the keys are the documented ones (51 target, 71 the
       // group followed, 72/73 the x/y share, 10 how long); the game's own
@@ -2510,6 +2535,18 @@ export function updateTriggers(
       s.dy += w.modY * (f.dy - w.lastDy);
       w.lastDx = f.dx;
       w.lastDy = f.dy;
+    } else if (w.kind === "followY") {
+      // the game reads the delayed y out of a 200-entry ring of the player's
+      // past positions, `delay / 0.01` entries back; here the ring is one entry a step
+      w.hist.push(playerY);
+      const back = w.delay > 0 ? Math.min(199, Math.round(w.delay / 0.01)) : 0;
+      if (w.hist.length > back + 1) w.hist.shift();
+      const aim = w.hist[0];
+      const cur = centreOfPoints([w.anchor], rt)!.y;
+      const share = Math.min(1, Math.max(0, 60 * dt * w.speed)), cap = 60 * dt * w.maxSpeed;
+      let d = aim === 0 ? 0 : (aim + w.offset - cur) * share;
+      if (cap > 0) d = Math.max(-cap, Math.min(cap, d));
+      groupState(rt, w.group).dy += d;
     } else if (w.kind === "keyframe") {
       // the pose is relative to keyframe 0: its position is the pivot the
       // group turns and scales about, and the path's offset moves it on top
