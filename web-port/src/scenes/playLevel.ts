@@ -2080,7 +2080,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
     // the glitter rides the camera's centre and covers the (zoomed) view
     if (glitter) {
-      const flying = GLITTER_MODES.has(player.mode);
+      const flying = GLITTER_MODES.has(player.mode) && !sim.triggers?.rt.bgEffectOff;
       if (flying && !glitter.active) glitter.resume();
       else if (!flying && glitter.active) glitter.stop();
       glitter.x = camX;

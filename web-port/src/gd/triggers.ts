@@ -688,6 +688,8 @@ export interface TriggerRuntime {
   ghost: boolean;
   /** Hide / Show player triggers (1612 / 1613): the icons are not drawn while set */
   playerHidden: boolean;
+  /** BG Effect Off (1818) is in force: the flying modes' glitter is stopped until BG Effect On (1819) */
+  bgEffectOff: boolean;
   /**
    * Options trigger (2899, `GameOptionsTrigger`) keys 165/199: player 1's and
    * player 2's controls switched off. `GameOptionsSetting` is On 1, Off −1,
@@ -906,7 +908,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1238,7 +1240,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1273,6 +1275,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.endHit = false;
   rt.ghost = false;
   rt.playerHidden = false;
+  rt.bgEffectOff = false;
   rt.controlsOff = [false, false];
   rt.bgIndex = null;
   rt.mgOffsetY = 0;
@@ -1353,6 +1356,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.endHit = snap.endHit;
   rt.ghost = snap.ghost;
   rt.playerHidden = snap.playerHidden;
+  rt.bgEffectOff = snap.bgEffectOff;
   rt.controlsOff = [...snap.controlsOff];
   rt.bgIndex = snap.bgIndex;
   rt.mgOffsetY = snap.mgOffsetY;
@@ -1406,7 +1410,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -1856,7 +1860,8 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   // (21853, 2707): the real player locks at x 21853.89, 2230 short of the
   // level's last object). APPROXIMATION: its options (keys like "no effects",
   // "instant") are not read; the scene plays the usual ending.
-  if (t.id === 3600) { rt.endHit = true; return; }
+  // (1931 reaches the same `activateEndTrigger`, win branch 0x4a6f13)
+  if (t.id === 3600 || t.id === 1931) { rt.endHit = true; return; }
   // Ghost trail on (32) / off (33): `EffectGameObject::triggerObject` m1
   // 0x172da4 +1680 / +320 -> `PlayLayer::toggleGhostEffect(1 / 0)` m1 0xabc14
   // (`gd/ghostTrail.ts`). The object's own keys are not read.
@@ -2371,6 +2376,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       });
       return;
     }
+    // BG Effect Off / On (`triggerObject` branches win 0x4a6d3b / 0x4a6db2):
+    // the layer's flag at +0x39ed, and the glitter particle stopped or restarted
+    case 1818: rt.bgEffectOff = true; return;
+    case 1819: rt.bgEffectOff = false; return;
     case 1612: rt.playerHidden = true; return;  // hide player
     case 1613: rt.playerHidden = false; return; // show player
     case 901: { // move
