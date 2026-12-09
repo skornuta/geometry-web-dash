@@ -953,18 +953,27 @@ export class LevelScene {
     const flipX = propBool(o.props, P.FLIP_X), flipY = propBool(o.props, P.FLIP_Y);
     const before = this.items.length;
     const groups = parseGroups(o);
+    // The glow takes the object's own main colour: a real capture of Bloodbath
+    // (Obj colour fading to red) shows red halos on its outlines and spikes,
+    // where a white glow washed them out. With the default white Obj colour —
+    // every main level — the two are the same. APPROXIMATION: the routine that
+    // copies the colour onto the glow sprite has not been read; ids whose main
+    // sprite is not the coloured one keep a white glow.
+    const def = OBJECT_DEFS.get(o.id);
+    const glowCol: Rgba = def?.color === "base" && !TINTED_GLOW_IDS.has(o.id)
+      ? { ...this.resolveColor(o.props, "base", def.primaryCh, def.secondaryCh), blend: "additive" }
+      : GLOW_WHITE;
     this.emit("glow", frame, 0, 0, o.x, o.y, objRotCCW, scale, flipX ? -1 : 1, flipY ? -1 : 1,
-      objRotCCW, flipX, flipY, GLOW_WHITE, 1, 1, groups);
+      objRotCCW, flipX, flipY, glowCol, 1, 1, groups);
     // A quarter-art object (saws, spike wheels: the main frame plus three
     // mirrored copies of it as children) has a quarter glow too, and the glow
     // is mirrored the same way — one glow per mirrored copy, or the saw glows
     // on one quadrant only (Hexagon Force 75%).
-    const def = OBJECT_DEFS.get(o.id);
     for (const c of def?.children ?? []) {
       if (c.frame !== def!.frame) continue;
       const fx = flipX !== c.flipX, fy = flipY !== c.flipY;
       this.emit("glow", frame, 0, 0, o.x, o.y, objRotCCW, scale, fx ? -1 : 1, fy ? -1 : 1,
-        objRotCCW, fx, fy, GLOW_WHITE, 1, 1, groups);
+        objRotCCW, fx, fy, glowCol, 1, 1, groups);
     }
     for (let k = before; k < this.items.length; k++) {
       this.items[k].glow = TINTED_GLOW_IDS.has(o.id) ? "bg" : "white";
