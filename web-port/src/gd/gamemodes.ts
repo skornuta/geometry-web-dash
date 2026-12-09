@@ -124,6 +124,12 @@ export interface PlayerState extends CubeState {
   sideways: boolean;
   reversed: boolean;
   /**
+   * `m_gravityMod` (+0xb84), written by the Gravity trigger (2066) and put
+   * back to 1 by `resetObject`: `updateJump` (win 0x38ba93) multiplies the
+   * step's gravity by it, in every mode. Absent means 1.
+   */
+  gravityMod?: number;
+  /**
    * The free-fly band is off: the player left a sideways section and no
    * gamemode portal has anchored a new band since (see `rotateGameplay`).
    */
@@ -182,6 +188,9 @@ const BASE_PHYSICS = speedConstants(SPEEDS[1]);
 
 /** mini shrinks jump/impulse velocities (original: x0.8) */
 const MINI_VEL = 0.8;
+
+/** the Gravity trigger's multiplier on this step's gravity (see `gravityMod`) */
+const gMod = (p: PlayerState) => p.gravityMod ?? 1;
 
 export function freshPlayer(x: number, y: number): PlayerState {
   return {
@@ -458,7 +467,7 @@ function stepCube(
     if (!input.onOrb) { p.queuedHold = false; consumed = true; }
   }
   p.x = advanceX(p.x, speed * dt);
-  if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * dt * g);
+  if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * gMod(p) * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
   if (!p.onGround) p.rotation += ROTATION_SPEED * dt * g;
@@ -555,7 +564,7 @@ function stepRobot(
   const charging = !tookOff && p.jumping && !p.onGround && input.holding &&
     p.holdTime < ROBOT_HOLD_MAX;
   if (charging) p.holdTime += dt;
-  const rg = speedConstants(speed).gravity * ROBOT_GRAVITY_MULT;
+  const rg = speedConstants(speed).gravity * gMod(p) * ROBOT_GRAVITY_MULT;
   p.yVel = quantizeVelocity(p.yVel - (charging || tookOff ? 0 : rg) * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
@@ -592,7 +601,7 @@ function stepShip(p: PlayerState, dt: number, speed: number, input: StepInput): 
   // original per-frame accel: gravity * shipAccel * extraBoost / playerSize
   const shipAccel = input.holding ? 1.0 : slow ? 0.8 : 1.2;
   const extraBoost = input.holding && slow ? 0.5 : 0.4;
-  const accel = (sc.gravity * shipAccel * extraBoost) / size;
+  const accel = (sc.gravity * gMod(p) * shipAccel * extraBoost) / size;
   // holding thrusts against gravity, releasing falls toward it
   const dir = input.holding ? g : -g;
   settleLaunch(p, g, size);
@@ -603,7 +612,7 @@ function stepShip(p: PlayerState, dt: number, speed: number, input: StepInput): 
     // ramp at 368.3 loses exactly 4.64 a step (gravity x 1.0 x 0.4 / size,
     // the `-1.0` multiplier in `updateJump` turning it round) until it is
     // under 345.6, then clamps there as usual.
-    const back = (sc.gravity * 1.0 * 0.4) / size;
+    const back = (sc.gravity * gMod(p) * 1.0 * 0.4) / size;
     p.yVel = quantizeVelocity(p.yVel - Math.sign(p.yVel) * back * dt);
   } else {
     p.yVel = quantizeVelocity(p.yVel + dir * accel * dt);
@@ -660,7 +669,7 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   const g = gravitySign(p);
   const mult = p.mini ? SWING_GRAVITY_MULT_MINI : SWING_GRAVITY_MULT;
   p.x = advanceX(p.x, speed * dt);
-  p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * mult * dt * g);
+  p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * mult * dt * g);
   // **The swing is clamped at 8.0 raw both ways** (size-scaled like the ship,
   // on the velocity grid): Dash f4375, the real swing rises at exactly 432
   // and holds it. The ship's asymmetric 8.0/6.4 breaks the run at f3995; the
@@ -693,7 +702,7 @@ function stepUfo(p: PlayerState, dt: number, speed: number, input: StepInput): b
   const gravMult = dualSlow(p, g, riseRowU.rise) ? 0.8 : 1.2;
   settleLaunch(p, g, size);
   p.x = advanceX(p.x, speed * dt);
-  p.yVel = quantizeVelocity(p.yVel - ((sc.gravity * gravMult * 0.5) / size) * dt * g);
+  p.yVel = quantizeVelocity(p.yVel - ((sc.gravity * gMod(p) * gravMult * 0.5) / size) * dt * g);
   clampShip(p, g, size);
   p.y = advanceY(p.y, p.yVel * dt);
   return consumed;
@@ -726,7 +735,7 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
   const g = gravitySign(p);
   p.x = advanceX(p.x, speed * dt);
   // ball gravity multiplier 0.6
-  if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * 0.6 * dt * g);
+  if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * 0.6 * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
   return consumed;
@@ -751,7 +760,7 @@ function stepSpiderFall(p: PlayerState, dt: number, speed: number) {
   p.x = advanceX(p.x, speed * dt);
   // `updateJump` +2236: `s9 = m_isSpider ? 0.6 : (m_isRobot ? 0.9 : 1.0)`, and
   // s9 multiplies the gravity step at +3016 — the same 0.6 the ball gets.
-  p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * SPIDER_GRAVITY_MULT * dt * g);
+  p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * gMod(p) * SPIDER_GRAVITY_MULT * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
 }

@@ -1002,6 +1002,13 @@ function stepOne(
     if (s.dual) for (const r of rt.rotations) rotateGameplay(s.dual, r);
     rt.rotations.length = 0;
   }
+  if (rt?.gravityMods.length) {
+    for (const g of rt.gravityMods) {
+      if (g.p1) player.gravityMod = g.v;
+      if (g.p2 && s.dual) s.dual.player.gravityMod = g.v;
+    }
+    rt.gravityMods.length = 0;
+  }
   // Above this the original destroys the player outright, whatever the mode.
   if (player.y > s.killHeight) { die(s, "kill-height", 0); return; }
   // Time Warp scales the step the player takes (set by the triggers just run)

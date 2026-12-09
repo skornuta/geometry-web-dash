@@ -624,6 +624,8 @@ export interface TriggerRuntime {
   fired: Set<number>;
   /** Rotate Gameplay activations for the sim to apply, oldest first */
   rotations: RotateRequest[];
+  /** Gravity triggers (2066) fired this step, for the sim to hand to the players */
+  gravityMods: { v: number; p1: boolean; p2: boolean }[];
   /**
    * Time Warp (1935, key 120): the rate the game's clock runs at. Dash's
    * native run at x=4535 (0.2): from the next step the player covers 0.2 of
@@ -845,7 +847,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1917,
+  1917, 2066,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1174,7 +1176,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
@@ -1195,6 +1197,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.dir = 4;
   rt.fired.clear();
   rt.rotations.length = 0;
+  rt.gravityMods.length = 0;
   rt.timeWarp = 1;
   rt.cameraStatic = null;
   rt.viewStatic = null;
@@ -1265,6 +1268,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.fired.clear();
   for (const i of snap.fired) rt.fired.add(i);
   rt.rotations.length = 0;
+  rt.gravityMods.length = 0;
   for (const r of snap.rotations) rt.rotations.push({ ...r });
   rt.timeWarp = snap.timeWarp;
   rt.cameraStatic = snap.cameraStatic && { ...snap.cameraStatic };
@@ -1322,7 +1326,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
   const out: TriggerRuntime = {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
-    rotations: rt.rotations.map((r) => ({ ...r })), timeWarp: rt.timeWarp,
+    rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], timeWarp: rt.timeWarp,
     cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
@@ -1812,6 +1816,17 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   // `doReversePlayer(!m_isGoingLeft)` on player 1, and on player 2 in dual —
   // a plain toggle of the direction of travel (win 0x398510 writes the flag
   // `[0x9c2]` and mirrors the sprites; no velocity is touched).
+  // **Gravity** (2066, `EffectGameObject::triggerObject` +0xeec): key 148
+  // goes straight into the player's `m_gravityMod` — player 1 unless "P2"
+  // (200), player 2 unless "P1" (138); with "PT" (201) only the player that
+  // touched the trigger (taken as player 1 here: APPROXIMATION for a spawned
+  // or dual-touched one).
+  if (t.id === 2066) {
+    const v = t.props.has(148) ? propFloat(t.props, 148, 1) : 1;
+    const pt = propBool(t.props, 201);
+    rt.gravityMods.push({ v, p1: pt || !propBool(t.props, 200), p2: !pt && !propBool(t.props, 138) });
+    return;
+  }
   if (t.id === 1917) {
     rt.rotations.push({ ground: 0, move: 0, edit: false, override: false, modY: 0, reverse: true });
     return;
