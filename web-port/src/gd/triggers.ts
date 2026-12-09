@@ -797,6 +797,13 @@ export interface TriggerRuntime {
   collisions: CollisionListener[];
   /** collision-block pairs overlapping as of the last check, keyed by `pairKey` */
   collidingPairs: Set<number>;
+  /** Touch triggers (1595) armed this attempt, and the button state they last saw */
+  touchActions: { group: number; hold: boolean; type: number; control: number; dual: boolean }[];
+  touchHeld: boolean;
+  /** groups a Reset trigger (3618) fired on this step, for the sim to re-arm */
+  resets: number[];
+  /** a Player Control trigger (1932) released the jump button: ignored until it is let go */
+  jumpCut: boolean;
   /** the level has an Instant Collision trigger (3609): keep the pairs current without listeners */
   wantPairs: boolean;
   /** BG / MG scroll rates set by 3606 / 3612 (null: the defaults, never changed) */
@@ -857,7 +864,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1917, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 3618, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1191,7 +1198,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
-    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
+    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
   resetRuntime(rt, level);
@@ -1243,6 +1250,10 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.counters.length = 0;
   rt.collisions.length = 0;
   rt.bgSpeed = rt.mgSpeed = null;
+  rt.touchActions = [];
+  rt.touchHeld = false;
+  rt.resets = [];
+  rt.jumpCut = false;
   rt.gameplayOffset = null;
   rt.collidingPairs.clear();
   rt.onDeath.length = 0;
@@ -1325,6 +1336,9 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   for (const c of snap.collisions) rt.collisions.push({ ...c });
   rt.collidingPairs.clear();
   for (const k of snap.collidingPairs) rt.collidingPairs.add(k);
+  rt.touchActions = snap.touchActions.map((a) => ({ ...a }));
+  rt.touchHeld = snap.touchHeld;
+  rt.jumpCut = snap.jumpCut;
   rt.bgSpeed = snap.bgSpeed && [...snap.bgSpeed];
   rt.mgSpeed = snap.mgSpeed && [...snap.mgSpeed];
   rt.gameplayOffset = snap.gameplayOffset && { ...snap.gameplayOffset };
@@ -1362,7 +1376,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     items: new Map(rt.items), persistItems: new Set(rt.persistItems), persistTimers: new Set(rt.persistTimers),
     counters: rt.counters.map((c) => ({ ...c })),
     collisions: rt.collisions.map((c) => ({ ...c })),
-    collidingPairs: new Set(rt.collidingPairs), wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
+    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, resets: [], jumpCut: rt.jumpCut, wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
@@ -1639,6 +1653,25 @@ function toggleGroupTriggered(rt: TriggerRuntime, group: number, activate: boole
   if (group <= 0) return;
   groupState(rt, group).enabled = activate;
   if (activate) rt.pending.push({ at: rt.time, group });
+}
+
+/**
+ * A player's button went down or up: run the Touch triggers armed so far
+ * (`GJEffectManager::playerButton`, win 0x262190). A release only reaches the
+ * hold-mode ones. "Dual mode" ones ignore player 1; control 1 is player 1
+ * only, 2 player 2 only. The group is toggled — or, by type, switched on /
+ * off (in hold mode: on while held / off while held).
+ */
+export function playerButton(rt: TriggerRuntime, down: boolean, player1: boolean) {
+  for (const a of rt.touchActions) {
+    if (a.dual && player1) continue;
+    if (a.control === 1 ? !player1 : a.control === 2 ? player1 : a.control !== 0) continue;
+    if (!down && !a.hold) continue;
+    let on = !groupState(rt, a.group).enabled;
+    if (a.hold) { if (a.type !== 0) on = a.type === 1 ? down : !down; }
+    else if (a.type !== 0) on = a.type === 1;
+    toggleGroupTriggered(rt, a.group, on);
+  }
 }
 
 /** a value rounded to 3 decimals, half away from zero (the binary's `* 1000`, `frinta`, `/ 1000`) */
@@ -2002,6 +2035,36 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
       if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
+    case 3618: {
+      // **Reset** (`EffectGameObject::triggerObject` +0x1f72): every
+      // collectible or breakable object in group 51 forgets that it was taken
+      // (`removeTriggeredID`, then the object's own reset), so it can be
+      // picked up again; the sim does the forgetting. (Checkpoints in the
+      // group are reset too — not modelled.)
+      const group = propInt(t.props, P.TARGET_GROUP_ID, 0);
+      if (group > 0) rt.resets.push(group);
+      return;
+    }
+    case 1932: {
+      // **Player Control** (`activatePlayerControlTrigger`, win 0x2174e0):
+      // "stop jump" (540) lets go of the jump button for the player — the
+      // held state is dropped (ending a dash too) and stays off until the
+      // next real press. APPROXIMATION: applied to both players whatever the
+      // P1 / P2 flags; stop move (541, platformer), stop rotation (542) and
+      // stop slide (543) are not modelled.
+      if (propBool(t.props, 540)) rt.jumpCut = true;
+      return;
+    }
+    case 1595: {
+      // **Touch** (a `TouchToggleAction` in the effect manager): from now on a
+      // button event toggles group 51 — see `playerButton`. 81 hold mode, 82
+      // toggle / on / off, 198 both players / P1 / P2, 89 dual mode.
+      rt.touchActions.push({
+        group: propInt(t.props, P.TARGET_GROUP_ID, 0), hold: propBool(t.props, 81),
+        type: propInt(t.props, 82, 0), control: propInt(t.props, 198, 0), dual: propBool(t.props, 89),
+      });
       return;
     }
     case 3606: case 3612: {

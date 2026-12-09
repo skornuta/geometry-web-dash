@@ -37,7 +37,7 @@ import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type Wor
 import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
-  pairKey, pairA, pairB, addItemCount, PLAYER1_BLOCK, PLAYER2_BLOCK,
+  pairKey, pairA, pairB, addItemCount, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
   handleBlockCollision, activateCustomRing, groupAnchor,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
@@ -1009,6 +1009,16 @@ function stepOne(
     // the partner shares the runtime and turns with player 1
     if (s.dual) for (const r of rt.rotations) rotateGameplay(s.dual, r);
     rt.rotations.length = 0;
+  }
+  if (rt?.resets.length && s.triggers) {
+    const objs = s.triggers.level.objects;
+    for (const it of world.interactives) {
+      if (it.kind !== "collect" || !s.collected.has(it.index)) continue;
+      if (!parseGroups(objs[it.obj]).some((g) => rt.resets.includes(g))) continue;
+      s.collected.delete(it.index);
+      s.destroyed.delete(it.obj);
+    }
+    rt.resets.length = 0;
   }
   if (rt?.gravityMods.length) {
     for (const g of rt.gravityMods) {
@@ -2085,6 +2095,24 @@ export function simStep(
     return;
   }
   s.steps++;
+  // button edges reach the Touch triggers (1595), once for each player
+  const trt = s.triggers?.rt;
+  if (trt && holding !== trt.touchHeld) {
+    trt.touchHeld = holding;
+    if (trt.touchActions.length) {
+      playerButton(trt, holding, true);
+      if (s.dual) playerButton(trt, holding, false);
+    }
+  }
+  // a Player Control trigger let go of the button: held input does not count
+  // again until it has really been released
+  if (trt?.jumpCut) {
+    if (!holding) trt.jumpCut = false;
+    else {
+      holding = false;
+      for (const p of s.dual ? [s.player, s.dual.player] : [s.player]) p.queuedHold = p.justHeld = false;
+    }
+  }
   const hadDual = s.dual;
   s.player.inDual = !!s.dual;
   if (s.dual) s.dual.player.inDual = true;
