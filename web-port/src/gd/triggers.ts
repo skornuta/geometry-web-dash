@@ -600,6 +600,8 @@ export interface RotateRequest {
   override: boolean;
   /** key 583 `m_velocityModY` (absent: 0 — see `fire`) */
   modY: number;
+  /** Reverse trigger (1917): flip the direction of travel, nothing else */
+  reverse?: boolean;
 }
 
 /** a player colour, 0..255 per component */
@@ -689,7 +691,7 @@ export interface TriggerRuntime {
    */
   timers: Map<number, { t: number; active: boolean; mod: number; target: number; stop: boolean; group: number; ignoreWarp: boolean }>;
   /** Time Event triggers (3615) armed: spawn `group` when timer `id` crosses `at` */
-  timeEvents: { src: number; id: number; at: number; group: number; multi: boolean; done: boolean }[];
+  timeEvents: { id: number; at: number; group: number; multi: boolean; last: number }[];
   /** the points an Item Edit can write (target type 3) */
   points: number;
   /** the game's `rand()` state (MSVC LCG), for the random triggers */
@@ -843,6 +845,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
+  1917,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -966,22 +969,36 @@ function itemSign(v: number, mode: number): number {
 
 /** advance the timers by one step and fire what they cross */
 function stepTimers(rt: TriggerRuntime, dt: number) {
+  // `updateTimers` (win 0x263340). A running timer adds dt × its rate; with
+  // "stop at target" it clamps to the target on crossing it either way, stops
+  // and spawns its group. Its events are then checked **whether or not it is
+  // running**: each remembers the time it last saw (0 at first) and fires when
+  // the timer has passed its target since — upward only with a positive rate,
+  // downward only with a negative one — and a one-shot event is removed.
   if (!rt.timers.size) return;
   for (const [id, tm] of rt.timers) {
-    if (!tm.active) continue;
-    const from = tm.t;
-    let to = from + dt * tm.mod * (tm.ignoreWarp && rt.timeWarp > 0 ? 1 / rt.timeWarp : 1);
-    const crossed = (at: number) => (from < at && to >= at) || (from > at && to <= at);
-    if (tm.stop && crossed(tm.target)) {
-      to = tm.target;
-      tm.active = false;
-      if (tm.group > 0) rt.pending.push({ at: rt.time, group: tm.group });
+    if (tm.active) {
+      const from = tm.t;
+      // APPROXIMATION: how "ignore timewarp" reaches the step was not read
+      // the step is a float product added to a double (`mulss`, `cvtss2sd`,
+      // `addsd`): kept, since events compare against float targets and a
+      // double step lands a hair under them (0.15 after 36 steps of 1/240)
+      let to = from + Math.fround(Math.fround(dt) * tm.mod * (tm.ignoreWarp && rt.timeWarp > 0 ? 1 / rt.timeWarp : 1));
+      if (tm.stop && ((tm.target > from && to >= tm.target) || (from > tm.target && tm.target >= to))) {
+        to = tm.target;
+        tm.active = false;
+        if (tm.group > 0) rt.pending.push({ at: rt.time, group: tm.group });
+      }
+      tm.t = to;
     }
-    tm.t = to;
-    for (const e of rt.timeEvents) {
-      if (e.id !== id || e.done || !((from < e.at && to >= e.at) || (from > e.at && to <= e.at))) continue;
-      if (!e.multi) e.done = true;
-      if (e.group > 0) rt.pending.push({ at: rt.time, group: e.group });
+    for (let i = 0; i < rt.timeEvents.length; i++) {
+      const e = rt.timeEvents[i];
+      if (e.id !== id) continue;
+      if ((e.at > e.last && tm.t >= e.at && tm.mod > 0) || (e.last > e.at && e.at >= tm.t && tm.mod < 0)) {
+        if (e.group > 0) rt.pending.push({ at: rt.time, group: e.group });
+        if (!e.multi) { rt.timeEvents.splice(i--, 1); continue; }
+      }
+      e.last = Math.fround(tm.t);
     }
   }
 }
@@ -1157,7 +1174,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Math.random() * 0x7fffffff) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
@@ -1791,6 +1808,14 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     };
     return;
   }
+  // **Reverse** (1917, `GJBaseGameLayer::reverseDirection` win 0x218160):
+  // `doReversePlayer(!m_isGoingLeft)` on player 1, and on player 2 in dual —
+  // a plain toggle of the direction of travel (win 0x398510 writes the flag
+  // `[0x9c2]` and mirrors the sprites; no velocity is touched).
+  if (t.id === 1917) {
+    rt.rotations.push({ ground: 0, move: 0, edit: false, override: false, modY: 0, reverse: true });
+    return;
+  }
   if (t.id === 2900) {
     if (!propBool(t.props, P.ROTATE_CHANNEL_ONLY)) {
       const ground = propInt(t.props, P.ROTATE_GROUND_DIR, 2);
@@ -2016,25 +2041,31 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     }
     // APPROXIMATION for the three time triggers: the keys are the game's own
     // (`TimerTriggerGameObject`), the timer's stepping is not yet read from the binary
-    case 3614: { // time: start a timer (80 id, 467 start, 473 target, 474 stop there, 470 rate, 471 paused, 468 don't override)
+    case 3614: {
+      // **Time** (`activateTimerTrigger` win 0x234e60 → `startTimer` 0x262f50):
+      // 80 the timer's item id, 467 start, 473 target, 474 stop at the target,
+      // 471 start paused, 470 rate, 469 ignore timewarp, 51 the group spawned
+      // on stopping. An existing timer takes every setting again; only its
+      // time is kept under "don't override" (468).
       const id = propInt(t.props, 80, 0);
-      if (rt.timers.has(id) && propBool(t.props, 468)) return;
+      const old = rt.timers.get(id);
       rt.timers.set(id, {
-        t: propFloat(t.props, 467, 0), active: !propBool(t.props, 471), mod: t.props.has(470) ? propFloat(t.props, 470, 1) : 1,
-        target: propFloat(t.props, 473, 0), stop: propBool(t.props, 474), group: propInt(t.props, P.TARGET_GROUP_ID, 0),
+        t: old && propBool(t.props, 468) ? old.t : Math.fround(propFloat(t.props, 467, 0)),
+        active: !propBool(t.props, 471), mod: t.props.has(470) ? propFloat(t.props, 470, 1) : 1,
+        target: Math.fround(propFloat(t.props, 473, 0)), stop: propBool(t.props, 474), group: propInt(t.props, P.TARGET_GROUP_ID, 0),
         ignoreWarp: propBool(t.props, 469),
       });
       return;
     }
-    case 3615: { // time event: spawn 51 when timer 80 reaches 473 (475 = every time)
-      rt.timeEvents = rt.timeEvents.filter((e) => e.src !== t.index);
-      rt.timeEvents.push({ src: t.index, id: propInt(t.props, 80, 0), at: propFloat(t.props, 473, 0),
-        group: propInt(t.props, P.TARGET_GROUP_ID, 0), multi: propBool(t.props, 475), done: false });
+    case 3615: { // time event: spawn 51 when timer 80 passes 473 (475 = every time); each firing adds one
+      rt.timeEvents.push({ id: propInt(t.props, 80, 0), at: Math.fround(propFloat(t.props, 473, 0)),
+        group: propInt(t.props, P.TARGET_GROUP_ID, 0), multi: propBool(t.props, 475), last: 0 });
       return;
     }
-    case 3617: { // time control: 472 = 0 starts timer 80, 1 stops it
+    case 3617: { // time control: 472 = 0 starts timer 80, 1 stops it (an unknown timer is left alone)
       const tm = rt.timers.get(propInt(t.props, 80, 0));
-      if (tm) tm.active = propInt(t.props, 472, 0) === 0;
+      const mode = propInt(t.props, 472, 0);
+      if (tm && (mode === 0 || mode === 1)) tm.active = mode === 0;
       return;
     }
     case 1912: case 2068: case 3607: { // random, advanced random, sequence: each spawns one group

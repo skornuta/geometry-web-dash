@@ -930,6 +930,12 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
 
 function rotateGameplay(s: SimState, r: RotateRequest) {
   const p = s.player;
+  if (r.reverse) {
+    p.reversed = !p.reversed;
+    // a remembered moving platform was in the old frame
+    s.ground = null;
+    return;
+  }
   const wasSideways = p.sideways;
   const xVel = 0.9 * s.run.speed;
   p.sideways = r.ground === 3 || r.ground === 4;
