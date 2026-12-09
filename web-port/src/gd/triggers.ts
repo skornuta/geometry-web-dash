@@ -1878,7 +1878,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   }
 
   switch (t.id) {
-    case 1814: { // follow player Y (keys 90 speed, 91 delay, 92 max speed, 105 offset)
+    case 1814: { // follow player Y (`EffectGameObject` keys 90 speed, 91 delay, 92 offset, 105 max speed)
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0 || !t.followYOf) return;
       groupState(rt, group);
@@ -1886,7 +1886,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       rt.tweens.push({
         // `createPlayerFollowCommand` (win 0x25cbf0): the speed is capped at 500
         kind: "followY", group, anchor: t.followYOf[0], speed: Math.max(0, Math.min(500, propFloat(t.props, 90, 1))),
-        delay: propFloat(t.props, 91, 0), offset: propInt(t.props, 105, 0), maxSpeed: propFloat(t.props, 92, 0),
+        delay: propFloat(t.props, 91, 0), offset: propInt(t.props, 92, 0), maxSpeed: propFloat(t.props, 105, 0),
         hist: [], t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
       });
       return;
