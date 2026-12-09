@@ -135,6 +135,8 @@ type Tween = Eased & (
     kPrev: number; lastX: number; lastY: number;
   }
   | { kind: "alpha"; group: number; from: number; to: number; t: number; dur: number }
+  /** Follow (1347): `group` takes `modX`/`modY` of whatever `follow` moves by while it runs */
+  | { kind: "follow"; group: number; follow: number; modX: number; modY: number; lastDx: number; lastDy: number; t: number; dur: number }
   | {
     kind: "rotate"; group: number; delta: number; t: number; dur: number;
     cx: number; cy: number; lockRot: boolean; kPrev: number;
@@ -365,6 +367,8 @@ export interface TriggerRuntime {
    * checkpoint (`loadFromCheckpoint`), so it lives in the runtime.
    */
   ghost: boolean;
+  /** Hide / Show player triggers (1612 / 1613): the icons are not drawn while set */
+  playerHidden: boolean;
   /**
    * Options trigger (2899, `GameOptionsTrigger`) keys 165/199: player 1's and
    * player 2's controls switched off. `GameOptionsSetting` is On 1, Off −1,
@@ -545,7 +549,6 @@ const LEGACY_COLOR_BLENDING = new Set([104, 915]);
 /** parsed and intentionally inert this milestone */
 /** parsed and intentionally inert — see FIDELITY.md 4.x for the reason each one has */
 const UNIMPLEMENTED = new Set([
-  1347, // follow
   1814, // follow-player-Y
   1816, // collision block: it *is* a block, not a trigger (`triggerObject` +516 returns)
 ]);
@@ -553,7 +556,7 @@ const UNIMPLEMENTED = new Set([
 const TRIGGER_IDS = new Set<number>([
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
-  899, 901, 1006, 1007, 1049, 1268, 1346, 1520,
+  899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1520, 1612, 1613,
   1585, 1611, 1616, 1811, 1812, 1815, 1817, 3620, 1913, 1914, 1916, 1935, 2015, 2067, 2903, 2904, 2910, 2911, 2905, 2907, 2913, 2914, 2916, 2919, 2920, 2921, 2922, 2923, 2900, 2899, 2999, 3029, 2062, 3608, 3010, 3600,
   ...UNIMPLEMENTED,
 ]);
@@ -737,7 +740,7 @@ export function buildCollisionBlocks(level: Level): CollisionBlock[] {
 export function movableGroups(triggers: Trigger[]): Set<number> {
   const s = new Set<number>();
   for (const t of triggers) {
-    if (t.id === 901 || t.id === 1007 || t.id === 1049 || t.id === 1346 || t.id === 2067) {
+    if (t.id === 901 || t.id === 1347 || t.id === 1007 || t.id === 1049 || t.id === 1346 || t.id === 2067) {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
@@ -759,7 +762,7 @@ export function movableGroups(triggers: Trigger[]): Set<number> {
 export function positionedGroups(triggers: Trigger[]): Set<number> {
   const s = new Set<number>();
   for (const t of triggers) {
-    if (t.id === 901 || t.id === 1346 || t.id === 2067) {
+    if (t.id === 901 || t.id === 1347 || t.id === 1346 || t.id === 2067) {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
@@ -774,7 +777,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
@@ -806,6 +809,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.shaderZ = [1, 15];
   rt.endHit = false;
   rt.ghost = false;
+  rt.playerHidden = false;
   rt.controlsOff = [false, false];
   rt.bgIndex = null;
   rt.mgOffsetY = 0;
@@ -871,6 +875,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.shaderZ = [...snap.shaderZ];
   rt.endHit = snap.endHit;
   rt.ghost = snap.ghost;
+  rt.playerHidden = snap.playerHidden;
   rt.controlsOff = [...snap.controlsOff];
   rt.bgIndex = snap.bgIndex;
   rt.mgOffsetY = snap.mgOffsetY;
@@ -910,7 +915,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -1595,6 +1600,23 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   }
 
   switch (t.id) {
+    case 1347: { // follow
+      // APPROXIMATION: the keys are the documented ones (51 target, 71 the
+      // group followed, 72/73 the x/y share, 10 how long); the game's own
+      // routine has not been read. The follower lags the leader by one step.
+      const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
+      const follow = propInt(t.props, 71, -1);
+      if (group < 0 || follow < 0 || group === follow) return;
+      const f = groupState(rt, follow);
+      groupState(rt, group);
+      rt.tweens.push({
+        kind: "follow", group, follow, modX: propFloat(t.props, 72, 0), modY: propFloat(t.props, 73, 0),
+        lastDx: f.dx, lastDy: f.dy, t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
+      });
+      return;
+    }
+    case 1612: rt.playerHidden = true; return;  // hide player
+    case 1613: rt.playerHidden = false; return; // show player
     case 901: { // move
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
@@ -2191,6 +2213,12 @@ export function updateTriggers(
       w.kPrev = k;
       w.lastX = playerX;
       w.lastY = playerY;
+    } else if (w.kind === "follow") {
+      const f = groupState(rt, w.follow), s = groupState(rt, w.group);
+      s.dx += w.modX * (f.dx - w.lastDx);
+      s.dy += w.modY * (f.dy - w.lastDy);
+      w.lastDx = f.dx;
+      w.lastDy = f.dy;
     } else if (w.kind === "zoom") {
       rt.zoom = w.from + (w.to - w.from) * k;
     } else if (w.kind === "shader") {

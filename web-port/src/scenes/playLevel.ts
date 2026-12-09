@@ -2074,7 +2074,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           drawPlayerIcon({ ...sim.dual.player, x: p2.x, y: p2.y }, p2.spin, limbAnim.p2, 1);
         }
         drawEndWorld(renderer, endSeq, endTex, { p1: P1, p2: P2 }, viewW, viewH);
-      } else {
+      } else if (!sim.triggers?.rt.playerHidden) { // Hide Player (1612) until Show Player (1613)
         drawPlayerIcon(player);
         if (sim.dual) drawPlayerIcon(sim.dual.player);
       }
