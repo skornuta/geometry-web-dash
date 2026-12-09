@@ -38,7 +38,7 @@ import {
 } from "../gd/enterEffect.ts";
 import {
   buildTriggers, groupState, isTrigger, itemCount, parseGroups, positionedGroups, type TriggerRuntime,
-  resolveColor as channelColor, applyGroupPulses, groupAnchor } from "../gd/triggers.ts";
+  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre } from "../gd/triggers.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
 } from "../gd/objectAnim.ts";
@@ -1437,6 +1437,10 @@ export class LevelScene {
       while (gi < grads.length && grads[gi].z <= z) this.drawGradient(grads[gi++].props, camX, camY, viewW, viewH);
     };
     const left = camX - viewW / 2, right = camX + viewW / 2;
+    // area effects in force, and each one's centre for this frame
+    const areaFx = this.rt && this.rt.areaFx.length ? this.rt.areaFx : null;
+    const areaCentres = areaFx?.map((a) => areaCentre(a, this.level, this.rt!, playerX, this.playerY,
+      left, camY - viewH / 2, viewW, viewH));
     const rt = this.rt;
     // the enter effect in force (legacy triggers 22-28/55-59 fire as the
     // player passes them) — see gd/enterEffect.ts
@@ -1637,6 +1641,67 @@ export class LevelScene {
           const k = (1 - v) * a.amount * ramp;
           if (k > tintK) { tintK = Math.min(1, k); tintCh = a.tintCh; }
         }
+      }
+      // Area Move / Rotate / Scale / Fade (3006..3009): `processAreaEffects`
+      // (win 0x2283e0) recomputes every object's offset from its distance to
+      // the effect's centre each frame; the whole object — children and glow
+      // included — moves, turns and grows about its own position.
+      if (areaFx && o) {
+        const ox = o.x + dx, oy = o.y + dy;
+        let amx = 0, amy = 0, arot = 0, asx = 1, asy = 1, fadeV = 2, fadeA = 1;
+        for (let ai = 0; ai < areaFx.length; ai++) {
+          const a = areaFx[ai];
+          if (!it.groups.includes(a.target)) continue;
+          const c = areaCentres![ai];
+          const { v, show } = areaValue(a, ox, oy, c.x, c.y, it.obj);
+          if (a.kind === "fade") {
+            // `setAreaOpacity` (win 0x198770): the nearest effect's value wins
+            if (v < fadeV) { fadeV = v; fadeA = a.fromOpacity + v * (a.toOpacity - a.fromOpacity); }
+            continue;
+          }
+          if (v >= 1) continue;
+          const k = 1 - areaEased(a, v, show);
+          if (a.kind === "move") {
+            if (a.xy) {
+              amx += k * (a.moveX + a.moveXVar * areaRandom(it.obj, 8));
+              amy += k * (a.moveY + a.moveYVar * areaRandom(it.obj, 9));
+            } else {
+              let dist = a.moveDist + (a.moveDistVar ? a.moveDistVar * areaRandom(it.obj, 10) : 0);
+              if (dist === 0) continue;
+              let ux = 0, uy = 0;
+              if (a.relative) {
+                // away from the centre, fading in over `relativeFade` units of distance
+                const rx = ox - c.x, ry = oy - c.y, len = Math.hypot(rx, ry);
+                if (a.relativeFade > len) dist *= len / a.relativeFade;
+                if (len > 0) { ux = rx / len; uy = ry / len; }
+              } else {
+                // key 231 is degrees with 0 pointing up... the game takes (angle − 90)° as the heading
+                const ang = (a.moveAngle + a.moveAngleVar * areaRandom(it.obj, 11) - 90) * DEG;
+                ux = Math.cos(ang); uy = Math.sin(ang);
+              }
+              amx += k * dist * ux; amy += k * dist * uy;
+            }
+          } else if (a.kind === "scale") {
+            const sx = a.scaleX + a.scaleXVar * areaRandom(it.obj, 12);
+            const sy = a.scaleY + a.scaleYVar * areaRandom(it.obj, 13);
+            if (sx === 0 && sy === 0) continue;
+            asx *= (sx - 1) * k + 1; asy *= (sy - 1) * k + 1;
+          } else {
+            arot += k * (a.rot + a.rotVar * areaRandom(it.obj, 14));
+          }
+        }
+        if (fadeV <= 1) edgeA *= Math.min(1, Math.max(0, fadeA));
+        if (asx !== 1 || asy !== 1) {
+          x = ox + (x - ox) * asx; ey = oy + (ey - oy) * asy;
+          ew *= asx; eh *= asy;
+        }
+        if (arot !== 0) {
+          const ar = -arot * DEG, ca = Math.cos(ar), sa = Math.sin(ar);
+          const px = x - ox, py = ey - oy;
+          x = ox + px * ca - py * sa; ey = oy + px * sa + py * ca;
+          irot += ar;
+        }
+        x += amx; ey += amy;
       }
       if (tintK > 0) {
         const tc = this.liveRgba(tintCh, WHITE);

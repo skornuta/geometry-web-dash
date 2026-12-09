@@ -95,6 +95,257 @@ export interface Trigger {
    */
   moveTo?: GroupPoint[];
   moveFrom?: GroupPoint[];
+  /** an Animate Keyframe trigger's (3033) animations, resolved at build time */
+  keyframeAnims?: KeyframeAnim[];
+}
+
+/**
+ * One keyframe animation: the Keyframe objects (3032) sharing a keyframe group
+ * (key 373) in index order (374). `GJBaseGameLayer::playKeyframeAnimation`
+ * (win 0x217bc0) plays every keyframe group found in the trigger's animation
+ * group (key 76) on the trigger's target (51) — or, when that is 0, on the
+ * keyframe object's own key 51.
+ */
+export interface KeyframeAnim {
+  target: number;
+  /** pose per keyframe: position, accumulated rotation (degrees CW) and scale */
+  x: number[]; y: number[]; rot: number[]; sx: number[]; sy: number[];
+  /** `T[i]`: when keyframe `i` is reached (seconds, before the time modifier) */
+  T: number[];
+  ease: number[]; rate: number[];
+  /** second derivatives of the natural cubic splines x(T), y(T); null = straight segments */
+  mx: number[] | null; my: number[] | null;
+}
+
+/**
+ * The natural cubic spline's second derivatives — `KeyframeObject::setupSpline`
+ * (win 0x2c0e00) builds two `tk::spline`s (type 30 = cspline, both ends
+ * "second derivative = 0") of x and y over the cumulative keyframe time, and
+ * only when there are three keyframes or more.
+ */
+function naturalSpline(T: number[], v: number[]): number[] {
+  const n = T.length, m = new Array<number>(n).fill(0);
+  if (n < 3) return m;
+  const c = new Array<number>(n).fill(0), d = new Array<number>(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    const h0 = T[i] - T[i - 1], h1 = T[i + 1] - T[i];
+    const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
+    const r = (v[i + 1] - v[i]) / h1 - (v[i] - v[i - 1]) / h0;
+    const den = b - a * c[i - 1];
+    c[i] = cc / den;
+    d[i] = (r - a * d[i - 1]) / den;
+  }
+  for (let i = n - 2; i >= 1; i--) m[i] = d[i] - c[i] * m[i + 1];
+  return m;
+}
+
+function splineAt(T: number[], v: number[], m: number[], i: number, t: number): number {
+  const h = T[i + 1] - T[i], a = (T[i + 1] - t) / h, b = (t - T[i]) / h;
+  return a * v[i] + b * v[i + 1] + ((a * a * a - a) * m[i] + (b * b * b - b) * m[i + 1]) * h * h / 6;
+}
+
+/** where a keyframe animation has its target `time` seconds in (relative to keyframe 0) */
+export function keyframePose(k: KeyframeAnim, time: number): { x: number; y: number; rot: number; sx: number; sy: number } {
+  const n = k.T.length, last = n - 1;
+  if (time >= k.T[last]) return { x: k.x[last] - k.x[0], y: k.y[last] - k.y[0], rot: k.rot[last], sx: k.sx[last] / k.sx[0], sy: k.sy[last] / k.sy[0] };
+  let i = 0;
+  while (i < last - 1 && time >= k.T[i + 1]) i++;
+  const e = easedValue(Math.max(0, (time - k.T[i]) / (k.T[i + 1] - k.T[i])), k.ease[i], k.rate[i]);
+  const lerp = (v: number[]) => v[i] + (v[i + 1] - v[i]) * e;
+  const tt = k.T[i] + (k.T[i + 1] - k.T[i]) * e;
+  return {
+    x: (k.mx ? splineAt(k.T, k.x, k.mx, i, tt) : lerp(k.x)) - k.x[0],
+    y: (k.my ? splineAt(k.T, k.y, k.my, i, tt) : lerp(k.y)) - k.y[0],
+    rot: lerp(k.rot), sx: lerp(k.sx) / k.sx[0], sy: lerp(k.sy) / k.sy[0],
+  };
+}
+
+const keyframeCache = new WeakMap<Level, Map<number, LevelObject[]>>();
+/** a level's Keyframe objects (3032) by keyframe group (373), in index (374) order */
+function keyframesByGroup(level: Level): Map<number, LevelObject[]> {
+  let m = keyframeCache.get(level);
+  if (m) return m;
+  keyframeCache.set(level, m = new Map());
+  for (const o of level.objects) {
+    if (o.id !== 3032) continue;
+    const g = propInt(o.props, 373, 0);
+    if (!m.has(g)) m.set(g, []);
+    m.get(g)!.push(o);
+  }
+  for (const l of m.values()) l.sort((a, b) => propInt(a.props, 374, 0) - propInt(b.props, 374, 0));
+  return m;
+}
+
+function buildKeyframeAnims(level: Level, t: LevelObject): KeyframeAnim[] {
+  const animGroup = propInt(t.props, 76, 0);
+  const byGroup = keyframesByGroup(level);
+  const out: KeyframeAnim[] = [];
+  const seen = new Set<number>();
+  for (const o of level.objects) {
+    if (o.id !== 3032 || !parseGroups(o).includes(animGroup)) continue;
+    const kg = propInt(o.props, 373, 0);
+    if (seen.has(kg)) continue;
+    seen.add(kg);
+    const kfs = [...byGroup.get(kg)!];
+    // close loop (376): the path returns to the first keyframe
+    if (kfs.length > 1 && kfs.some((k) => propBool(k.props, 376))) kfs.push(kfs[0]);
+    if (kfs.length < 2) continue;
+    const target = propInt(t.props, P.TARGET_GROUP_ID, 0) || propInt(o.props, P.TARGET_GROUP_ID, 0);
+    if (!(target > 0)) continue;
+    const a: KeyframeAnim = { target, x: [], y: [], rot: [], sx: [], sy: [], T: [], ease: [], rate: [], mx: null, my: null };
+    let acc = 0, time = 0;
+    kfs.forEach((k, i) => {
+      const scale = propFloat(k.props, P.SCALE, 1);
+      a.x.push(k.x); a.y.push(k.y);
+      a.sx.push((k.props.has(128) ? propFloat(k.props, 128, 1) : scale) || 1);
+      a.sy.push((k.props.has(129) ? propFloat(k.props, 129, 1) : scale) || 1);
+      if (i > 0) {
+        const prev = kfs[i - 1];
+        // `createKeyframeCommand` (win 0x25cd10, +0x4ca..0x6b3): the turn to
+        // this keyframe is the difference of the two key-6 rotations, forced
+        // clockwise (536 = 1) or anticlockwise (2), plus 360° per revolution (537)
+        let d = propFloat(k.props, P.ROTATION, 0) - propFloat(prev.props, P.ROTATION, 0);
+        const dir = propInt(prev.props, 536, 0);
+        if (dir === 1 && d < 0) d += 360;
+        else if (dir === 2 && d > 0) d -= 360;
+        d += 360 * propInt(prev.props, 537, 0) * (d < 0 ? -1 : 1);
+        acc += d;
+        // `setupSpline`: each keyframe's duration (key 10) is the time to the next, at least 1e-5
+        time += Math.max(1e-5, propFloat(prev.props, P.DURATION, 0));
+      }
+      a.rot.push(acc); a.T.push(time);
+      a.ease.push(propInt(k.props, P.EASING, 0)); a.rate.push(propFloat(k.props, P.EASING_RATE, 0));
+    });
+    if (kfs.length >= 3 && propBool(kfs[0].props, 378)) {
+      a.mx = naturalSpline(a.T, a.x);
+      a.my = naturalSpline(a.T, a.y);
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+/**
+ * An Area Move / Rotate / Scale / Fade effect in force (3006..3009), as
+ * `EnterEffectInstance::loadValuesFromObject` (win 0x1387a0) copies it out of
+ * the trigger. The `*Var` values are each scaled by a per-object random number
+ * in −1..1 (the layer's table at +0x10cc, 2000 entries filled at init).
+ */
+export interface AreaFx {
+  kind: "move" | "rotate" | "scale" | "fade";
+  /** the trigger's index — firing it again replaces its effect */
+  src: number;
+  target: number;
+  /** centre: a group id, 0 (the origin), −1/−2 a player, −3..−11 a screen point */
+  center: number;
+  effectId: number;
+  length: number; lengthVar: number;
+  offset: number; offsetVar: number; offsetY: number; offsetYVar: number;
+  modFront: number; modBack: number; deadzone: number;
+  /** key 262: 0 radial, 1 horizontal, 2 vertical */
+  dir: number;
+  inbound: boolean;
+  easeIn: number; rateIn: number; easeOutOn: boolean; easeOut: number; rateOut: number;
+  xy: boolean;
+  moveDist: number; moveDistVar: number; moveAngle: number; moveAngleVar: number;
+  moveX: number; moveXVar: number; moveY: number; moveYVar: number;
+  relative: boolean; relativeFade: number;
+  scaleX: number; scaleXVar: number; scaleY: number; scaleYVar: number;
+  rot: number; rotVar: number;
+  toOpacity: number; fromOpacity: number;
+}
+
+/** the game's per-object random table, stood in for by a hash of the object's index: −1..1 */
+export function areaRandom(obj: number, salt: number): number {
+  let h = Math.imul(obj + 1, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12;
+  return ((h >>> 0) / 0xffffffff) * 2 - 1;
+}
+
+/**
+ * `GJBaseGameLayer::getAreaObjectValue` (win 0x228070): 0 at the centre, 1 at
+ * `length` and beyond. Horizontal / vertical effects measure along one axis and
+ * scale by `modFront` behind the centre, `modBack` ahead of it (a negative
+ * result clamps to 0, the full effect); radial ones use the distance. `show`
+ * is which side of the centre the object is on, picking the ease in or out.
+ */
+export function areaValue(a: AreaFx, ox: number, oy: number, cx: number, cy: number, obj: number): { v: number; show: boolean } {
+  let d: number, show: boolean;
+  if (a.dir === 1 || a.dir === 2) {
+    const o = a.dir === 1 ? ox : oy, c = a.dir === 1 ? cx : cy;
+    d = o - c + (a.offsetVar ? a.offsetVar * areaRandom(obj, 1) : 0);
+    d *= d < 0 ? a.modFront : a.modBack;
+    show = o >= c;
+  } else {
+    d = Math.hypot(ox - (cx + (a.offsetVar ? a.offsetVar * areaRandom(obj, 1) : 0)),
+      oy - (cy + (a.offsetYVar ? a.offsetYVar * areaRandom(obj, 2) : 0)));
+    show = oy >= cx; // sic: the radial case compares the object's y with the centre's x
+  }
+  const len = Math.trunc(a.length + (a.lengthVar ? a.lengthVar * areaRandom(obj, 0) : 0));
+  // win 0x227b60: distance / length, rescaled past the deadzone, clamped to 0..1
+  let v = len !== 0 ? d / len : (d > 0 ? 1 : 0);
+  if (a.deadzone !== 0) v = (v - a.deadzone) / (1 - a.deadzone);
+  v = v > 1 ? 1 : v > 0 ? v : 0;
+  return { v: a.inbound ? 1 - v : v, show };
+}
+
+/** `getEasedAreaValue` (win 0x228260): the in easing, or — when enabled — the out easing on the far side */
+export function areaEased(a: AreaFx, v: number, show: boolean): number {
+  return a.easeOutOn && !show ? easedValue(v, a.easeOut, a.rateOut) : easedValue(v, a.easeIn, a.rateIn);
+}
+
+/**
+ * An area effect's centre (`processAreaEffects`, win 0x2283e0): the centre
+ * group's object, a player, or a point of the screen (−3 centre, −4 bottom
+ * left, −5 left, −6 top left, −7 bottom, −8 top, −9 bottom right, −10 right,
+ * −11 top right), moved by the offset — which a directional effect applies
+ * along both axes alike.
+ */
+export function areaCentre(
+  a: AreaFx, level: Level, rt: TriggerRuntime, playerX: number, playerY: number,
+  left: number, bottom: number, viewW: number, viewH: number,
+): { x: number; y: number } {
+  let x = 0, y = 0;
+  if (a.center > 0) { const c = groupAnchor(level, rt, a.center); if (c) { x = c.x; y = c.y; } }
+  else if (a.center === -1 || a.center === -2) { x = playerX; y = playerY; }
+  else if (a.center < 0) {
+    const i = a.center + 11; // 0..8
+    const fx = i <= 2 ? 1 : i <= 4 || i === 8 ? 0.5 : 0;
+    const fy = i === 0 || i === 3 || i === 5 ? 1 : i === 1 || i === 6 || i === 8 ? 0.5 : 0;
+    x = left + viewW * fx; y = bottom + viewH * fy;
+  }
+  return { x: x + a.offset, y: y + (a.dir !== 0 ? a.offset : a.offsetY) };
+}
+
+function parseAreaFx(t: Trigger, kind: AreaFx["kind"]): AreaFx | null {
+  const p = t.props;
+  const target = propInt(p, P.TARGET_GROUP_ID, 0);
+  if (!(target > 0)) return null;
+  const special = propInt(p, 538, 0);
+  // key 283, two directions: `processAreaEffects` +0x727 makes the front modifier negative
+  const front = propFloat(p, 263, 1);
+  const angleVar = propFloat(p, 232, 0);
+  return {
+    kind, src: t.index, target, center: special < 0 ? special : Math.max(0, propInt(p, P.SECONDARY_GROUP_ID, 0)),
+    effectId: propInt(p, 225, 0),
+    length: propFloat(p, 222, 0), lengthVar: propFloat(p, 223, 0),
+    offset: propFloat(p, 220, 0), offsetVar: propFloat(p, 221, 0),
+    offsetY: propFloat(p, 252, 0), offsetYVar: propFloat(p, 253, 0),
+    modFront: propBool(p, 283) ? -Math.abs(front) : front, modBack: propFloat(p, 264, 1),
+    deadzone: propFloat(p, 282, 0), dir: propInt(p, 262, 0), inbound: propBool(p, 276),
+    easeIn: propInt(p, 242, 0), rateIn: propFloat(p, 243, 2),
+    easeOutOn: propBool(p, 261), easeOut: propInt(p, 248, 0), rateOut: propFloat(p, 249, 2),
+    xy: propBool(p, 241),
+    moveDist: propFloat(p, 218, 0), moveDistVar: propFloat(p, 219, 0),
+    moveAngle: propFloat(p, 231, 0), moveAngleVar: angleVar,
+    moveX: propFloat(p, 237, 0), moveXVar: propFloat(p, 238, 0),
+    moveY: propFloat(p, 239, 0), moveYVar: propFloat(p, 240, 0),
+    relative: propBool(p, 287), relativeFade: Math.max(0, propFloat(p, 288, 0)),
+    scaleX: propFloat(p, 233, 0), scaleXVar: propFloat(p, 234, 0),
+    scaleY: propFloat(p, 235, 0), scaleYVar: propFloat(p, 236, 0),
+    rot: propFloat(p, 270, 0), rotVar: propFloat(p, 271, 0),
+    toOpacity: propFloat(p, 275, 0), fromOpacity: propFloat(p, 286, 0),
+  };
 }
 
 /** one object's static position and the groups whose offsets move it */
@@ -137,6 +388,12 @@ type Tween = Eased & (
   | { kind: "alpha"; group: number; from: number; to: number; t: number; dur: number }
   /** Follow (1347): `group` takes `modX`/`modY` of whatever `follow` moves by while it runs */
   | { kind: "follow"; group: number; follow: number; modX: number; modY: number; lastDx: number; lastDy: number; t: number; dur: number }
+  /** Animate Keyframe (3033): `group` follows `anim`'s path; `last*` is the pose already applied */
+  | {
+    kind: "keyframe"; group: number; anim: KeyframeAnim; t: number; dur: number;
+    timeMod: number; modX: number; modY: number; modRot: number; modSX: number; modSY: number;
+    lastX: number; lastY: number; lastRot: number; lastSX: number; lastSY: number;
+  }
   | {
     kind: "rotate"; group: number; delta: number; t: number; dur: number;
     cx: number; cy: number; lockRot: boolean; kPrev: number;
@@ -408,6 +665,8 @@ export interface TriggerRuntime {
    * distance / length, past a deadzone, flipped when inbound). `t0` is when it
    * started; it eases in over `dur`.
    */
+  /** Area Move / Rotate / Scale / Fade effects in force; the scene applies them per object */
+  areaFx: AreaFx[];
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
     amount: number; inbound: boolean; detailOnly: boolean; t0: number; dur: number }[];
   /**
@@ -557,7 +816,7 @@ const TRIGGER_IDS = new Set<number>([
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1520, 1612, 1613,
-  1585, 1611, 1616, 1811, 1812, 1815, 1817, 3620, 1913, 1914, 1916, 1935, 2015, 2067, 2903, 2904, 2910, 2911, 2905, 2907, 2913, 2914, 2916, 2919, 2920, 2921, 2922, 2923, 2900, 2899, 2999, 3029, 2062, 3608, 3010, 3600,
+  1585, 1611, 1616, 1811, 1812, 1815, 1817, 3620, 1913, 1914, 1916, 1935, 2015, 2067, 2903, 2904, 2910, 2911, 2905, 2907, 2913, 2914, 2916, 2919, 2920, 2921, 2922, 2923, 2900, 2899, 2999, 3029, 2062, 3006, 3007, 3008, 3009, 3024, 3033, 3608, 3010, 3600,
   ...UNIMPLEMENTED,
 ]);
 
@@ -697,6 +956,7 @@ export function buildTriggers(level: Level): Trigger[] {
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
       centre, moveTo, moveFrom,
+      keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
     });
   }
   out.sort((a, b) => a.x - b.x);
@@ -744,6 +1004,7 @@ export function movableGroups(triggers: Trigger[]): Set<number> {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
+    for (const a of t.keyframeAnims ?? []) s.add(a.target);
   }
   // a spawn remap hands a mover's target to another group
   for (const t of triggers) {
@@ -766,6 +1027,9 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
       const g = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (g >= 0) s.add(g);
     }
+    for (const a of t.keyframeAnims ?? []) s.add(a.target);
+    // an area effect moves sprites too, so its targets must not be culled by their placed x
+    if (t.id === 3006 || t.id === 3008) { const g = propInt(t.props, P.TARGET_GROUP_ID, -1); if (g >= 0) s.add(g); }
   }
   for (const t of triggers) {
     const remap = t.id === 1268 ? spawnRemap(t.props) : undefined;
@@ -777,7 +1041,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
@@ -816,6 +1080,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.camEdges = [0, 0, 0, 0];
   rt.particleSpawns = [];
   rt.areaTints = [];
+  rt.areaFx = [];
   rt.time = 0;
   rt.shake.strength = 0;
   rt.shake.remaining = 0;
@@ -882,6 +1147,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.camEdges = [...snap.camEdges];
   rt.particleSpawns = [];
   rt.areaTints = snap.areaTints.map((a) => ({ ...a }));
+  rt.areaFx = snap.areaFx.slice();
   rt.time = snap.time;
   rt.shake.strength = snap.shake.strength;
   rt.shake.remaining = snap.shake.remaining;
@@ -915,7 +1181,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -1707,6 +1973,31 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       });
       return;
     }
+    case 3006: case 3007: case 3008: case 3009: { // area move / rotate / scale / fade
+      const a = parseAreaFx(t, t.id === 3006 ? "move" : t.id === 3007 ? "rotate" : t.id === 3008 ? "scale" : "fade");
+      if (!a) return;
+      rt.areaFx = rt.areaFx.filter((e) => e.src !== a.src);
+      rt.areaFx.push(a);
+      return;
+    }
+    case 3024: { // area stop: ends the effects carrying this effect id (key 225)
+      const id = propInt(t.props, P.TARGET_GROUP_ID, 0);
+      rt.areaFx = rt.areaFx.filter((e) => e.effectId !== id);
+      return;
+    }
+    case 3033: { // animate keyframe (keys 520 time, 521/545 position, 522 rotation, 523/546 scale modifiers)
+      for (const anim of t.keyframeAnims ?? []) {
+        // `createKeyframeCommand` +0x7c: the time modifier has a floor; every duration is scaled by it
+        const timeMod = Math.max(0.001, propFloat(t.props, 520, 1));
+        rt.tweens.push({
+          kind: "keyframe", group: anim.target, anim, t: 0, dur: anim.T[anim.T.length - 1] * timeMod, timeMod,
+          modX: propFloat(t.props, 521, 1), modY: propFloat(t.props, 545, 1), modRot: propFloat(t.props, 522, 1),
+          modSX: propFloat(t.props, 523, 1), modSY: propFloat(t.props, 546, 1),
+          lastX: 0, lastY: 0, lastRot: 0, lastSX: 1, lastSY: 1, ease: 0, rate: 0, src: t.groups.length ? t.groups : undefined,
+        });
+      }
+      return;
+    }
     case 3608: { // spawn particle (no offset/rotation/scale keys in the 22 levels)
       const group = propInt(t.props, P.TARGET_GROUP_ID, 0);
       if (group > 0) rt.particleSpawns.push({ group, posGroup: propInt(t.props, P.SECONDARY_GROUP_ID, 0), x: t.x, y: t.y });
@@ -2219,6 +2510,23 @@ export function updateTriggers(
       s.dy += w.modY * (f.dy - w.lastDy);
       w.lastDx = f.dx;
       w.lastDy = f.dy;
+    } else if (w.kind === "keyframe") {
+      // the pose is relative to keyframe 0: its position is the pivot the
+      // group turns and scales about, and the path's offset moves it on top
+      const p = keyframePose(w.anim, (done ? w.dur : w.t) / w.timeMod);
+      const s = groupState(rt, w.group);
+      const x = p.x * w.modX, y = p.y * w.modY, r = p.rot * w.modRot;
+      const fx = 1 + (p.sx - 1) * w.modSX, fy = 1 + (p.sy - 1) * w.modSY;
+      s.dx += x - w.lastX; s.dy += y - w.lastY;
+      if (r !== w.lastRot) {
+        s.rot -= (r - w.lastRot) * Math.PI / 180; // key 6 is degrees clockwise
+        s.cx = w.anim.x[0]; s.cy = w.anim.y[0]; s.lockRot = false;
+      }
+      if (fx !== w.lastSX || fy !== w.lastSY) {
+        s.sx *= fx / w.lastSX; s.sy *= fy / w.lastSY;
+        s.scx = w.anim.x[0]; s.scy = w.anim.y[0]; s.scaleOwn = false;
+      }
+      w.lastX = x; w.lastY = y; w.lastRot = r; w.lastSX = fx; w.lastSY = fy;
     } else if (w.kind === "zoom") {
       rt.zoom = w.from + (w.to - w.from) * k;
     } else if (w.kind === "shader") {
