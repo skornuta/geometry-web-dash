@@ -1,14 +1,16 @@
 // Copies the assets the web port needs from ../steam-gd/Resources into public/assets.
-// Uses -hd resolution atlases/fonts (2x). Skips -uhd to keep size reasonable.
+// Copies the -hd tier (2x) and the -uhd tier (4x); the page loads -uhd only on
+// screens sharp enough to show it (src/engine/quality.ts) and falls back to -hd.
 import { cpSync, mkdirSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const src = join(root, "..", "steam-gd", "Resources");
+const src = [join(root, "..", "steam-gd", "Resources"), join(root, "..", "ACTUAL_steamgd", "Resources")]
+  .find((d) => existsSync(d)) ?? "";
 const dst = join(root, "public", "assets");
 
-if (!existsSync(src)) {
+if (!src) {
   console.error("steam-gd/Resources not found next to web-port/");
   process.exit(1);
 }
@@ -39,7 +41,7 @@ const PARTICLE_FILES = new Set([
 
 const files = readdirSync(src);
 const want = (f) => {
-  if (f.endsWith("-hd.png") || f.endsWith("-hd.plist") || f.endsWith("-hd.fnt")) return true;
+  if (/-u?hd\.(png|plist|fnt)$/.test(f)) return true;
   if (f.endsWith(".mp3")) return true; // main-level music
   // classic gameplay sfx live loose in Resources, not in sfx/ (which is the
   // numeric 2.2 library) — without these the game is silent on death/complete
@@ -69,7 +71,7 @@ const iconSrc = join(src, "icons");
 const iconDst = join(dst, "icons");
 mkdirSync(iconDst, { recursive: true });
 for (const f of readdirSync(iconSrc)) {
-  if (f.endsWith("-hd.png") || f.endsWith("-hd.plist")) {
+  if (/-u?hd\.(png|plist)$/.test(f)) {
     cpSync(join(iconSrc, f), join(iconDst, f));
     n++;
   }

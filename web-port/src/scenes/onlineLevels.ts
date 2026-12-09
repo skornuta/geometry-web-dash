@@ -36,6 +36,7 @@ import {
 import { onlineProgress } from "../gd/onlineProgress.ts";
 import { MenuHost, MenuItem, UiMenu, toDesignSpace } from "../ui/controls.ts";
 import { UiSprites, drawUiSprite, loadLooseTexture, type LooseTexture, type UiFrame } from "../ui/sprites.ts";
+import { wrapLines } from "../ui/endLevelMenu.ts";
 
 type Rgb = readonly [number, number, number];
 const rgb = (r: number, g: number, b: number): Rgb => [r / 255, g / 255, b / 255];
@@ -100,7 +101,7 @@ const FRAMES = [
   "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
   "GJ_moonsIcon_001.png", "GJ_longBtn03_001.png", "GJ_longBtn04_001.png", "GJ_longBtn05_001.png",
   "GJ_longBtn06_001.png", "GJ_longBtn07_001.png", "GJ_table_top_001.png", "GJ_table_bottom_001.png",
-  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png", "currencyOrbIcon_001.png",
+  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png", "currencyOrbIcon_001.png", "GJ_infoBtn_001.png",
   ...Object.values(FACE_LONG) as string[],
 ];
 
@@ -148,11 +149,12 @@ export async function startOnlineLevels(renderer: Renderer) {
   sprites.requireAll(FRAMES);
   const F = (name: string): UiFrame => sprites.require(name);
   const tex = (name: string) => loadLooseTexture(renderer, `${ASSET}${name}-hd.png`);
-  const [gradient, square, squareSmall, button, bar, circle, brown, font, goldFont] = await Promise.all([
+  const [gradient, square, squareSmall, button, bar, circle, brown, alertPanel, font, goldFont, chatFont] = await Promise.all([
     tex("GJ_gradientBG"), tex("square02b_001"), tex("square02b_small"), tex("GJ_button_01"),
-    tex("GJ_progressBar_001"), tex("loadingCircle"), tex("GJ_square01"),
+    tex("GJ_progressBar_001"), tex("loadingCircle"), tex("GJ_square01"), tex("square01_001"),
     LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`),
     LoadedFont.load(renderer, `${ASSET}goldFont-hd.fnt`, `${ASSET}goldFont-hd.png`),
+    LoadedFont.load(renderer, `${ASSET}chatFont-hd.fnt`, `${ASSET}chatFont-hd.png`),
   ]);
 
   // ---- drawing helpers (design space: origin at the screen centre, y up) ----
@@ -210,6 +212,9 @@ export async function startOnlineLevels(renderer: Renderer) {
   let scroll = 0; // how far the list is scrolled down from its top, in units
   let level: OnlineLevel | null = null;
   let spin = 0;
+  /** the level page's info popup (the description) is open */
+  let popup = false;
+  const setPopup = (on: boolean) => { popup = on; layout = ""; };
 
   const persist = () => {
     const s: Stored = { view, req, page, scroll, level, text: field.value };
@@ -275,7 +280,8 @@ export async function startOnlineLevels(renderer: Renderer) {
   };
   const goBack = () => {
     if (fade.leaving) return;
-    if (view === "info") { status = ""; busy = false; request++; show("browse"); }
+    if (view === "info" && popup) setPopup(false);
+    else if (view === "info") { status = ""; busy = false; request++; show("browse"); }
     else if (view === "browse") { request++; busy = false; status = ""; show("search"); }
     else fade.go(() => { location.href = BASE; });
   };
@@ -325,6 +331,14 @@ export async function startOnlineLevels(renderer: Renderer) {
   const build = (viewW: number, viewH: number) => {
     menu.items.length = 0;
     const L = -viewW / 2, R = viewW / 2, T = viewH / 2, Y = (y: number) => y - viewH / 2;
+    if (view === "info" && popup) {
+      menu.add(new MenuItem({
+        id: "ok", content: { w: 56, h: 30 }, x: 0, y: -popupH() / 2 + 28,
+        onActivate: () => setPopup(false),
+        render: (_r, px, py, s) => textButton("OK", px, py, 56, 30, 0.7, s),
+      }));
+      return;
+    }
     sprite("back", "GJ_arrow_01_001.png", L + 25, T - 22, goBack, { sizeMult: 1.6 });
     if (view === "search") {
       // APPROXIMATION: the three bar buttons' spacing
@@ -380,6 +394,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       sprite("refresh", "GJ_updateBtn_001.png", R - 26, Y(26), () => { if (!busy) void load(); });
     } else {
       sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
+      sprite("info", "GJ_infoBtn_001.png", R - 30.5, Y(190.5), () => setPopup(true));
     }
   };
 
@@ -591,6 +606,20 @@ export async function startOnlineLevels(renderer: Renderer) {
     label(font, idLine, 0, Y(13), 0.35, 0, [1, 1, 1], 1, 270);
   };
 
+  // The info button's popup. APPROXIMATION: the game opens InfoLayer (description
+  // plus comments); this is an FLAlertLayer-style panel with the description only.
+  const POPUP_W = 340;
+  const descLines = () => wrapLines(chatFont, level?.description || "(No description provided)", POPUP_W - 50);
+  const popupH = () => Math.max(150, descLines().length * 18 + 118);
+  const drawPopup = (viewW: number, viewH: number, l: OnlineLevel) => {
+    const h = popupH(), lines = descLines();
+    flat(0, 0, viewW + 10, viewH + 10, [0, 0, 0], 150 / 255);
+    nine(alertPanel, 0, 0, POPUP_W, h);
+    label(goldFont, l.name, 0, h / 2 - 26, 0.9, 0, [1, 1, 1], 1, POPUP_W - 40);
+    label(goldFont, `By ${l.author}   ID: ${l.id}`, 0, h / 2 - 48, 0.5, 0, [1, 1, 1], 1, POPUP_W - 40);
+    lines.forEach((t, i) => label(chatFont, t, 0, ((lines.length - 1) / 2 - i) * 18 - 4, 1));
+  };
+
   // ---- come back where the player left (after playing a level, or a reload) ----
   try {
     const s = JSON.parse(sessionStorage.getItem(STATE_KEY) ?? "null") as Stored | null;
@@ -630,7 +659,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       0, 0, viewW + 10, viewH + 10, 0, BG[0], BG[1], BG[2], 1);
     if (view === "search") drawSearch(viewW, viewH, now);
     else if (view === "browse") drawBrowse(viewW, viewH, scale);
-    else if (level) drawInfo(viewW, viewH, level);
+    else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
     for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
 
     if (busy) {
@@ -655,6 +684,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       };
     },
     search: (q: string, type = 0) => startSearch(type, q),
+    get popup() { return popup; },
     open: (i: number) => { if (levels[i]) { level = levels[i]; show("info"); } },
   };
 }

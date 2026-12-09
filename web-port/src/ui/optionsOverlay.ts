@@ -9,7 +9,7 @@
  */
 
 import type { Renderer } from "../engine/renderer.ts";
-import { createTexture, loadImage, type SpriteFrame } from "../engine/atlas.ts";
+import { createTexture, loadImage, imgW, imgH, type SpriteFrame } from "../engine/atlas.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
 import { ASSET } from "../assetBase.ts";
 import { AlertLayer } from "./alertLayer.ts";
@@ -676,9 +676,9 @@ async function loadInfoArt(renderer: Renderer) {
   const texture = async (name: string): Promise<Loose> => {
     const img = await loadImage(`${ASSET}${name}-hd.png`);
     return {
-      tex: createTexture(renderer.ctx, img), texW: img.width, texH: img.height,
-      frame: { x: 0, y: 0, w: img.width, h: img.height, rotated: false,
-        offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height },
+      tex: createTexture(renderer.ctx, img), texW: imgW(img), texH: imgH(img),
+      frame: { x: 0, y: 0, w: imgW(img), h: imgH(img), rotated: false,
+        offsetX: 0, offsetY: 0, sourceW: imgW(img), sourceH: imgH(img) },
     };
   };
   const [goldFont, chatFont, panel, buttonBg] = await Promise.all([

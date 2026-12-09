@@ -19,7 +19,7 @@
 
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
-import { createTexture, loadImage, type SpriteFrame } from "../engine/atlas.ts";
+import { createTexture, loadImage, imgW, imgH, type SpriteFrame } from "../engine/atlas.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
 import { AudioEngine } from "../engine/audio.ts";
 import { MenuMusic } from "../engine/menuMusic.ts";
@@ -284,10 +284,10 @@ function whiteTexture(renderer: Renderer): Loose {
 async function loadLoose(renderer: Renderer, url: string): Promise<Loose> {
   const img = await loadImage(url);
   return {
-    tex: createTexture(renderer.ctx, img), texW: img.width, texH: img.height,
+    tex: createTexture(renderer.ctx, img), texW: imgW(img), texH: imgH(img),
     frame: {
-      x: 0, y: 0, w: img.width, h: img.height, rotated: false,
-      offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height,
+      x: 0, y: 0, w: imgW(img), h: imgH(img), rotated: false,
+      offsetX: 0, offsetY: 0, sourceW: imgW(img), sourceH: imgH(img),
     },
   };
 }

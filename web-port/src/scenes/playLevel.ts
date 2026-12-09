@@ -2,7 +2,7 @@
 // death/retry and a progress bar.
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
-import { createTexture, loadAtlas, loadImage, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
+import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
 import {
@@ -133,10 +133,10 @@ async function loadHudTexture(renderer: Renderer, url: string, repeat = false) {
   const tex = createTexture(renderer.ctx, img);
   if (repeat) setRepeatWrap(renderer.ctx, tex);
   return {
-    tex, texW: img.width, texH: img.height,
+    tex, texW: imgW(img), texH: imgH(img),
     frame: {
-      x: 0, y: 0, w: img.width, h: img.height, rotated: false,
-      offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height,
+      x: 0, y: 0, w: imgW(img), h: imgH(img), rotated: false,
+      offsetX: 0, offsetY: 0, sourceW: imgW(img), sourceH: imgH(img),
     },
   };
 }

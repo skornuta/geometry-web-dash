@@ -1,5 +1,6 @@
 // cocos2d sprite-frame atlas: parses a plist (via parsePlist) into a name->frame map.
 import { parsePlist, type PlistValue } from "./plist.ts";
+import { uhdUrl, wantUhd } from "./quality.ts";
 
 export interface SpriteFrame {
   /** texture rect in pixels */
@@ -26,7 +27,8 @@ function parseRect(s: string): [number, number, number, number] {
   return [nums[0], nums[1], nums[2], nums[3]];
 }
 
-export function parseAtlas(plistXml: string): Atlas {
+/** `scale`: texture pixels per "-hd" pixel (2 for a "-uhd" sheet); frames come out in hd pixels */
+export function parseAtlas(plistXml: string, scale = 1): Atlas {
   const root = parsePlist(plistXml) as { frames: { [k: string]: PlistValue } };
   const atlas: Atlas = new Map();
   for (const [name, raw] of Object.entries(root.frames)) {
@@ -48,11 +50,11 @@ export function parseAtlas(plistXml: string): Atlas {
     }
     if (rotated) [w, h] = [h, w]; // normalize: w/h = displayed size
     atlas.set(name, {
-      x, y,
-      w: rotated ? h : w, h: rotated ? w : h,
+      x: x / scale, y: y / scale,
+      w: (rotated ? h : w) / scale, h: (rotated ? w : h) / scale,
       rotated,
-      offsetX, offsetY,
-      sourceW, sourceH,
+      offsetX: offsetX / scale, offsetY: offsetY / scale,
+      sourceW: sourceW / scale, sourceH: sourceH / scale,
     });
   }
   return atlas;
@@ -72,13 +74,22 @@ export function loadAtlas(gl: GL, plistUrl: string, pngUrl: string): Promise<Loa
   const key = `${plistUrl}\n${pngUrl}`;
   let hit = atlasCache.get(key);
   if (!hit) {
-    hit = (async () => {
+    const read = async (plist: string, png: string, scale: number): Promise<LoadedAtlas> => {
       const [xml, img] = await Promise.all([
-        fetch(plistUrl).then((r) => r.text()),
-        loadImage(pngUrl),
+        fetch(plist).then((r) => r.text()),
+        loadImageRaw(png),
       ]);
+      // a dev server answers a missing file with its index page
+      if (!xml.includes("<plist")) throw new Error(`not a plist: ${plist}`);
       const tex = createTexture(gl.ctx, img);
-      return { atlas: parseAtlas(xml), tex, texW: img.width, texH: img.height };
+      return { atlas: parseAtlas(xml, scale), tex, texW: img.width / scale, texH: img.height / scale };
+    };
+    hit = (async () => {
+      const up = wantUhd() ? uhdUrl(plistUrl) : null, upPng = up ? uhdUrl(pngUrl) : null;
+      if (up && upPng) {
+        try { return await read(up, upPng, 2); } catch { /* this sheet has no uhd tier here */ }
+      }
+      return read(plistUrl, pngUrl, 1);
     })();
     atlasCache.set(key, hit);
     hit.catch(() => atlasCache.delete(key));
@@ -86,7 +97,25 @@ export function loadAtlas(gl: GL, plistUrl: string, pngUrl: string): Promise<Loa
   return hit;
 }
 
-export function loadImage(url: string): Promise<HTMLImageElement> {
+const imageScales = new WeakMap<HTMLImageElement, number>();
+/** an image's size in "-hd" pixels, whichever tier `loadImage` found */
+export const imgW = (img: HTMLImageElement) => img.width / (imageScales.get(img) ?? 1);
+export const imgH = (img: HTMLImageElement) => img.height / (imageScales.get(img) ?? 1);
+
+/** A loose texture, at the uhd tier when the screen wants it and the file exists. Size it with `imgW`/`imgH`. */
+export async function loadImage(url: string): Promise<HTMLImageElement> {
+  const up = wantUhd() ? uhdUrl(url) : null;
+  if (up) {
+    try {
+      const img = await loadImageRaw(up);
+      imageScales.set(img, 2);
+      return img;
+    } catch { /* no uhd tier of this file here */ }
+  }
+  return loadImageRaw(url);
+}
+
+export function loadImageRaw(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);

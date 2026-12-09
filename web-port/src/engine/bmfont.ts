@@ -1,6 +1,7 @@
 // BMFont (.fnt text format) parser + text drawing on top of Renderer.
 import { Renderer } from "./renderer.ts";
-import { createTexture, loadImage } from "./atlas.ts";
+import { createTexture, loadImageRaw } from "./atlas.ts";
+import { uhdUrl, wantUhd } from "./quality.ts";
 
 export interface Glyph {
   x: number; y: number; w: number; h: number;
@@ -15,7 +16,9 @@ export interface BMFont {
   kernings: Map<string, number>;
 }
 
-export function parseBMFont(text: string): BMFont {
+/** `scale`: texture pixels per "-hd" pixel (2 for a "-uhd" font); metrics come out in hd pixels */
+export function parseBMFont(text: string, scale = 1): BMFont {
+  const parseInt = (v: string) => Number.parseInt(v) / scale;
   const font: BMFont = { lineHeight: 0, base: 0, scaleW: 0, scaleH: 0, glyphs: new Map(), kernings: new Map() };
   for (const line of text.split("\n")) {
     const parts = line.trim().split(/\s+/);
@@ -31,7 +34,7 @@ export function parseBMFont(text: string): BMFont {
       font.scaleW = parseInt(attrs.get("scaleW") ?? "0");
       font.scaleH = parseInt(attrs.get("scaleH") ?? "0");
     } else if (parts[0] === "char") {
-      const id = parseInt(attrs.get("id") ?? "0");
+      const id = Number.parseInt(attrs.get("id") ?? "0");
       font.glyphs.set(id, {
         x: parseInt(attrs.get("x") ?? "0"),
         y: parseInt(attrs.get("y") ?? "0"),
@@ -57,11 +60,17 @@ export class LoadedFont {
   }
 
   static async load(renderer: Renderer, fntUrl: string, pngUrl: string): Promise<LoadedFont> {
-    const [text, img] = await Promise.all([
-      fetch(fntUrl).then((r) => r.text()),
-      loadImage(pngUrl),
-    ]);
-    return new LoadedFont(parseBMFont(text), createTexture(renderer.ctx, img));
+    const read = async (fnt: string, png: string, scale: number) => {
+      const [text, img] = await Promise.all([fetch(fnt).then((r) => r.text()), loadImageRaw(png)]);
+      // a dev server answers a missing file with its index page
+      if (!text.includes("lineHeight=")) throw new Error(`not a font: ${fnt}`);
+      return new LoadedFont(parseBMFont(text, scale), createTexture(renderer.ctx, img));
+    };
+    const up = wantUhd() ? uhdUrl(fntUrl) : null, upPng = up ? uhdUrl(pngUrl) : null;
+    if (up && upPng) {
+      try { return await read(up, upPng, 2); } catch { /* no uhd tier of this font here */ }
+    }
+    return read(fntUrl, pngUrl, 1);
   }
 
   /**

@@ -24,7 +24,7 @@
 
 import type { Renderer } from "../engine/renderer.ts";
 import {
-  createTexture, loadAtlas, loadImage, setRepeatWrap,
+  createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap,
   type Atlas, type SpriteFrame,
 } from "../engine/atlas.ts";
 import { HD } from "../gd/sheets.ts";
@@ -221,10 +221,10 @@ export async function loadLooseTexture(
   const tex = createTexture(renderer.ctx, img);
   if (opts.repeat) setRepeatWrap(renderer.ctx, tex);
   return {
-    tex, texW: img.width, texH: img.height,
+    tex, texW: imgW(img), texH: imgH(img),
     frame: {
-      x: 0, y: 0, w: img.width, h: img.height, rotated: false,
-      offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height,
+      x: 0, y: 0, w: imgW(img), h: imgH(img), rotated: false,
+      offsetX: 0, offsetY: 0, sourceW: imgW(img), sourceH: imgH(img),
     },
   };
 }

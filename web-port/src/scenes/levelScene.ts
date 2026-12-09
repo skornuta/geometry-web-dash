@@ -3,7 +3,7 @@
 // Shared by the static viewer (levelView) and gameplay (playLevel).
 import "../gd/objectsExtra.ts";
 import { Renderer, type BlendMode } from "../engine/renderer.ts";
-import { loadAtlas, loadImage, createTexture, type SpriteFrame } from "../engine/atlas.ts";
+import { loadAtlas, loadImage, imgW, imgH, createTexture, type SpriteFrame } from "../engine/atlas.ts";
 import * as save from "../gd/save.ts";
 import {
   decodeLevelString, type Level, type LevelObject, type ColorChannel,
@@ -272,10 +272,10 @@ async function loadLooseTexture(renderer: Renderer, url: string): Promise<Tex> {
   const img = await loadImage(url);
   return {
     tex: createTexture(renderer.ctx, img),
-    texW: img.width, texH: img.height,
+    texW: imgW(img), texH: imgH(img),
     frame: {
-      x: 0, y: 0, w: img.width, h: img.height, rotated: false,
-      offsetX: 0, offsetY: 0, sourceW: img.width, sourceH: img.height,
+      x: 0, y: 0, w: imgW(img), h: imgH(img), rotated: false,
+      offsetX: 0, offsetY: 0, sourceW: imgW(img), sourceH: imgH(img),
     },
   };
 }
