@@ -800,6 +800,8 @@ export interface TriggerRuntime {
   /** Touch triggers (1595) armed this attempt, and the button state they last saw */
   touchActions: { group: number; hold: boolean; type: number; control: number; dual: boolean }[];
   touchHeld: boolean;
+  /** Teleport triggers (3022) fired this step: their properties, for the sim */
+  teleports: Map<number, string>[];
   /** groups a Reset trigger (3618) fired on this step, for the sim to re-arm */
   resets: number[];
   /** a Player Control trigger (1932) released the jump button: ignored until it is let go */
@@ -864,7 +866,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 3618, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 3618, 3022, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1198,7 +1200,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
-    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
+    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
   resetRuntime(rt, level);
@@ -1252,6 +1254,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.bgSpeed = rt.mgSpeed = null;
   rt.touchActions = [];
   rt.touchHeld = false;
+  rt.teleports = [];
   rt.resets = [];
   rt.jumpCut = false;
   rt.gameplayOffset = null;
@@ -1376,7 +1379,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     items: new Map(rt.items), persistItems: new Set(rt.persistItems), persistTimers: new Set(rt.persistTimers),
     counters: rt.counters.map((c) => ({ ...c })),
     collisions: rt.collisions.map((c) => ({ ...c })),
-    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, resets: [], jumpCut: rt.jumpCut, wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
+    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], resets: [], jumpCut: rt.jumpCut, wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
@@ -2035,6 +2038,14 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
       if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
+    case 3022: {
+      // **Teleport** (`triggerObject` +0x14b7 → `teleportPlayer(object, null)`,
+      // win 0x20fdb0): the linked teleport portal's own routine run on player
+      // 1, to group 51's object (one at random when the group holds several —
+      // the first here: APPROXIMATION). The sim moves the player.
+      rt.teleports.push(t.props);
       return;
     }
     case 3618: {

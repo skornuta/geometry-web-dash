@@ -1010,6 +1010,17 @@ function stepOne(
     if (s.dual) for (const r of rt.rotations) rotateGameplay(s.dual, r);
     rt.rotations.length = 0;
   }
+  if (rt?.teleports.length && s.triggers) {
+    for (const props of rt.teleports) {
+      const anchor = groupAnchor(s.triggers.level, rt, propInt(props, P.TARGET_GROUP_ID, -1));
+      if (!anchor) continue;
+      // (world coordinates: the step has not entered the player's frame yet)
+      applyPortal(2902, props, player, s.run, undefined, anchor);
+      player.teleported = true;
+      s.teleportedStep = true;
+    }
+    rt.teleports.length = 0;
+  }
   if (rt?.resets.length && s.triggers) {
     const objs = s.triggers.level.objects;
     for (const it of world.interactives) {
