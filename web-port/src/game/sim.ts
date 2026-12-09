@@ -664,7 +664,11 @@ function note(s: SimState, what: string) {
   if (s.events.length > 8) s.events.shift();
 }
 
+/** debug (`?noclip=1`): nothing kills the player, so a screenshot can be taken anywhere in a level */
+export const debugFlags = { noclip: false };
+
 function die(s: SimState, reason: string, id: number) {
+  if (debugFlags.noclip) return;
   s.dead = true;
   s.deathCause = { reason, id, x: s.player.x, y: s.player.y };
   note(s, `DIED ${reason}${id ? " id" + id : ""}`);

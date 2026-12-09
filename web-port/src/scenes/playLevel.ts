@@ -6,7 +6,7 @@ import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type Sp
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, createSim, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, createSim, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -157,6 +157,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // `?x=` skips every portal behind it, so fast-forward them or the player
   // arrives as a cube in (say) a wave corridor and dies for no visible reason
   applyPortalsBefore(sim, world, startX0);
+  // debug: `?noclip=1` and `?y=<units>` (with `?x=`) put the player anywhere without dying
+  debugFlags.noclip = params.get("noclip") === "1";
+  if (params.has("y")) { sim.player.y = parseFloat(params.get("y")!); sim.player.onGround = false; }
   const white = whiteTexture(renderer);
   const endTex = createEndViewTextures(renderer, white);
   // bigFont is the one the game uses for the attempt/percent HUD
