@@ -3,8 +3,8 @@
 // downloaded levels draw and collide: 749 ids of the 2.1 set from OpenGD's
 // object.json (GPL-3.0), 2220 2.2 ids from the game's own ObjectToolbox table
 // and setup routine, 140 more invisible editor-only ids.
-import { OBJECT_DEFS, EDITOR_ONLY_IDS, type ObjectDef, type ObjectKind, type SheetName } from "./objects.ts";
-import { HITBOXES } from "./hitboxes.ts";
+import { OBJECT_DEFS, EDITOR_ONLY_IDS, INVISIBLE_GAMEPLAY_BLOCKS, type ObjectDef, type ObjectKind, type SheetName } from "./objects.ts";
+import { HITBOXES, HITBOX_RADII } from "./hitboxes.ts";
 
 const KIND: Record<number, ObjectKind> = {"0":"solid","2":"hazard","3":"portal","4":"portal","5":"portal","6":"portal","7":"deco","8":"pad","9":"pad","10":"pad","11":"orb","12":"orb","13":"orb","14":"portal","15":"portal","16":"portal","17":"portal","18":"portal","19":"portal","20":"speed","21":"solid","22":"coin","23":"portal","24":"portal","25":"slope","26":"portal","27":"portal","28":"portal","29":"orb","30":"coin","31":"coin","32":"orb","33":"portal","34":"pad","35":"orb","36":"orb","37":"orb","38":"orb","39":"solid","40":"deco","41":"portal","43":"orb","47":"hazard"};
 
@@ -3001,3 +3001,15 @@ for (const id of [34, 914, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 55, 5
 for (const [id, w, h] of [[3034,6,12],[3035,4,8],[3036,3,6],[3037,2,4]] as [number, number, number][]) {
   if (!HITBOXES.has(id)) HITBOXES.set(id, { w, h });
 }
+/**
+ * 3610 / 3611, 2.2's damage zones: hazards with no art in play. `customSetup`
+ * makes both type 2; 3610 keeps its 30x30 content box, 3611 gets radius 15.
+ */
+for (const [id, frame] of [[3610, "edit_eDamageSquare_001.png"], [3611, "edit_eDamageCircle_001.png"]] as [number, string][]) {
+  OBJECT_DEFS.set(id, {
+    frame, sheet: "game", type: 2, kind: "hazard", color: "none", primaryCh: -1, secondaryCh: -1, zLayer: 5, zOrder: 10,
+  });
+  (INVISIBLE_GAMEPLAY_BLOCKS as Set<number>).add(id);
+  HITBOXES.set(id, { w: 30, h: 30 });
+}
+HITBOX_RADII.set(3611, 15);
