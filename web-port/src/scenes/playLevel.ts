@@ -1592,7 +1592,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // the glitch stays live while any of its RGB, strength or line fields is
     // non-zero (`preChromaticGlitchShader` m1 0x34ff24)
     const glitchOn = !!sh && sh.cgOn && (sh.cgRGB !== 0 || sh.cgStrength !== 0 || sh.cgLine !== 0);
-    const shaderOn = !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0);
+    // pixelation is live above one point a block or while a size is easing
+    // (`prePixelateShader` win 0x4860a0)
+    const pixelOn = !!sh && !!rtc && (sh.pxX > 1 || sh.pxY > 1
+      || rtc.tweens.some((w) => w.kind === "shader" && (w.field === "pxX" || w.field === "pxY")));
+    const shaderOn = !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0
+      || sh.glStrength > 0 || pixelOn || sh.splitCols !== 0 || sh.splitRows !== 0 || sh.mbX !== 0 || sh.mbY !== 0 || sh.piX !== 0 || sh.piY !== 0);
     // The shaders take only the layers in Shader Setup's range (`rt.shaderZ`):
     // the frame goes down in the game's layer order — 1 background, 3–7
     // B5–B1, 8 the player's layer, 9–12 T1–T4, 13 the ground — and the
@@ -1692,6 +1697,75 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
             maxDist: sh.slMax === 0 ? 0 : 1 / (sh.slMax * 0.5),
             edges: [front + 0.001, back, back - th + 0.001, back - th - fout] as [number, number, number, number],
             center: 0.5 + 0.5 * sh.slCenter, axis: sh.slAxis, dual: sh.slDual, flip: sh.slFlip,
+          };
+        })() : undefined,
+        // glitch (2909): `preGlitchShader` win 0x4855b0. 20·speed times a
+        // second it rolls, from `rand(vec2(tick, k))` in single precision, a
+        // slice [bot, top) to shift sideways and one colour channel to
+        // offset; the y terms carry the layer's width / height (+0x4ac). The
+        // scale at +0x4a4 is taken as 1, as for the other shaders.
+        glitchSlice: sh.glStrength > 0 ? (() => {
+          const fr = Math.fround, tick = fr(Math.floor(sh.glSpeed * rtc.time * 20));
+          const rnd = (k: number) => {
+            const d = fr(fr(k * fr(4.1414)) + fr(tick * fr(12.9898)));
+            const v = fr(fr(Math.sin(d)) * 437.5854);
+            return fr(v - Math.floor(v));
+          };
+          const z = sh.glRel ? Math.abs(zoom) : 1, asp = viewW / viewH, st = sh.glStrength;
+          const bot = rnd(2345) * z;
+          const top = st * rnd(9035) * sh.glSlice * z + bot;
+          const mS = st * sh.glSliceX * 0.02 * z, r3 = rnd(9625);
+          const mY = st * sh.glColY * 0.02 * z, r4 = rnd(7205);
+          const mX = st * sh.glColX * 0.02 * z, r5 = rnd(9545);
+          return {
+            bot: bot * asp, top: (Math.floor(top) + top) * asp, xOff: r3 * 2 * mS - mS, rnd: r5,
+            col: [r5 * 2 * mX - mX, (r4 * 2 * mY - mY) * asp] as [number, number],
+          };
+        })() : undefined,
+        // pixelate (2912): the game draws the world into a target 1 /
+        // (size · scale factor) the size, i.e. `size` design points a block
+        // (times the zoom when relative). Snap grid is taken as pinning the
+        // blocks to the world rather than the screen — APPROXIMATION
+        // (`prepareTargetContainer` win 0x486250 not read through).
+        pixelate: pixelOn ? (() => {
+          const z = sh.pxRel ? Math.abs(zoom) : 1;
+          const bx = Math.max(1, sh.pxX) * z / viewW, by = Math.max(1, sh.pxY) * z / viewH;
+          const m = (a: number, b: number) => ((a % b) + b) % b;
+          const ox = sh.pxSnap ? -m((vX - zvW / 2) / zvW, bx) : 0, oy = sh.pxSnap ? -m((vY - zvH / 2) / zvH, by) : 0;
+          return { block: [bx, by] as [number, number], origin: [ox, oy] as [number, number], hard: sh.pxHard };
+        })() : undefined,
+        split: sh.splitCols !== 0 || sh.splitRows !== 0 ? { cols: sh.splitCols, rows: sh.splitRows } : undefined,
+        // motion blur (2915): `preMotionBlurShader` win 0x486d30 — value
+        // 0.1·x, 0.1·y·(width / height), times the zoom when relative; fade
+        // clamp(c·fade, -c, c) with c 0.1 (0.2 dual), mult 1 / (9 − 36·fade)
+        // (20 dual). With a follow target the game scales by the target's
+        // speed; that is taken as 1 — APPROXIMATION.
+        motionBlur: sh.mbX !== 0 || sh.mbY !== 0 ? (() => {
+          const z = sh.mbRel ? Math.abs(zoom) : 1, c = sh.mbDual ? 0.2 : 0.1;
+          const fade = Math.max(-c, Math.min(c * sh.mbFade, c));
+          return {
+            value: [sh.mbX * 0.1 * z, sh.mbY * 0.1 * z * (viewW / viewH)] as [number, number],
+            mult: 1 / (9 - (sh.mbDual ? 20 : 36) * fade), dual: sh.mbDual, fade, onlyEmpty: sh.mbEmpty,
+          };
+        })() : undefined,
+        // pinch (2917): the uniforms set at win 0x483704..0x4839be — value
+        // −0.1·(x, y) (a zero axis beside a live one is 0.001), radius times
+        // the zoom when relative, calc m / atan(−value·20·m) with m the
+        // modifier (at least 0.001); the centre is the screen's moved by half
+        // the screen offsets, or the target's place on screen.
+        pinch: sh.piX !== 0 || sh.piY !== 0 ? (() => {
+          const px = sh.piX === 0 ? 0.001 : sh.piX, py = sh.piY === 0 ? 0.001 : sh.piY;
+          const vx = -px * 0.1, vy = -py * 0.1, z = sh.piRel ? Math.abs(zoom) : 1;
+          const mx = Math.max(0.001, sh.piModX), my = Math.max(0.001, sh.piModY);
+          let cx = 0.5 + 0.5 * sh.piOffX, cy = 0.5 + 0.5 * sh.piOffY;
+          if (sh.piTargetOn) {
+            const tg = sh.piTarget === -1 ? { x: player.x, y: player.y }
+              : sh.piTarget > 0 && sim.triggers ? groupAnchor(sim.triggers.level, rtc, sh.piTarget) : null;
+            if (tg) { cx = (tg.x - vX) / zvW + 0.5; cy = (tg.y - vY) / zvH + 0.5; }
+          }
+          return {
+            value: [vx, vy] as [number, number], radius: z * sh.piRadius, center: [cx, cy] as [number, number],
+            calc: [mx / Math.atan(-vx * 20 * mx), my / Math.atan(-vy * 20 * my)] as [number, number],
           };
         })() : undefined,
         bulge: sh.bulge > 0 ? (() => {

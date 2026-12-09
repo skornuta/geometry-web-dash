@@ -85,6 +85,16 @@ uniform vec4 uBG; uniform vec2 uBGO;
 uniform vec4 uSL; uniform vec4 uSL2; uniform vec4 uSL3;
 // shock wave: (time, waves, strength, maxDist), edges (t1..t4), (centre x, centre y, minSize, maxSize), invert
 uniform vec4 uSW; uniform vec4 uSW2; uniform vec4 uSW3; uniform float uSWInv;
+// glitch: (bot, top, x offset, rnd), colour offset
+uniform vec4 uGL; uniform vec2 uGL2;
+// pixelate: block size and grid origin in UV (x = 0 off), hard edges
+uniform vec4 uPX; uniform float uPXHard;
+// split screen: (colmod, rowmod, colmodCalc, rowmodCalc)
+uniform vec4 uSP;
+// motion blur: (value x, value y, mult, dual), (fade, onlyEmpty)
+uniform vec4 uMB; uniform vec2 uMB2;
+// pinch: (value x, value y, calc x, calc y), (centre x, centre y, radius)
+uniform vec4 uPI; uniform vec3 uPI2;
 // GLSL leaves smoothstep undefined for edge0 > edge1, which the game's shock
 // edges use; written out it is the same curve either way round
 float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -93,6 +103,18 @@ float noise(vec2 n) {
   const vec2 d = vec2(0.0, 1.0);
   vec2 b = floor(n), f = smoothstep(vec2(0.0), vec2(1.0), fract(n));
   return mix(mix(rand(b), rand(b + d.yx), f.x), mix(rand(b + d.xy), rand(b + d.yy), f.x), f.y);
+}
+// The game pixelates by drawing the world into a smaller target, so every
+// read of it is of that coarse image: a block's centre, or (soft edges) the
+// blend of the four nearest
+vec4 tex(vec2 uv) {
+  if (uPX.x == 0.0) return texture(uTex, uv);
+  vec2 g = (uv - uPX.zw) / uPX.xy;
+  if (uPXHard > 0.5) return texture(uTex, uPX.zw + (floor(g) + 0.5) * uPX.xy);
+  vec2 b = floor(g - 0.5), f = g - 0.5 - b;
+  vec2 o = uPX.zw + (b + 0.5) * uPX.xy;
+  return mix(mix(texture(uTex, o), texture(uTex, o + vec2(uPX.x, 0.0)), f.x),
+    mix(texture(uTex, o + vec2(0.0, uPX.y)), texture(uTex, o + uPX.xy), f.x), f.y);
 }
 const mat4 sepiaMat = mat4(0.393, 0.769, 0.189, 0.0, 0.349, 0.686, 0.168, 0.0, 0.272, 0.534, 0.131, 0.0, 0,0,0,0);
 const vec3 hueK = vec3(0.57735, 0.57735, 0.57735);
@@ -127,24 +149,75 @@ void main() {
       tv = tv * fadeValue + bulged * (1.0 - fadeValue);
     }
   }
-  vec4 c = texture(uTex, tv);
+  if (uPI.x != 0.0 || uPI.y != 0.0) {
+    // PINCH, as the game's ShaderLayer runs it (texture scale 1)
+    vec2 d = (tv - uPI2.xy) * vec2(1.0, uAspect);
+    float di = length(d);
+    if (di < uPI2.z) {
+      float fadeValue = pow(di / uPI2.z, 2.0);
+      vec2 pinched = (uPI2.xy * vec2(1.0, uAspect) + normalize(d) * atan(sqrt(dot(d, d)) * -uPI.xy * 20.0) * uPI.zw) * vec2(1.0, 1.0 / uAspect);
+      tv = tv * fadeValue + pinched * (1.0 - fadeValue);
+    }
+  }
+  if (uGL.y > 0.0) {
+    // GLITCH: random offset slices horizontally
+    tv.x += uGL.z * (step(uGL.x, tv.y) - step(uGL.y, tv.y));
+  }
+  if (uSP.x != 1.0 || uSP.y != 1.0) {
+    // SPLITSCREEN (start 0, range 1)
+    float nx = tv.x;
+    nx = nx < 0.5 ? nx * uSP.x : nx * uSP.x + uSP.z;
+    tv.x = fract(nx);
+    float ny = tv.y;
+    ny = ny < 0.5 ? ny * uSP.y : ny * uSP.y + uSP.w;
+    tv.y = fract(ny);
+  }
+  vec4 c = tex(tv);
   if (uCG.x != 0.0) {
     // CHROMATICGLITCH, as the game's ShaderLayer runs it
     float cVal = (vUV.y + uCG.y) * 50.0 * uCG2.x;
     tv.x += (noise(vec2(uCG.z, cVal)) - noise(vec2(0.0, cVal))) * uCG.w;
-    vec4 r = texture(uTex, vec2(tv.x - uCG.x, tv.y));
-    vec4 g = texture(uTex, tv);
-    vec4 b = texture(uTex, vec2(tv.x + uCG.x, tv.y));
+    vec4 r = tex(vec2(tv.x - uCG.x, tv.y));
+    vec4 g = tex(tv);
+    vec4 b = tex(vec2(tv.x + uCG.x, tv.y));
     vec3 color = vec3(r.r, g.g, b.b);
     if (uCG2.y > 0.0) color -= smoothstep(uCG2.y - 0.01, uCG2.y + 0.01, sin((vUV.y + uCG.y) * 300.0 * uCG2.x)) * uCG2.z;
     c = vec4(color, (r.a + g.a + b.a) * 0.3333);
   }
+  if (uGL.y > 0.0) {
+    // GLITCH: offset one channel
+    vec4 col2 = tex(tv + uGL2);
+    if (uGL.w < 0.33) c.r = col2.r;
+    else if (uGL.w < 0.66) c.g = col2.g;
+    else c.b = col2.b;
+    c.a = max(c.a, col2.a);
+  }
   if (uChromatic.x != 0.0 || uChromatic.y != 0.0) {
-    vec4 r = texture(uTex, vUV + uChromatic);
-    vec4 b = texture(uTex, vUV - uChromatic);
+    vec4 r = tex(vUV + uChromatic);
+    vec4 b = tex(vUV - uChromatic);
     c = vec4(r.r, c.g, b.b, max(r.a, max(c.a, b.a)));
   }
-  if (uRB.x != 0.0 && (uRB.z == 0.0 || c.a < 0.1)) {
+  if (uRB.x == 0.0) {
+    if ((uMB.x != 0.0 || uMB.y != 0.0) && (uMB2.y == 0.0 || c.a < 0.1)) {
+      // MOTIONBLUR, as the game's ShaderLayer runs it
+      vec4 result = c;
+      if (uMB.w > 0.5) {
+        for (float i = 1.0; i < 5.0; ++i) {
+          float modVal = 1.0 - (i * uMB2.x);
+          vec2 offset = uMB.xy * (i / 9.0);
+          result += tex(tv + offset) * modVal;
+          result += tex(tv - offset) * modVal;
+        }
+      } else {
+        for (float i = 1.0; i < 9.0; ++i) {
+          float modVal = 1.0 - (i * uMB2.x);
+          vec2 offset = uMB.xy * (i / 9.0);
+          result += tex(tv + offset) * modVal;
+        }
+      }
+      c = result * uMB.z;
+    }
+  } else if (uRB.z == 0.0 || c.a < 0.1) {
     // RADIALBLUR, as the game's ShaderLayer runs it
     vec2 uv = tv;
     vec2 blurVector = (uRBC - uv) * uRB.x;
@@ -153,7 +226,7 @@ void main() {
     for (int i = 1; i < 10; i++) {
       modVal -= uRB.y;
       uv += blurVector;
-      result += texture(uTex, uv) * modVal;
+      result += tex(uv) * modVal;
     }
     c = result * 0.1;
   }
@@ -207,6 +280,14 @@ export interface PostFx {
     edges: [number, number, number, number]; center: number; axis: boolean; dual: boolean; flip: boolean };
   bulge?: { value: number; value2: number; radius: number; origin: [number, number] };
   radialBlur?: { value: number; fade: number; center: [number, number]; onlyEmpty: boolean };
+  /** glitch (2909): the uniforms `preGlitchShader` uploads */
+  glitchSlice?: { bot: number; top: number; xOff: number; rnd: number; col: [number, number] };
+  /** pixelate (2912): block size and grid origin in UV */
+  pixelate?: { block: [number, number]; origin: [number, number]; hard: boolean };
+  /** split screen (2924): extra columns and rows */
+  split?: { cols: number; rows: number };
+  motionBlur?: { value: [number, number]; mult: number; dual: boolean; fade: number; onlyEmpty: boolean };
+  pinch?: { value: [number, number]; calc: [number, number]; center: [number, number]; radius: number };
   glitch?: { rgb: number; yOff: number; time: number; strength: number; height: number; line: number; lineStrength: number };
   lens?: { strength: number; start: number; end: number; origin: [number, number]; tint: [number, number, number]; additive: boolean };
 }
@@ -478,7 +559,7 @@ export class Renderer {
       ctx.enableVertexAttribArray(loc);
       ctx.vertexAttribPointer(loc, 2, ctx.FLOAT, false, 0, 0);
       const u: Record<string, WebGLUniformLocation | null> = {};
-      for (const n of ["uTex", "uCG", "uCG2", "uRB", "uRBC", "uBG", "uBGO", "uSL", "uSL2", "uSL3", "uSW", "uSW2", "uSW3", "uSWInv", "uGray", "uGrayTint", "uGrayLum", "uSepia", "uInvert", "uHueCos", "uHueSin", "uChangeC", "uChangeB",
+      for (const n of ["uTex", "uGL", "uGL2", "uPX", "uPXHard", "uSP", "uMB", "uMB2", "uPI", "uPI2", "uCG", "uCG2", "uRB", "uRBC", "uBG", "uBGO", "uSL", "uSL2", "uSL3", "uSW", "uSW2", "uSW3", "uSWInv", "uGray", "uGrayTint", "uGrayLum", "uSepia", "uInvert", "uHueCos", "uHueSin", "uChangeC", "uChangeB",
         "uLensStrength", "uLensStart", "uLensEnd", "uLensOrigin", "uLensTint", "uLensAdditive", "uAspect", "uChromatic"]) {
         u[n] = ctx.getUniformLocation(prog, n);
       }
@@ -554,7 +635,22 @@ export class Renderer {
     ctx.uniform4f(u.uSL2, ...(SL?.edges ?? [0, 0, 0, 0]));
     ctx.uniform4f(u.uSL3, SL?.center ?? 0, SL?.axis ? 1 : 0, SL?.dual ? 1 : 0, SL?.flip ? 1 : 0);
     const BG = fx.bulge;
-    if (BG || SL || SW) ctx.uniform1f(u.uAspect, this.canvas.height / this.canvas.width);
+    const GS = fx.glitchSlice;
+    ctx.uniform4f(u.uGL, GS?.bot ?? 0, GS?.top ?? 0, GS?.xOff ?? 0, GS?.rnd ?? 0);
+    ctx.uniform2f(u.uGL2, ...(GS?.col ?? [0, 0]));
+    const PX = fx.pixelate;
+    ctx.uniform4f(u.uPX, ...(PX?.block ?? [0, 0]), ...(PX?.origin ?? [0, 0]));
+    ctx.uniform1f(u.uPXHard, PX?.hard ? 1 : 0);
+    // (1 - mod) * texture scale, as `preSplitScreenShader` win 0x487d90 has it
+    const SP = fx.split;
+    ctx.uniform4f(u.uSP, 1 + (SP?.cols ?? 0), 1 + (SP?.rows ?? 0), -(SP?.cols ?? 0), -(SP?.rows ?? 0));
+    const MB = fx.motionBlur;
+    ctx.uniform4f(u.uMB, ...(MB?.value ?? [0, 0]), MB?.mult ?? 1, MB?.dual ? 1 : 0);
+    ctx.uniform2f(u.uMB2, MB?.fade ?? 0, MB?.onlyEmpty ? 1 : 0);
+    const PI = fx.pinch;
+    ctx.uniform4f(u.uPI, ...(PI?.value ?? [0, 0]), ...(PI?.calc ?? [0, 0]));
+    ctx.uniform3f(u.uPI2, ...(PI?.center ?? [0.5, 0.5]), PI?.radius ?? 0);
+    if (BG || SL || SW || PI) ctx.uniform1f(u.uAspect, this.canvas.height / this.canvas.width);
     ctx.uniform4f(u.uBG, BG ? BG.value : 0, BG?.value2 ?? 0, BG?.radius ?? 0, 0);
     ctx.uniform2f(u.uBGO, ...(BG?.origin ?? [0.5, 0.5]));
     const RB = fx.radialBlur;

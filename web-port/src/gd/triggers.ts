@@ -434,7 +434,10 @@ export type ShaderField = "gray" | "sepia" | "invert" | "invR" | "invG" | "invB"
   | "rbSize" | "rbFade" | "bulge" | "bulgeRadius"
   | "slSpeed" | "slThick" | "slStrength" | "slWave" | "slFadeIn" | "slFadeOut" | "slCenter" | "slOffset" | "slMax"
   | "swSpeed" | "swThick" | "swStrength" | "swWave" | "swFadeIn" | "swFadeOut" | "swInner" | "swOuter" | "swMax"
-  | "swTimeOff" | "swOffX" | "swOffY";
+  | "swTimeOff" | "swOffX" | "swOffY"
+  | "glStrength" | "pxX" | "pxY" | "splitCols" | "splitRows"
+  | "mbX" | "mbY" | "mbFade" | "mbIntensity"
+  | "piX" | "piY" | "piOffX" | "piOffY" | "piRadius" | "piModX" | "piModY";
 
 /**
  * `ShaderLayer`'s colour-pass state (the screen shaders 2919–2923), as the
@@ -494,6 +497,37 @@ export interface ShaderState {
   swT: number; swSpeed: number; swThick: number; swStrength: number; swWave: number;
   swFadeIn: number; swFadeOut: number; swInner: number; swOuter: number; swMax: number;
   swTimeOff: number; swOffX: number; swOffY: number; swInvert: boolean; swTarget: number;
+  /**
+   * Glitch (2909, `triggerShaderCommand` case win 0x221386): strength key
+   * 176 eases linearly (action 0x31); speed 175 (at least 0.001), slice
+   * height 179, max slice x offset 191, max colour x/y offsets 181/182 and
+   * relative 514 are set at once.
+   */
+  glStrength: number; glSpeed: number; glSlice: number; glSliceX: number; glColX: number; glColY: number; glRel: boolean;
+  /**
+   * Pixelate (2912, case win 0x2215c5): block size in design points, x key
+   * 180 when key 188 is set (action 9), y key 189 when key 190 is (action
+   * 10); snap grid 194, hard edges 515, relative 514. Never under 1.
+   */
+  pxX: number; pxY: number; pxSnap: boolean; pxHard: boolean; pxRel: boolean;
+  /** split screen (2924, case win 0x222104): extra columns key 180 (flag 188), extra rows key 189 (flag 190) */
+  splitCols: number; splitRows: number;
+  /**
+   * Motion blur (2915, case win 0x221888): x key 180 (flag 188) / y key 189
+   * (flag 190) with the trigger's easing; fade key 181 and intensity key 176
+   * ease linearly; dual 194, only-empty 515, relative 514, follow target
+   * key 51 / P1 / P2.
+   */
+  mbX: number; mbY: number; mbFade: number; mbIntensity: number;
+  mbDual: boolean; mbEmpty: boolean; mbRel: boolean; mbTargetX: number; mbTargetY: number;
+  /**
+   * Pinch (2917, case win 0x221ce5 → `triggerPinchX/Y` win 0x487250 /
+   * 0x487470): x key 180 when key 190 is set, y key 189 when key 194 is;
+   * screen offsets 290/291, radius key 512, modifier key 179, centre on the
+   * target (key 188, group 51 / P1 / P2), relative 514.
+   */
+  piX: number; piY: number; piOffX: number; piOffY: number; piRadius: number; piModX: number; piModY: number;
+  piTargetOn: boolean; piTarget: number; piRel: boolean;
 }
 export function freshShaderState(): ShaderState {
   return {
@@ -508,6 +542,10 @@ export function freshShaderState(): ShaderState {
     slOffset: 0, slMax: 0, slAxis: false, slFlip: false, slDual: false, slInvert: false,
     swT: 0, swSpeed: 0, swThick: 0, swStrength: 0, swWave: 0, swFadeIn: 0, swFadeOut: 0, swInner: 0,
     swOuter: 0, swMax: 0, swTimeOff: 0, swOffX: 0, swOffY: 0, swInvert: false, swTarget: -1,
+    glStrength: 0, glSpeed: 0, glSlice: 0, glSliceX: 0, glColX: 0, glColY: 0, glRel: false,
+    pxX: 1, pxY: 1, pxSnap: false, pxHard: false, pxRel: false, splitCols: 0, splitRows: 0,
+    mbX: 0, mbY: 0, mbFade: 0, mbIntensity: 0, mbDual: false, mbEmpty: false, mbRel: false, mbTargetX: 0, mbTargetY: 0,
+    piX: 0, piY: 0, piOffX: 0, piOffY: 0, piRadius: 0, piModX: 0, piModY: 0, piTargetOn: false, piTarget: 0, piRel: false,
   };
 }
 
@@ -866,7 +904,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 3618, 3022, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -2467,7 +2505,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       return;
     }
-    case 2910: case 2911: case 2905: case 2907: case 2913: case 2914: case 2916: case 2919: case 2920: case 2921: case 2922: case 2923: { // screen shaders
+    case 2909: case 2912: case 2915: case 2917: case 2924: case 2910: case 2911: case 2905: case 2907: case 2913: case 2914: case 2916: case 2919: case 2920: case 2921: case 2922: case 2923: { // screen shaders
       // (field keys per `triggerShaderCommand` m1 0x10f8e4: 176 strength,
       // 191 outer, 175 speed, 179 wave width, 180/189 target x/y, 188/190/194
       // the use-x/use-y/snap-grid flags, 51 the target id)
@@ -2478,7 +2516,54 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         rt.tweens.push({ kind: "shader", field, group: -1, from: sh[field], to, t: 0, dur, ...ease });
       };
       const f = (k: number) => propFloat(t.props, k, 0);
-      if (t.id === 2910) {
+      // a field left at the editor's "unset" value is not touched (the
+      // compares with -909190 at win 0x623b00); `lin` is the fields the game
+      // eases with easing 0 whatever the trigger's own easing is
+      const UNSET = -909190;
+      const easeTo = (field: ShaderField, to: number, lin = false) => {
+        if (to === UNSET) return;
+        rt.tweens = rt.tweens.filter((w) => !(w.kind === "shader" && w.field === field));
+        if (dur <= 0) { sh[field] = to; return; }
+        rt.tweens.push({ kind: "shader", field, group: -1, from: sh[field], to, t: 0, dur, ...ease, ...(lin ? { ease: 0, rate: 0 } : {}) });
+      };
+      // the follow target `triggerShaderCommand` resolves first (win
+      // 0x22104f): P1 -1, P2 -2, key 201 -3, else group key 51
+      const target = propBool(t.props, 138) ? -1 : propBool(t.props, 200) ? -2 : propBool(t.props, 201) ? -3 : propInt(t.props, 51, 0);
+      const rel = propBool(t.props, 514);
+      if (t.id === 2909) {
+        easeTo("glStrength", f(176), true);
+        sh.glSlice = f(179); sh.glSliceX = f(191); sh.glColX = f(181); sh.glColY = f(182);
+        sh.glRel = rel; sh.glSpeed = Math.max(0.001, f(175));
+      } else if (t.id === 2912) {
+        if (propBool(t.props, 188)) {
+          sh.pxSnap = propBool(t.props, 194);
+          if (sh.pxX < 1) sh.pxX = 1;
+          easeTo("pxX", f(180));
+          sh.pxRel = rel; sh.pxHard = propBool(t.props, 515);
+        }
+        if (propBool(t.props, 190)) {
+          sh.pxSnap = propBool(t.props, 194);
+          if (sh.pxY < 1) sh.pxY = 1;
+          easeTo("pxY", f(189));
+          sh.pxRel = rel; sh.pxHard = propBool(t.props, 515);
+        }
+      } else if (t.id === 2924) {
+        if (propBool(t.props, 188)) easeTo("splitCols", f(180));
+        if (propBool(t.props, 190)) easeTo("splitRows", f(189));
+      } else if (t.id === 2915) {
+        const ux = propBool(t.props, 188), uy = propBool(t.props, 190);
+        if (ux || uy) {
+          easeTo("mbFade", f(181), true); easeTo("mbIntensity", f(176), true);
+          if (ux) { easeTo("mbX", f(180)); sh.mbTargetX = target; }
+          if (uy) { easeTo("mbY", f(189)); sh.mbTargetY = target; }
+          sh.mbDual = propBool(t.props, 194); sh.mbRel = rel; sh.mbEmpty = propBool(t.props, 515);
+        }
+      } else if (t.id === 2917) {
+        const ux = propBool(t.props, 190), uy = propBool(t.props, 194);
+        if (ux) { easeTo("piX", f(180)); easeTo("piOffX", f(290)); easeTo("piRadius", f(512)); easeTo("piModX", f(179)); }
+        if (uy) { easeTo("piY", f(189)); easeTo("piOffY", f(291)); easeTo("piRadius", f(512)); easeTo("piModY", f(179)); }
+        if (ux || uy) { sh.piTarget = target; sh.piTargetOn = propBool(t.props, 188); sh.piRel = rel; }
+      } else if (t.id === 2910) {
         // key 188 sets x (key 180), key 190 sets y (key 189)
         if (propBool(t.props, 188)) ease2("chromX", f(180));
         if (propBool(t.props, 190)) ease2("chromY", f(189));
