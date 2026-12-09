@@ -1031,6 +1031,14 @@ function stepOne(
     }
     rt.resets.length = 0;
   }
+  if (rt?.camModes.length) {
+    // `updateCameraMode`'s fields, as a gamemode portal's keys 111-114 set them
+    for (const c of rt.camModes) {
+      player.freeMode = c.free;
+      if (c.edit) { player.camEasing = c.easing; player.camPadding = c.padding; }
+    }
+    rt.camModes.length = 0;
+  }
   if (rt?.gravityMods.length) {
     for (const g of rt.gravityMods) {
       if (g.p1) player.gravityMod = g.v;
