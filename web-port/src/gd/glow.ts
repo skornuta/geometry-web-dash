@@ -148,13 +148,18 @@ export function glowFrameFor(id: number): string | null {
 export const GLOW_IDS: ReadonlySet<number> = new Set(GLOW_STEMS.keys());
 
 /**
- * The **invisible objects** — `GameObject::customSetup` +5136 sets `[0x430]`
- * for exactly these four. `PlayLayer::updateVisibility` hands each of them to
- * `updateInvisibleBlock` every frame instead of drawing it at a fixed opacity:
- * they are nearly transparent around the player and fade in toward the screen
- * edges. See `gd/invisible.ts`.
+ * The **invisible objects** — the ids `GameObject::customSetup` flags
+ * invisible. Running the Windows 2.2081 routine (0x190e20) for every id sets
+ * the flag (obj+0x438 there) for these nineteen: the invisible spikes, blocks,
+ * slabs, slopes, blades and outlines. (The first hand reading of the arm64
+ * slice found only four of the switch's cases.) `PlayLayer::updateVisibility`
+ * hands each of them to `updateInvisibleBlock` every frame instead of drawing
+ * it at a fixed opacity: they are nearly transparent around the player and
+ * fade in toward the screen edges. See `gd/invisible.ts`.
  */
-export const INVISIBLE_IDS: ReadonlySet<number> = new Set([144, 145, 205, 459]);
+export const INVISIBLE_IDS: ReadonlySet<number> = new Set([
+  144, 145, 146, 147, 204, 205, 206, 459, 673, 674, 740, 741, 742, 1340, 1341, 1342, 1343, 1344, 1345,
+]);
 
 /** ids whose glow `PlayLayer::updateVisibility` tints instead of leaving white */
 export const TINTED_GLOW_IDS: ReadonlySet<number> = new Set([
