@@ -1,6 +1,7 @@
 // Builds the collision world for a level and answers overlap queries.
 // Bounding boxes are bucketed into vertical columns; rotated hazards retain
 // their oriented rectangle for the narrow-phase test.
+import { uiPlacement } from "../gd/uiObjects.ts";
 import "../gd/objectsExtra.ts";
 import type { Level } from "../gd/level.ts";
 import { OBJECT_DEFS, type ObjectKind } from "../gd/objects.ts";
@@ -230,8 +231,11 @@ export class CollisionWorld {
   ) {
     this.movable = movableGroups;
     const circles = circleVsCircle(level);
+    // UI objects (3613) leave the level's sections, so nothing collides with them
+    const ui = level.objects.some((o) => o.id === 3613) ? uiPlacement(level, 480, 320) : null;
     for (let objIndex = 0; objIndex < level.objects.length; objIndex++) {
       const o = level.objects[objIndex];
+      if (ui?.has(objIndex)) continue;
       const def = OBJECT_DEFS.get(o.id);
       if (!def) continue;
       const ikind: InteractiveKind | undefined =

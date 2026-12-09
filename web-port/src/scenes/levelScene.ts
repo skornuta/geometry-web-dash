@@ -1426,6 +1426,29 @@ export class LevelScene {
   }
 
   /** this run's sprites that can be in `[lo, hi]`, in draw order */
+  /**
+   * UI objects (trigger 3613) and where each sits on screen, by object index —
+   * see gd/uiObjects.ts. They skip the world passes and draw with
+   * `drawObjects(..., ui = true)` under a screen-space camera.
+   */
+  uiPos: Map<number, { x: number; y: number }> | null = null;
+  private uiRuns: number[][] | null = null;
+  private uiRunsFor: unknown = null;
+  /** a layer run's UI sprites, in draw order */
+  private uiRunItems(run: number): number[] {
+    if (!this.uiRuns || this.uiRunsFor !== this.uiPos) {
+      const runs = this.layerStarts.length ? this.layerStarts : [{ z: 0, index: 0 }];
+      this.uiRuns = runs.map(() => []);
+      let r = 0;
+      for (let i = 0; i < this.items.length; i++) {
+        while (r + 1 < runs.length && runs[r + 1].index <= i) r++;
+        if (this.uiPos?.has(this.items[i].obj)) this.uiRuns[r].push(i);
+      }
+      this.uiRunsFor = this.uiPos;
+    }
+    return this.uiRuns[run] ?? [];
+  }
+
   private runCandidates(run: number, lo: number, hi: number): number[] {
     const ix = this.xIndex![run];
     const stamp = ++this.stampNo;
@@ -1448,11 +1471,13 @@ export class LevelScene {
    * (`ShaderLayer`) takes a sub-range of them (see `shaderZRange`).
    */
   drawObjects(camX: number, viewW: number, playerX = camX, camY = 0, viewH = 320,
-    zLo = -Infinity, zHi = Infinity) {
+    zLo = -Infinity, zHi = Infinity, ui = false) {
     const r = this.renderer;
+    const uiPos = this.uiPos;
+    if (ui && !uiPos?.size) return;
     // gradient layers (2903) go in below the first layer run at or above
     // their own z; the rest after every object
-    const grads = this.rt ? this.gradientsToDraw(this.rt) : [];
+    const grads = this.rt && !ui ? this.gradientsToDraw(this.rt) : [];
     let gi = 0;
     // an earlier range call drew what lies below this one
     while (gi < grads.length && grads[gi].z < zLo) gi++;
@@ -1494,8 +1519,8 @@ export class LevelScene {
     if (runs[run].z < zLo || runs[run].z > zHi) continue;
     drawGradsBelow(runs[run].z);
     // a layer with particles but no objects of its own still goes in its place
-    pi = this.drawParticlesUpTo(runs[run].z - 1, pi);
-    const visible = this.runCandidates(run, left - X_MARGIN, right + X_MARGIN);
+    if (!ui) pi = this.drawParticlesUpTo(runs[run].z - 1, pi);
+    const visible = ui ? this.uiRunItems(run) : this.runCandidates(run, left - X_MARGIN, right + X_MARGIN);
     for (let pass = 0; pass < 2; pass++) {
     for (const ii of visible) {
       const it = this.items[ii];
@@ -1509,8 +1534,12 @@ export class LevelScene {
       }
       // Removed objects (including collected coins) no longer draw.
       if (this.destroyed?.has(it.obj)) continue;
+      // UI objects (3613) draw in their own pass, at their place on screen
+      const up = uiPos?.get(it.obj);
+      if (ui ? !up : !!up) continue;
       // group transform first: a moved sprite has to be culled where it is now
       let dx = 0, dy = 0, alpha = 1;
+      if (up) { const uo = this.objAt(it.obj); if (uo) { dx = up.x - uo.x; dy = up.y - uo.y; } }
       let rot = 0, cx = 0, cy = 0, lockRot = false;
       let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true;
       if (rt && it.groups.length) {
@@ -1621,7 +1650,7 @@ export class LevelScene {
       let tintK = 0, tintCh = 0;
       const o = this.objAt(it.obj);
       // invisible blocks fade through their own rule (`updateInvisibleBlock`)
-      if (o && it.invisibleHW === undefined) {
+      if (o && it.invisibleHW === undefined && !ui) {
         const ox = o.x + dx;
         const fade = edgeFade(ox, left, right);
         const eff = enterFor(propInt(o.props, 343, 0), fade.right);
@@ -1764,9 +1793,9 @@ export class LevelScene {
         col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY);
     }
     }
-    pi = this.drawParticlesUpTo(runs[run].z, pi);
+    if (!ui) pi = this.drawParticlesUpTo(runs[run].z, pi);
     }
-    this.drawParticlesUpTo(zHi, pi);
+    if (!ui) this.drawParticlesUpTo(zHi, pi);
     drawGradsBelow(zHi);
     this.drawCounters(left, right);
   }

@@ -1,5 +1,6 @@
 // M3 + M4: playable level — all 8 gamemodes, portals/orbs/pads, collision,
 // death/retry and a progress bar.
+import { uiPlacement } from "../gd/uiObjects.ts";
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
@@ -196,6 +197,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   interface GravLine { x: number; y: number; sx: number; sy: number; a: number }
   const gravFx: { t: number; flip: boolean; lines: GravLine[] }[] = [];
   let lastFlipped: boolean | null = null;
+  // UI objects (trigger 3613), placed for the current screen size
+  const hasUiTrigger = scene.level.objects.some((o) => o.id === 3613);
+  let uiFor = { w: 0, h: 0 };
   const newGravLines = (w: number): GravLine[] => {
     const lines: GravLine[] = [];
     const step = (w - 60) / 22;
@@ -2270,6 +2274,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         0.32, 1, 1, 1, 0.85, 0);
     }
 
+    // UI objects (trigger 3613): pinned to the screen, in shader layer 14
+    if (hasUiTrigger) {
+      if (uiFor.w !== viewW || uiFor.h !== viewH) {
+        scene.uiPos = uiPlacement(scene.level, viewW, viewH);
+        uiFor = { w: viewW, h: viewH };
+      }
+      if (scene.uiPos?.size) {
+        layerOpen(14);
+        renderer.camera = { x: viewW / 2, y: viewH / 2, scale };
+        scene.drawObjects(viewW / 2, viewW, viewW / 2, viewH / 2, viewH, -Infinity, Infinity, true);
+      }
+    }
     // a range reaching past the ground (14 UI, 15 the top) ends here, under the HUD
     if (postOpen) { applyShader(); postOpen = false; }
     // UI stays fixed on screen even while the world camera shakes.
