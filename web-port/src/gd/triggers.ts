@@ -95,6 +95,12 @@ export interface Trigger {
    */
   moveTo?: GroupPoint[];
   moveFrom?: GroupPoint[];
+  /**
+   * A Follow trigger's (1347) leader: the followed group's parent object (key
+   * 274), or its only object. `processFollowActions` (win 0x230580) follows
+   * nothing when the group has several objects and no parent.
+   */
+  followLeader?: GroupPoint;
   /** a Follow Player Y trigger's (1814) target members: the first is where the group is measured from */
   followYOf?: GroupPoint[];
   /** an Animate Keyframe trigger's (3033) animations, resolved at build time */
@@ -389,7 +395,7 @@ type Tween = Eased & (
   }
   | { kind: "alpha"; group: number; from: number; to: number; t: number; dur: number }
   /** Follow (1347): `group` takes `modX`/`modY` of whatever `follow` moves by while it runs */
-  | { kind: "follow"; group: number; follow: number; modX: number; modY: number; lastDx: number; lastDy: number; t: number; dur: number }
+  | { kind: "follow"; group: number; leader: GroupPoint; modX: number; modY: number; lastDx: number; lastDy: number; t: number; dur: number }
   /**
    * Follow Player Y (1814), `GJBaseGameLayer::processPlayerFollowActions`
    * (win 0x22ded0): each step the target closes `min(1, 60·dt·speed)` of its
@@ -677,6 +683,19 @@ export interface TriggerRuntime {
    * distance / length, past a deadzone, flipped when inbound). `t0` is when it
    * started; it eases in over `dur`.
    */
+  /**
+   * Timers (Time trigger 3614): the value runs at `mod` per second while
+   * active; reaching `target` with `stop` set halts it and spawns `group`.
+   */
+  timers: Map<number, { t: number; active: boolean; mod: number; target: number; stop: boolean; group: number; ignoreWarp: boolean }>;
+  /** Time Event triggers (3615) armed: spawn `group` when timer `id` crosses `at` */
+  timeEvents: { src: number; id: number; at: number; group: number; multi: boolean; done: boolean }[];
+  /** the points an Item Edit can write (target type 3) */
+  points: number;
+  /** the game's `rand()` state (MSVC LCG), for the random triggers */
+  rng: number;
+  /** Sequence triggers' (3607) progress by trigger index: last fire time and position */
+  seq: Map<number, { last: number; idx: number }>;
   /** Area Move / Rotate / Scale / Fade effects in force; the scene applies them per object */
   areaFx: AreaFx[];
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
@@ -826,7 +845,7 @@ const UNIMPLEMENTED = new Set([
 const TRIGGER_IDS = new Set<number>([
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
-  899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1520, 1612, 1613,
+  899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
   1585, 1611, 1616, 1811, 1812, 1815, 1817, 3620, 1913, 1914, 1916, 1935, 2015, 2067, 2903, 2904, 2910, 2911, 2905, 2907, 2913, 2914, 2916, 2919, 2920, 2921, 2922, 2923, 2900, 2899, 2999, 3029, 2062, 3006, 3007, 3008, 3009, 3024, 3033, 3608, 3010, 3600,
   ...UNIMPLEMENTED,
 ]);
@@ -927,6 +946,90 @@ function groupCentre(level: Level, group: number): { x: number; y: number } | nu
 }
 
 /** every trigger in the level, sorted by x so firing is a single moving index */
+/** `GJBaseGameLayer::getItemValue` (win 0x2341c0): 1 item, 2 timer, 3 points, 4 level time, 5 attempts */
+function itemValue(rt: TriggerRuntime, type: number, id: number): number {
+  switch (type) {
+    case 1: return itemCount(rt, id);
+    case 2: return rt.timers.get(id)?.t ?? 0;
+    case 3: return rt.points;
+    case 4: return rt.time;
+    default: return 0;
+  }
+}
+
+function itemRound(v: number, mode: number): number {
+  return mode === 1 ? Math.round(v) : mode === 2 ? Math.floor(v) : mode === 3 ? Math.ceil(v) : v;
+}
+function itemSign(v: number, mode: number): number {
+  return mode === 1 ? Math.abs(v) : mode === 2 ? -Math.abs(v) : v;
+}
+
+/** advance the timers by one step and fire what they cross */
+function stepTimers(rt: TriggerRuntime, dt: number) {
+  if (!rt.timers.size) return;
+  for (const [id, tm] of rt.timers) {
+    if (!tm.active) continue;
+    const from = tm.t;
+    let to = from + dt * tm.mod * (tm.ignoreWarp && rt.timeWarp > 0 ? 1 / rt.timeWarp : 1);
+    const crossed = (at: number) => (from < at && to >= at) || (from > at && to <= at);
+    if (tm.stop && crossed(tm.target)) {
+      to = tm.target;
+      tm.active = false;
+      if (tm.group > 0) rt.pending.push({ at: rt.time, group: tm.group });
+    }
+    tm.t = to;
+    for (const e of rt.timeEvents) {
+      if (e.id !== id || e.done || !((from < e.at && to >= e.at) || (from > e.at && to <= e.at))) continue;
+      if (!e.multi) e.done = true;
+      if (e.group > 0) rt.pending.push({ at: rt.time, group: e.group });
+    }
+  }
+}
+
+/** the game's `rand() / 32767`: 0..1 */
+function rand01(rt: TriggerRuntime): number {
+  rt.rng = (Math.imul(rt.rng, 214013) + 2531011) | 0;
+  return ((rt.rng >>> 16) & 0x7fff) / 32767;
+}
+
+/** a "group.count.group.count" list (keys 152 and 435) */
+function chanceList(raw: string | undefined): { group: number; n: number }[] {
+  const v = (raw ?? "").split(".").map((x) => parseInt(x, 10));
+  const out: { group: number; n: number }[] = [];
+  for (let i = 0; i + 1 < v.length; i += 2) if (!isNaN(v[i]) && !isNaN(v[i + 1])) out.push({ group: v[i], n: v[i + 1] });
+  return out;
+}
+
+/** the first entry whose running total reaches `at` (0 = none) */
+function chancePick(list: { group: number; n: number }[], at: number): number {
+  let sum = 0;
+  for (const e of list) { sum += e.n; if (sum >= at) return e.group; }
+  return 0;
+}
+
+function followLeader(level: Level, group: number): GroupPoint | undefined {
+  if (!(group > 0)) return undefined;
+  const members = level.objects.filter((o) => parseGroups(o).includes(group));
+  const parent = members.find((o) => (o.props.get(274) ?? "").split(".").includes(String(group)));
+  const o = parent ?? (members.length === 1 ? members[0] : undefined);
+  return o && { x: o.x, y: o.y, groups: parseGroups(o) };
+}
+
+/** where a placed point is now: scaled and turned about its groups' centres, then moved */
+function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
+  let x = p.x, y = p.y, dx = 0, dy = 0;
+  for (const g of p.groups) {
+    const s = groupState(rt, g);
+    dx += s.dx; dy += s.dy;
+    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) { x = s.scx + (x - s.scx) * s.sx; y = s.scy + (y - s.scy) * s.sy; }
+    if (s.rot) {
+      const ca = Math.cos(s.rot), sa = Math.sin(s.rot), px = x - s.cx, py = y - s.cy;
+      x = s.cx + px * ca - py * sa; y = s.cy + px * sa + py * ca;
+    }
+  }
+  return { x: x + dx, y: y + dy };
+}
+
 export function buildTriggers(level: Level): Trigger[] {
   const out: Trigger[] = [];
   const centres = new Map<number, { x: number; y: number } | null>();
@@ -967,6 +1070,7 @@ export function buildTriggers(level: Level): Trigger[] {
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
       centre, moveTo, moveFrom,
+      followLeader: o.id === 1347 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
       followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
       keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
     });
@@ -1053,7 +1157,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Math.random() * 0x7fffffff) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
@@ -1093,6 +1197,10 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.particleSpawns = [];
   rt.areaTints = [];
   rt.areaFx = [];
+  rt.seq.clear();
+  rt.timers.clear();
+  rt.timeEvents = [];
+  rt.points = 0;
   rt.time = 0;
   rt.shake.strength = 0;
   rt.shake.remaining = 0;
@@ -1160,6 +1268,11 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.particleSpawns = [];
   rt.areaTints = snap.areaTints.map((a) => ({ ...a }));
   rt.areaFx = snap.areaFx.slice();
+  rt.rng = snap.rng;
+  rt.timers = new Map([...snap.timers].map(([k, v]) => [k, { ...v }]));
+  rt.timeEvents = snap.timeEvents.map((e) => ({ ...e }));
+  rt.points = snap.points;
+  rt.seq = new Map([...snap.seq].map(([k, v]) => [k, { ...v }]));
   rt.time = snap.time;
   rt.shake.strength = snap.shake.strength;
   rt.shake.remaining = snap.shake.remaining;
@@ -1193,7 +1306,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -1878,6 +1991,91 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   }
 
   switch (t.id) {
+    case 3619: { // Item Edit: `activateItemEditTrigger` (win 0x234250)
+      const p = t.props;
+      let mode1 = propInt(p, 476, 0), id1 = propInt(p, 80, 0);
+      const mode2 = propInt(p, 477, 0), id2 = propInt(p, 95, 0);
+      const target = propInt(p, P.TARGET_GROUP_ID, 0), targetMode = Math.max(1, propInt(p, 478, 0));
+      if (target <= 0 && targetMode !== 3) return;
+      const usable = (mode: number, id: number) => mode !== 0 && (id > 0 || mode === 3 || mode === 4);
+      let has1 = usable(mode1, id1), has2 = usable(mode2, id2);
+      if (!has1 && has2) { mode1 = mode2; id1 = id2; has1 = true; has2 = false; }
+      let v = itemValue(rt, mode1, id1);
+      if (has2) v = applyItemOp(v, itemValue(rt, mode2, id2), Math.max(1, propInt(p, 481, 0)));
+      const mod = roundThousandth(propFloat(p, 479, 0));
+      // the modifier can only multiply or divide (the operator is raised to 3)
+      let res = has1 ? applyItemOp(v, mod, Math.max(3, propInt(p, 482, 0))) : mod;
+      res = itemSign(itemRound(res, propInt(p, 485, 0)), propInt(p, 578, 0));
+      const op = propInt(p, 480, 0);
+      if (op !== 0) res = applyItemOp(itemValue(rt, targetMode, target), res, op);
+      res = itemSign(itemRound(res, propInt(p, 486, 0)), propInt(p, 579, 0));
+      if (targetMode === 1) setItemCount(rt, target, Math.trunc(res));
+      else if (targetMode === 2) { const tm = rt.timers.get(target); if (tm) tm.t = res; else rt.timers.set(target, { t: res, active: false, mod: 1, target: 0, stop: false, group: 0, ignoreWarp: false }); }
+      else if (targetMode === 3) rt.points = Math.trunc(res);
+      return;
+    }
+    // APPROXIMATION for the three time triggers: the keys are the game's own
+    // (`TimerTriggerGameObject`), the timer's stepping is not yet read from the binary
+    case 3614: { // time: start a timer (80 id, 467 start, 473 target, 474 stop there, 470 rate, 471 paused, 468 don't override)
+      const id = propInt(t.props, 80, 0);
+      if (rt.timers.has(id) && propBool(t.props, 468)) return;
+      rt.timers.set(id, {
+        t: propFloat(t.props, 467, 0), active: !propBool(t.props, 471), mod: t.props.has(470) ? propFloat(t.props, 470, 1) : 1,
+        target: propFloat(t.props, 473, 0), stop: propBool(t.props, 474), group: propInt(t.props, P.TARGET_GROUP_ID, 0),
+        ignoreWarp: propBool(t.props, 469),
+      });
+      return;
+    }
+    case 3615: { // time event: spawn 51 when timer 80 reaches 473 (475 = every time)
+      rt.timeEvents = rt.timeEvents.filter((e) => e.src !== t.index);
+      rt.timeEvents.push({ src: t.index, id: propInt(t.props, 80, 0), at: propFloat(t.props, 473, 0),
+        group: propInt(t.props, P.TARGET_GROUP_ID, 0), multi: propBool(t.props, 475), done: false });
+      return;
+    }
+    case 3617: { // time control: 472 = 0 starts timer 80, 1 stops it
+      const tm = rt.timers.get(propInt(t.props, 80, 0));
+      if (tm) tm.active = propInt(t.props, 472, 0) === 0;
+      return;
+    }
+    case 1912: case 2068: case 3607: { // random, advanced random, sequence: each spawns one group
+      let group = 0;
+      if (t.id === 1912) {
+        // `EffectGameObject::triggerObject` +0x12f5: key 10 is the chance (%) of group 51, else group 71
+        group = propFloat(t.props, P.DURATION, 0) >= rand01(rt) * 100
+          ? propInt(t.props, P.TARGET_GROUP_ID, 0) : propInt(t.props, P.SECONDARY_GROUP_ID, 0);
+      } else if (t.id === 2068) {
+        // `RandTriggerGameObject::triggerObject` (win 0x4b41e0): a weighted pick from key 152
+        const list = chanceList(t.props.get(152));
+        group = chancePick(list, Math.round(rand01(rt) * list.reduce((a, e) => a + e.n, 0)));
+      } else {
+        // `SequenceTriggerGameObject::triggerObject` (win 0x4b4870): key 435 is
+        // the sequence, 437 the least time between steps, 438/439 the reset
+        // time and mode (0 full, else one step back per reset time), 436 what
+        // happens past the end (0 stop, 1 loop, 2 stay on the last)
+        const list = chanceList(t.props.get(435));
+        const total = list.reduce((a, e) => a + e.n, 0);
+        let st = rt.seq.get(t.index);
+        if (!st) rt.seq.set(t.index, st = { last: -1, idx: 0 });
+        const since = rt.time - st.last;
+        const minInt = propFloat(t.props, 437, 0), reset = propFloat(t.props, 438, 0);
+        if (minInt > 0 && st.last >= 0 && minInt > since) return;
+        let idx = st.idx;
+        if (idx > 0 && reset > 0 && st.last >= 0 && since > reset) {
+          idx = propInt(t.props, 439, 0) === 0 ? 0 : Math.max(0, Math.trunc(idx - Math.floor(since / reset)));
+        }
+        st.last = rt.time;
+        idx++;
+        if (idx > total) {
+          const mode = propInt(t.props, 436, 0);
+          if (mode === 0) return;
+          idx = mode === 1 ? 1 : mode === 2 ? total : idx;
+        }
+        st.idx = idx;
+        group = chancePick(list, idx);
+      }
+      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
     case 1814: { // follow player Y (`EffectGameObject` keys 90 speed, 91 delay, 92 offset, 105 max speed)
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0 || !t.followYOf) return;
@@ -1891,18 +2089,16 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       });
       return;
     }
-    case 1347: { // follow
-      // APPROXIMATION: the keys are the documented ones (51 target, 71 the
-      // group followed, 72/73 the x/y share, 10 how long); the game's own
-      // routine has not been read. The follower lags the leader by one step.
+    case 1347: { // follow (keys 51 target, 71 the group followed, 72/73 the x/y share, 10 how long)
+      // `processFollowActions` (win 0x230580): every step the targets move by
+      // the modifiers times however far the leader object itself moved
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
-      const follow = propInt(t.props, 71, -1);
-      if (group < 0 || follow < 0 || group === follow) return;
-      const f = groupState(rt, follow);
+      if (group < 0 || !t.followLeader) return;
+      const at = pointNow(t.followLeader, rt);
       groupState(rt, group);
       rt.tweens.push({
-        kind: "follow", group, follow, modX: propFloat(t.props, 72, 0), modY: propFloat(t.props, 73, 0),
-        lastDx: f.dx, lastDy: f.dy, t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
+        kind: "follow", group, leader: t.followLeader, modX: propFloat(t.props, 72, 0), modY: propFloat(t.props, 73, 0),
+        lastDx: at.x, lastDy: at.y, t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
       });
       return;
     }
@@ -2419,6 +2615,7 @@ export function updateTriggers(
   teleported = false,
 ) {
   rt.time += dt;
+  stepTimers(rt, dt);
   // the chromatic glitch's own clock (`preChromaticGlitchShader` m1 0x34ff24, kept under 1000)
   if (rt.shader.cgOn && rt.shader.cgSpeed !== 0) rt.shader.cgTime = (rt.shader.cgTime + dt * rt.shader.cgSpeed) % 1000;
   // the shock line's clock (`preShockLineShader` m1 0x34f3b8)
@@ -2530,11 +2727,11 @@ export function updateTriggers(
       w.lastX = playerX;
       w.lastY = playerY;
     } else if (w.kind === "follow") {
-      const f = groupState(rt, w.follow), s = groupState(rt, w.group);
-      s.dx += w.modX * (f.dx - w.lastDx);
-      s.dy += w.modY * (f.dy - w.lastDy);
-      w.lastDx = f.dx;
-      w.lastDy = f.dy;
+      const at = pointNow(w.leader, rt), s = groupState(rt, w.group);
+      s.dx += w.modX * (at.x - w.lastDx);
+      s.dy += w.modY * (at.y - w.lastDy);
+      w.lastDx = at.x;
+      w.lastDy = at.y;
     } else if (w.kind === "followY") {
       // the game reads the delayed y out of a 200-entry ring of the player's
       // past positions, `delay / 0.01` entries back; here the ring is one entry a step
