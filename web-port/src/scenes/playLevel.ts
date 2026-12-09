@@ -589,7 +589,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const songOffset = headerFloat(scene.level, "kA13", 0);
   // Dynamic Level Height (kA37): the camera's height cap follows the level
   setLevelHeightCap(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader)
-    ? Math.max(...scene.level.objects.map((o) => o.y)) + GD_Y_OFFSET + VIEW_H : 1140);
+    ? scene.level.objects.reduce((m, o) => Math.max(m, o.y), -Infinity) + GD_Y_OFFSET + VIEW_H : 1140);
   let musicStarted = false;
   const startMusic = () => {
     if (!music) return;

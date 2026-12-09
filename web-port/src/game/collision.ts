@@ -392,7 +392,7 @@ export class CollisionWorld {
     const out: Collider[] = [];
     for (let i = from; i <= to; i++) {
       const bucket = this.columns.get(i);
-      if (bucket) out.push(...bucket);
+      if (bucket) for (const b of bucket) out.push(b);
     }
     for (const c of this.dynamic) {
       const t = placeInGroups(c.x, c.y, c.groups, rt);
@@ -431,7 +431,7 @@ export class CollisionWorld {
     const out: Interactive[] = [];
     for (let i = from; i <= to; i++) {
       const bucket = this.icolumns.get(i);
-      if (bucket) out.push(...bucket);
+      if (bucket) for (const b of bucket) out.push(b);
     }
     for (const it of this.idynamic) {
       const t = placeInGroups(it.x, it.y, it.groups!, rt);
