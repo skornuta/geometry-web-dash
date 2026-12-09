@@ -1427,7 +1427,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // 75 / zoom world units. APPROXIMATION (FIDELITY A-list): the off-axis
     // follow in turned play is still the port's own.
     const leadZoom = sim.triggers?.rt?.zoom ?? 1;
-    const lead = CAMERA_LEAD / (leadZoom > 0 ? leadZoom : 1);
+    // a Gameplay Offset trigger (2901) replaces the 75 on either axis and can
+    // switch the division by zoom off
+    const gOff = sim.triggers?.rt?.gameplayOffset;
+    const leadBase = gOff ? (player.sideways ? gOff.y : gOff.x) : CAMERA_LEAD;
+    const lead = gOff && (player.sideways ? gOff.fy : gOff.fx) ? leadBase : leadBase / (leadZoom > 0 ? leadZoom : 1);
     const turned = player.sideways || player.reversed;
     const travel = turned ? toWorld(player, 1, 0) : null;
     // Sideways play (native Dash steps 5100–5800, gd-ui-capture `vseek` with

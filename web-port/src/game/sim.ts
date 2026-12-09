@@ -37,7 +37,7 @@ import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type Wor
 import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
-  pairKey, pairA, pairB, addItemCount,
+  pairKey, pairA, pairB, addItemCount, PLAYER1_BLOCK, PLAYER2_BLOCK,
   handleBlockCollision, activateCustomRing, groupAnchor,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
@@ -687,7 +687,7 @@ function die(s: SimState, reason: string, id: number) {
  */
 function stepCollisionBlocks(s: SimState) {
   const t = s.triggers;
-  if (!t || !t.blocks.length || !t.rt.collisions.length) return;
+  if (!t || !t.blocks.length || (!t.rt.collisions.length && !t.rt.wantPairs)) return;
   const rt = t.rt;
   const now = new Set<number>();
   const live = t.blocks.map((b) => {
@@ -701,6 +701,14 @@ function stepCollisionBlocks(s: SimState) {
     }
     return { b, x: b.x + dx, y: b.y + dy, hidden };
   });
+  // the players are blocks too, ids 10000 and 10001 (collision triggers'
+  // "P1" / "P2"), each with its own hitbox
+  const asBlock = (p: PlayerState, block: number) => {
+    const h = HALF0 * (p.mini ? MINI_SCALE : 1);
+    live.push({ b: { block, x: p.x, y: p.y, hw: h, hh: h, dynamic: false, groups: [] }, x: p.x, y: p.y, hidden: false });
+  };
+  asBlock(s.player, PLAYER1_BLOCK);
+  if (s.dual) asBlock(s.dual.player, PLAYER2_BLOCK);
   for (let i = 0; i < live.length; i++) {
     for (let j = i + 1; j < live.length; j++) {
       const A = live[i], B = live[j];

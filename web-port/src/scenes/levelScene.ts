@@ -92,9 +92,10 @@ const LEGACY_OBJECT_COLOR: Record<number, number> = { 1: 1005, 2: 1006, 5: 1007 
  */
 export function bgTileStart(
   camX: number, camY: number, left: number, bottom: number, t: number,
+  shift?: { x: number; y: number },
 ): { x0: number; y0: number } {
-  const originX = camX * (1 - BG_PARALLAX);
-  const originY = (camY - DEFAULT_CAMERA_Y_CENTER) * (1 - BG_PARALLAX);
+  const originX = shift ? camX - shift.x : camX * (1 - BG_PARALLAX);
+  const originY = shift ? camY - DEFAULT_CAMERA_Y_CENTER - shift.y : (camY - DEFAULT_CAMERA_Y_CENTER) * (1 - BG_PARALLAX);
   return {
     x0: left - (((left - originX) % t) + t) % t,
     y0: bottom - (((bottom - originY) % t) + t) % t,
@@ -1151,6 +1152,26 @@ export class LevelScene {
     this.curSX = this.curSY = 1;
   }
 
+  /**
+   * How far the BG / MG art has scrolled once a speed trigger (3606 / 3612)
+   * has changed its rate. `updateCameraBGArt` (win 0x23e450) adds the camera's
+   * movement times the rate each frame, so a new rate bends the scroll from
+   * where it is instead of jumping; until a trigger fires the art keeps the
+   * closed form (camera × default rate) and this returns null.
+   */
+  private bgScroll = { on: false, x: 0, y: 0, lastX: 0, lastY: 0 };
+  private mgScroll = { on: false, x: 0, y: 0, lastX: 0, lastY: 0 };
+  private artShift(
+    st: { on: boolean; x: number; y: number; lastX: number; lastY: number },
+    speed: [number, number] | null, camX: number, camY: number, defX: number, defY: number,
+  ): { x: number; y: number } | null {
+    if (!speed) { st.on = false; return null; }
+    if (!st.on) { st.on = true; st.x = camX * defX; st.y = camY * defY; }
+    else { st.x += (camX - st.lastX) * speed[0]; st.y += (camY - st.lastY) * speed[1]; }
+    st.lastX = camX; st.lastY = camY;
+    return st;
+  }
+
   drawBackground(camX: number, camY: number, viewW: number, viewH = VIEW_H) {
     const r = this.renderer;
     this.rgbaCache.clear(); // the frame's first draw: see `liveRgba`
@@ -1158,7 +1179,8 @@ export class LevelScene {
     const t = bgTex.frame.w * HD;
     const left = camX - viewW / 2, right = camX + viewW / 2;
     const top = camY + viewH / 2, bottom = camY - viewH / 2;
-    const { x0, y0 } = bgTileStart(camX, camY, left, bottom, t);
+    const bgShift = this.artShift(this.bgScroll, this.rt?.bgSpeed ?? null, camX, camY - DEFAULT_CAMERA_Y_CENTER, BG_PARALLAX, BG_PARALLAX);
+    const { x0, y0 } = bgTileStart(camX, camY, left, bottom, t, bgShift ?? undefined);
     for (let x = x0; x < right + t; x += t) {
       for (let y = y0; y < top + t; y += t) {
         // (never additive, like the ground — see `drawGround`)
@@ -1187,14 +1209,15 @@ export class LevelScene {
     const off = this.rt?.mgOffsetY ?? 0;
     const bottom = camY - viewH / 2;
     // the native camera's bottom is the port's plus the 90-unit floor offset
-    const screenY = (base + off) * (0.5 + 0.5 * zoom) - 0.5 * (bottom + GD_Y_OFFSET);
+    const mgShift = this.artShift(this.mgScroll, this.rt?.mgSpeed ?? null, camX, bottom + GD_Y_OFFSET, 0.3, 0.5);
+    const screenY = (base + off) * (0.5 + 0.5 * zoom) - (mgShift ? mgShift.y : 0.5 * (bottom + GD_Y_OFFSET));
     const y0 = bottom + screenY / zoom;
     const left = camX - viewW / 2, right = camX + viewW / 2;
     const r = this.renderer;
     this.mgTex.forEach((tex, i) => {
       if (!tex) return;
       const w = (tex.frame.w * HD * scale) / zoom, h = (tex.frame.h * HD * scale) / zoom;
-      const originX = camX * (1 - 0.3);
+      const originX = mgShift ? camX - mgShift.x : camX * (1 - 0.3);
       const x0 = left - (((left - originX) % w) + w) % w;
       const c = this.liveRgba(i === 0 ? 1013 : 1014, WHITE);
       for (let x = x0; x < right + w; x += w) {

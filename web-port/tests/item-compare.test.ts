@@ -12,22 +12,25 @@ import assert from "node:assert/strict";
 import { parseLevelString } from "../src/gd/level.ts";
 import { buildTriggers, createRuntime, groupState, setItemCount, updateTriggers } from "../src/gd/triggers.ts";
 
-/** one compare trigger at x 100; the player passes it; returns which group the outcome toggled off */
+/** one compare trigger at x 100; the player passes it; returns which group the outcome spawned */
 function outcome(count: number, relation: number, constant: number, tolerance: number): "true" | "false" | "none" {
   const level = parseLevelString(
     "kS38,|;" +
-    `1,3620,2,100,3,0,51,534,71,999,80,1,476,1,479,1,480,3,482,${relation},483,${constant},484,${tolerance};`,
+    `1,3620,2,100,3,0,51,534,71,999,80,1,476,1,479,1,480,3,482,${relation},483,${constant},484,${tolerance};` +
+    // the outcome is a spawn (`spawnGroup`): each group holds a toggle-off of itself to show it
+    "1,1049,2,0,3,0,57,534,62,1,51,534;1,1049,2,0,3,30,57,999,62,1,51,999;",
   );
   const list = buildTriggers(level);
   const rt = createRuntime(level);
   setItemCount(rt, 1, count);
   updateTriggers(rt, list, 200, 1 / 240, 0);
+  updateTriggers(rt, list, 201, 1 / 240, 0);
   const t = !groupState(rt, 534).enabled, f = !groupState(rt, 999).enabled;
   assert.ok(!(t && f), "one outcome only");
   return t ? "true" : f ? "false" : "none";
 }
 
-test("Item Compare on level 22's 3620 (count >= 6 with 483 = 6, 484 absent): TrueID 534 toggled off", () => {
+test("Item Compare on level 22's 3620 (count >= 6 with 483 = 6, 484 absent): TrueID 534 spawned", () => {
   // relation 2 (>=), constant 6, tolerance 0: the counts 0..8 the emulator gives
   const want = [false, false, false, false, false, false, true, true, true];
   for (let c = 0; c < want.length; c++) {

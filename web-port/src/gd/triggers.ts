@@ -788,12 +788,22 @@ export interface TriggerRuntime {
   groupPulseIndex: Map<number, Pulse[]>;
   /** item counters (`GJEffectManager::countForItem` / `updateCountForItem`) */
   items: Map<number, number>;
+  /** items and timers a Persistent Item trigger (3641) keeps across attempts */
+  persistItems: Set<number>;
+  persistTimers: Set<number>;
   /** count triggers (1611) that have been armed */
   counters: CountListener[];
   /** collision triggers (1815) that have been armed */
   collisions: CollisionListener[];
   /** collision-block pairs overlapping as of the last check, keyed by `pairKey` */
   collidingPairs: Set<number>;
+  /** the level has an Instant Collision trigger (3609): keep the pairs current without listeners */
+  wantPairs: boolean;
+  /** BG / MG scroll rates set by 3606 / 3612 (null: the defaults, never changed) */
+  bgSpeed: [number, number] | null;
+  mgSpeed: [number, number] | null;
+  /** Gameplay Offset (2901): the camera's lead and its no-zoom flags (null: 75, 75) */
+  gameplayOffset: { x: number; y: number; fx: boolean; fy: boolean } | null;
   /** groups the on-death triggers (1812) armed so far will fire */
   onDeath: { group: number; activate: boolean }[];
   /** touch triggers (key 11) already fired, by index into the trigger list */
@@ -847,7 +857,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1917, 2066,
+  1917, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -867,6 +877,8 @@ export function isTrigger(id: number): boolean {
  * could share a key and one of them would never fire. 21 bits each keeps the
  * key an exact double (2^42) for any id the editor can produce.
  */
+/** the players' ids as collision blocks (`0x2710`, `0x2711`) */
+export const PLAYER1_BLOCK = 10000, PLAYER2_BLOCK = 10001;
 const PAIR_SHIFT = 2 ** 21;
 export function pairKey(a: number, b: number): number {
   const lo = Math.min(a, b), hi = Math.max(a, b);
@@ -1179,7 +1191,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
-    items: new Map(), counters: [], collisions: [], collidingPairs: new Set(),
+    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
   resetRuntime(rt, level);
@@ -1218,7 +1230,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.areaTints = [];
   rt.areaFx = [];
   rt.seq.clear();
-  rt.timers.clear();
+  for (const k of [...rt.timers.keys()]) if (!rt.persistTimers.has(k)) rt.timers.delete(k);
   rt.timeEvents = [];
   rt.points = 0;
   rt.time = 0;
@@ -1227,9 +1239,11 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.pulses.length = 0;
   rt.pulseIndex.clear();
   rt.groupPulseIndex.clear();
-  rt.items.clear();
+  for (const k of [...rt.items.keys()]) if (!rt.persistItems.has(k)) rt.items.delete(k);
   rt.counters.length = 0;
   rt.collisions.length = 0;
+  rt.bgSpeed = rt.mgSpeed = null;
+  rt.gameplayOffset = null;
   rt.collidingPairs.clear();
   rt.onDeath.length = 0;
   rt.touched.clear();
@@ -1291,6 +1305,8 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.areaFx = snap.areaFx.slice();
   rt.rng = snap.rng;
   rt.timers = new Map([...snap.timers].map(([k, v]) => [k, { ...v }]));
+  rt.persistItems = new Set(snap.persistItems);
+  rt.persistTimers = new Set(snap.persistTimers);
   rt.timeEvents = snap.timeEvents.map((e) => ({ ...e }));
   rt.points = snap.points;
   rt.seq = new Map([...snap.seq].map(([k, v]) => [k, { ...v }]));
@@ -1309,6 +1325,9 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   for (const c of snap.collisions) rt.collisions.push({ ...c });
   rt.collidingPairs.clear();
   for (const k of snap.collidingPairs) rt.collidingPairs.add(k);
+  rt.bgSpeed = snap.bgSpeed && [...snap.bgSpeed];
+  rt.mgSpeed = snap.mgSpeed && [...snap.mgSpeed];
+  rt.gameplayOffset = snap.gameplayOffset && { ...snap.gameplayOffset };
   rt.onDeath.length = 0;
   for (const d of snap.onDeath) rt.onDeath.push({ ...d });
   rt.touched.clear();
@@ -1340,10 +1359,10 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     pulses: rt.pulses.map((p) => ({ ...p })),
     pulseIndex: new Map(),
     groupPulseIndex: new Map(),
-    items: new Map(rt.items),
+    items: new Map(rt.items), persistItems: new Set(rt.persistItems), persistTimers: new Set(rt.persistTimers),
     counters: rt.counters.map((c) => ({ ...c })),
     collisions: rt.collisions.map((c) => ({ ...c })),
-    collidingPairs: new Set(rt.collidingPairs),
+    collidingPairs: new Set(rt.collidingPairs), wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
@@ -1880,29 +1899,53 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (hit) toggleGroupTriggered(rt, group, propBool(t.props, P.ACTIVATE_GROUP));
       return;
     }
-    case 3620: { // Item Compare: `activateItemCompareTrigger` (m1 0x11f16c), keys from customObjectSetup (m1 0x199df4)
-      // Decoded for the one-item case (item 2 absent, key 477 = 0; item 1 in count mode,
-      // key 476 <= 1). Other shapes are not decoded yet and stay inert.
-      if (propInt(t.props, 477, 0) !== 0 || propInt(t.props, 476, 0) > 1) return;
-      // key 480 < 1 is read as multiply (the binary clamps the operator to 3)
-      const op = propInt(t.props, 480, 0) < 1 ? 3 : propInt(t.props, 480, 0);
-      if (op > 4) return;
-      const mod1 = roundThousandth(propFloat(t.props, 479, 0));
-      const constant = roundThousandth(propFloat(t.props, 483, 0));
-      const tol = roundThousandth(propFloat(t.props, 484, 0));
-      const count = itemCount(rt, propInt(t.props, 80, 0));
-      const a = applyItemOp(count, mod1, op);
+    case 3620: {
+      // **Item Compare** (`activateItemCompareTrigger`, win 0x234630; keys from
+      // `customObjectSetup`): A = round/sign(item 1 [480] mod 1), B the same of
+      // item 2 [481] mod 2 — or mod 2 alone when there is no second item (mode
+      // 477 = 0, or a counter/timer mode without an id) — compared by 482
+      // within the tolerance 484, then **spawn** group 51 if true, else 71
+      // (`spawnGroup`, the delegate's second slot, with the caller's remaps).
+      // Modes: 1 counter, 2 timer, 3 points, 4 time (the last two need no id);
+      // an absent mode 1 reads as a counter, an absent operator as multiply.
+      const thousandth = (k: number) => roundThousandth(propFloat(t.props, k, 0));
+      const operator = (k: number) => { const v = propInt(t.props, k, 0); return v < 1 ? 3 : v; };
+      const mode1 = Math.max(1, propInt(t.props, 476, 0)), mode2 = propInt(t.props, 477, 0);
+      const id2 = propInt(t.props, 95, 0);
+      const has2 = mode2 !== 0 && (id2 > 0 || mode2 === 3 || mode2 === 4);
+      const shape = (v: number, round: number, sign: number) => itemSign(itemRound(v, propInt(t.props, round, 0)), propInt(t.props, sign, 0));
+      const a = shape(applyItemOp(itemValue(rt, mode1, propInt(t.props, 80, 0)), thousandth(479), operator(480)), 485, 578);
+      const b = shape(has2 ? applyItemOp(itemValue(rt, mode2, id2), thousandth(483), operator(481)) : thousandth(483), 486, 579);
+      const tol = thousandth(484);
       let ok = false;
       switch (propInt(t.props, 482, 0)) {
-        case 0: ok = Math.abs(a - constant) <= tol; break; // ==
-        case 1: ok = a + tol > constant; break; // >
-        case 2: ok = a + tol >= constant; break; // >=
-        case 3: ok = a - tol < constant; break; // <
-        case 4: ok = a - tol <= constant; break; // <=
-        case 5: ok = Math.abs(a - constant) > tol; break; // !=
+        case 0: ok = Math.abs(a - b) <= tol; break; // ==
+        case 1: ok = a + tol > b; break; // >
+        case 2: ok = a + tol >= b; break; // >=
+        case 3: ok = a - tol < b; break; // <
+        case 4: ok = a - tol <= b; break; // <=
+        case 5: ok = Math.abs(a - b) > tol; break; // !=
       }
-      // both outcomes toggle their group with activate = false (the binary passes w2 = 0)
-      toggleGroupTriggered(rt, propInt(t.props, ok ? 51 : 71, 0), false);
+      const group = propInt(t.props, ok ? 51 : 71, 0);
+      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
+    case 3641: {
+      // **Persistent Item** (`activatePersistentItemTrigger`, win 0x234a40):
+      // item 80 (or every item, 492) — a timer with 494 — is marked to keep
+      // its value across attempts (491), or unmarked; 493 also zeroes it.
+      const all = propBool(t.props, 492), keep = propBool(t.props, 491), zero = propBool(t.props, 493);
+      const id = propInt(t.props, 80, 0);
+      if (propBool(t.props, 494)) {
+        const ids = all ? (keep ? [...rt.timers.keys()] : [...rt.persistTimers]) : [id];
+        if (all && !keep) rt.persistTimers.clear();
+        else for (const i of ids) keep ? rt.persistTimers.add(i) : rt.persistTimers.delete(i);
+        if (zero) for (const i of all ? rt.persistTimers : [id]) { const tm = rt.timers.get(i); if (tm) tm.t = 0; }
+      } else {
+        if (zero) for (const i of all ? [...rt.items.keys()] : [id]) setItemCount(rt, i, 0);
+        if (all) { if (!keep) rt.persistItems.clear(); }
+        else if (keep) rt.persistItems.add(id); else rt.persistItems.delete(id);
+      }
       return;
     }
     case 1817: { // pickup: change the item (`GJBaseGameLayer::addPickupTrigger`)
@@ -1924,16 +1967,61 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       rt.onDeath.push({ group, activate: propBool(t.props, P.ACTIVATE_GROUP) });
       return;
     }
-    case 1815: { // collision: register the block pair (`registerCollisionTrigger`)
+    case 1815: {
+      // collision: register the block pair (`registerCollisionTrigger`). Block
+      // A is player 1 (id 10000) with "P1" (138), else player 2 (10001) with
+      // "P2" (200), else key 80; both flags register the pair twice, once per
+      // player; "PT" (201) is the two players against each other
+      // (`EffectGameObject::triggerObject` +0x101b).
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
-      rt.collisions.push({
-        a: propInt(t.props, P.ITEM_ID, 0),
-        b: propInt(t.props, P.BLOCK_B_ID, 0),
-        onExit: propBool(t.props, P.TRIGGER_ON_EXIT),
-        group,
-        activate: propBool(t.props, P.ACTIVATE_GROUP),
+      const p1 = propBool(t.props, 138), p2 = propBool(t.props, 200);
+      const b = propInt(t.props, P.BLOCK_B_ID, 0);
+      const add = (a: number, bb: number) => rt.collisions.push({
+        a, b: bb, onExit: propBool(t.props, P.TRIGGER_ON_EXIT), group, activate: propBool(t.props, P.ACTIVATE_GROUP),
       });
+      if (propBool(t.props, 201)) add(PLAYER1_BLOCK, PLAYER2_BLOCK);
+      else {
+        add(p1 ? PLAYER1_BLOCK : p2 ? PLAYER2_BLOCK : propInt(t.props, P.ITEM_ID, 0), b);
+        if (p1 && p2) add(PLAYER2_BLOCK, b);
+      }
+      return;
+    }
+    case 3609: {
+      // **Instant Collision** (`EffectGameObject::triggerObject` +0x1c6c): are
+      // the two blocks touching right now (`0x219090`, a lookup in the set the
+      // collision step keeps)? Spawn group 51 if so, else 71. Block A as for
+      // the collision trigger; with both player flags either player counts.
+      const p1 = propBool(t.props, 138), p2 = propBool(t.props, 200);
+      const b = propInt(t.props, P.BLOCK_B_ID, 0);
+      let hit: boolean;
+      if (propBool(t.props, 201)) hit = rt.collidingPairs.has(pairKey(PLAYER1_BLOCK, PLAYER2_BLOCK));
+      else {
+        hit = rt.collidingPairs.has(pairKey(p1 ? PLAYER1_BLOCK : p2 ? PLAYER2_BLOCK : propInt(t.props, P.ITEM_ID, 0), b));
+        if (!hit && p1 && p2) hit = rt.collidingPairs.has(pairKey(PLAYER2_BLOCK, b));
+      }
+      const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
+      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
+    case 3606: case 3612: {
+      // **BG / MG speed** (`triggerObject` +0x207e / +0x20d8): keys 72 and 73
+      // become the art's scroll rate against the camera in x and y; a value
+      // past ±999 falls back to the default (0.1, 0.1 — 0.3, 0.5 for the MG).
+      const dflt = t.id === 3606 ? [0.1, 0.1] : [0.3, 0.5];
+      const v = [propFloat(t.props, 72, 0), propFloat(t.props, 73, 0)].map((x, i) => Math.abs(x) > 999 ? dflt[i] : x) as [number, number];
+      if (t.id === 3606) rt.bgSpeed = v; else rt.mgSpeed = v;
+      return;
+    }
+    case 2901: {
+      // **Gameplay Offset** (`triggerObject` +0x16e2): keys 28 / 29 (whole
+      // units) replace the camera's lead in x / y, with 58 / 59 as each one's
+      // "don't divide by zoom" flag; key 101 = 1 leaves y alone, 2 leaves x.
+      const mode = propInt(t.props, 101, 0);
+      const g = rt.gameplayOffset ?? { x: 75, y: 75, fx: false, fy: false };
+      if (mode !== 2) { g.x = Math.trunc(propFloat(t.props, 28, 0)); g.fx = propBool(t.props, 58); }
+      if (mode !== 1) { g.y = Math.trunc(propFloat(t.props, 29, 0)); g.fy = propBool(t.props, 59); }
+      rt.gameplayOffset = g;
       return;
     }
     case 1616: { // stop (`TriggerControlGameObject::triggerObject`)
