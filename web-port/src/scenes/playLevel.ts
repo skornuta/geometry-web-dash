@@ -48,6 +48,7 @@ function channelRgb(
   return [c.r, c.g, c.b];
 }
 import { AudioEngine } from "../engine/audio.ts";
+import { RELAY } from "../gd/online.ts";
 import { AudioEffects, newPulse, stepPulse } from "../gd/audioPulse.ts";
 import { AUDIO_STRINGS } from "../gd/audioStrings.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
@@ -1631,6 +1632,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       }
     };
 
+    // Song triggers fired since the last frame (`gd/triggers.ts` case 1934):
+    // the song comes from the same relay the level's own custom song does
+    const songs = sim.triggers?.rt.songs;
+    if (songs?.length) {
+      for (const q of songs) {
+        if (q.edit) { audio.editChannel(q.channel, q.edit); continue; }
+        const url = `${RELAY}/song?id=${q.song}`;
+        if (q.prep) audio.prepare(url);
+        else if (musicStarted) void audio.playChannel(q.channel, url, q);
+      }
+      songs.length = 0;
+    }
     function applyShader() {
       if (!sh || !rtc) return;
       const tint: [number, number, number] = sh.grayTint >= 0

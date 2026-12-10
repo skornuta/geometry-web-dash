@@ -269,6 +269,19 @@ export interface AreaFx {
   toOpacity: number; fromOpacity: number;
 }
 
+/**
+ * A Song trigger's request (`SongTriggerGameObject`): keys 392 the song id,
+ * 432 the channel, 406 volume, 404 speed in semitones, 408 / 410 the start and
+ * end in milliseconds, 409 / 411 the fades, 413 loop. Key 399 only prepares
+ * the song for a later trigger.
+ */
+export interface SongRequest {
+  song: number; channel: number; volume: number; speed: number;
+  start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; prep: boolean;
+  /** an Edit Song trigger (3605) instead: stop the channel, or ease its volume / speed over `dur` seconds */
+  edit?: { stop: boolean; volume?: number; speed?: number; dur: number };
+}
+
 /** one running Advanced Follow action: the trigger and what it chases (-1 player 1, -2 player 2, -3 none) */
 export interface AdvFollow { t: Trigger; target: number; lead?: GroupPoint; init: boolean; hist: { x: number; y: number }[] }
 /** `GameObjectPhysics`: velocity, heading, the angle it turns toward, the eased steer force, last / exclusive step */
@@ -891,6 +904,8 @@ export interface TriggerRuntime {
   touchHeld: boolean;
   /** Teleport triggers (3022) fired this step: their properties, for the sim */
   teleports: Map<number, string>[];
+  /** Song triggers (1934) fired this step, for the scene's audio to play */
+  songs: SongRequest[];
   /** groups a Reset trigger (3618) fired on this step, for the sim to re-arm */
   resets: number[];
   /** a Player Control trigger (1932) released the jump button: ignored until it is let go */
@@ -955,7 +970,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 3604, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 3604, 1934, 3605, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1311,7 +1326,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
-    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
+    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
   resetRuntime(rt, level);
@@ -1372,6 +1387,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.touchActions = [];
   rt.touchHeld = false;
   rt.teleports = [];
+  rt.songs = [];
   rt.resets = [];
   rt.jumpCut = false;
   rt.gameplayOffset = null;
@@ -1505,7 +1521,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     items: new Map(rt.items), persistItems: new Set(rt.persistItems), persistTimers: new Set(rt.persistTimers),
     counters: rt.counters.map((c) => ({ ...c })),
     collisions: rt.collisions.map((c) => ({ ...c })),
-    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], resets: [], jumpCut: rt.jumpCut, wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
+    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], songs: [], resets: [], jumpCut: rt.jumpCut, wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
@@ -2522,6 +2538,35 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     }
     // BG Effect Off / On (`triggerObject` branches win 0x4a6d3b / 0x4a6db2):
     // the layer's flag at +0x39ed, and the glitter particle stopped or restarted
+    case 1934: {
+      // **Song** (`triggerSongCommand`-style handler, win 0x2415c0): the song
+      // of key 392 starts on its channel through `FMODAudioEngine::playMusic`
+      // with the trigger's volume, pitch, window, fades and loop
+      const song = propInt(t.props, 392, 0);
+      if (song > 0) rt.songs.push({
+        song, channel: propInt(t.props, 432, 0),
+        volume: t.props.has(406) ? propFloat(t.props, 406, 1) : 1, speed: propInt(t.props, 404, 0),
+        start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
+        fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
+        loop: propBool(t.props, 413), prep: propBool(t.props, 399),
+      });
+      return;
+    }
+    case 3605: {
+      // **Edit Song** (win 0x241940 → `sub_242130`): key 417 (or 414, stop
+      // loop) stops the channel; key 419 eases its pitch to key 404's speed and
+      // key 418 its volume to key 406, both over key 10
+      rt.songs.push({
+        song: 0, channel: propInt(t.props, 432, 0), volume: 1, speed: 0, start: 0, end: 0, fadeIn: 0, fadeOut: 0, loop: false, prep: false,
+        edit: {
+          stop: propBool(t.props, 417) || propBool(t.props, 414),
+          volume: propBool(t.props, 418) ? propFloat(t.props, 406, 1) : undefined,
+          speed: propBool(t.props, 419) ? propInt(t.props, 404, 0) : undefined,
+          dur: propFloat(t.props, 10, 0),
+        },
+      });
+      return;
+    }
     case 1818: rt.bgEffectOff = true; return;
     case 1819: rt.bgEffectOff = false; return;
     case 1612: rt.playerHidden = true; return;  // hide player
