@@ -29,8 +29,7 @@ import { bandFor, cameraCenterForDualBall, cameraCenterForPortal } from "../gd/c
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY } from "../gd/physics.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
-  applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState,
-} from "../gd/interactives.ts";
+  applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
 import { checkSnapJump } from "../gd/snapjump.ts";
 import { easedValue } from "../gd/easing.ts";
 import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type WorldView } from "./frame.ts";
@@ -1054,6 +1053,19 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
  * rule settles Clubstep f7074's upside-down blue pad. Resync faults 51 -> 48.
  * (Orbs tested the same way: no change either way, so they still re-arm.)
  */
+/**
+ * Whether a gravity pad (67) can act on this player, the first test of its
+ * branch in `collisionCheckObjects` (win 0x2158f9-0x215921): the pad must face
+ * the way the player's gravity already points — `isFacingDown` (0x1a1910), or
+ * `isFacingLeft` (0x1a19d0) while gameplay is sideways, equal to the player's
+ * flipped flag. A floor pad takes an upright player, a ceiling pad a flipped
+ * one. That is the only thing that stops a stacked pair from flipping twice;
+ * touching another pad does not block it.
+ */
+function gravityPadFaces(it: Interactive, player: PlayerState): boolean {
+  return objectFacing(propFloat(it.props, P.ROTATION), propBool(it.props, P.FLIP_Y), player.sideways === true) === player.gravityFlipped;
+}
+
 function padSpent(s: SimState, it: Interactive): boolean {
   return s.usedPortals.has(it.index);
 }
@@ -1526,22 +1538,16 @@ function stepCore(
   // launches from 0.74 inside the platform where the port snapped it on top
   // first. Same rules as the main pass below, which then skips these.
   const padsFired = new Set<number>();
-  let touchedPadEarly = s.onPad;
   const padBox: Box = player.mode === "wave" ? ib : b;
   for (const it of world.nearInteractives(padBox, s.triggers?.rt)) {
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
-    if (it.id === 67) {
-      const angle = Math.abs(Math.trunc(propFloat(it.props, P.ROTATION)));
-      const facesDown = (angle > 90 && angle < 270) !== propBool(it.props, P.FLIP_Y);
-      if (facesDown !== player.gravityFlipped) continue;
-    }
-    if (!s.touching.has(it.index) && !(it.id === 67 && touchedPadEarly) && !padSpent(s, it)) {
+    if (it.id === 67 && !gravityPadFaces(it, player)) continue;
+    if (!s.touching.has(it.index) && !padSpent(s, it)) {
       activatePad(it.id, player);
       spendPad(s, it);
       note(s, `pad ${it.id}`);
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
     }
-    touchedPadEarly = true;
     padsFired.add(it.index);
   }
 
@@ -1964,7 +1970,6 @@ function stepCore(
   // trigger ranges overlap both fire on the same step — two gravity flips that
   // cancel, which is why level 12's pair did nothing unless you clipped the
   // leading edge of the first one on its own.
-  let touchedPad = s.onPad;
   /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
   let passBox = pb;
   const startedWave = player.mode === "wave";
@@ -2005,11 +2010,7 @@ function stepCore(
     // truncates rotation to integer degrees and XORs the Y flip
     // (GameObject::isFacingDown, 0x4f9198). Reject before recording contact:
     // a co-located portal may change gravity while we're still inside it.
-    if (it.kind === "pad" && it.id === 67) {
-      const angle = Math.abs(Math.trunc(propFloat(it.props, P.ROTATION)));
-      const facesDown = (angle > 90 && angle < 270) !== propBool(it.props, P.FLIP_Y);
-      if (facesDown !== player.gravityFlipped) continue;
-    }
+    if (it.kind === "pad" && it.id === 67 && !gravityPadFaces(it, player)) continue;
     nowTouching.add(it.index);
     switch (it.kind) {
       case "portal":
@@ -2099,17 +2100,15 @@ function stepCore(
         break;
       case "pad":
         anyPad = true;
-        // Auto-fire on entry, re-arming only once the player leaves every pad.
-        // The original guards the gravity pad this way; levels stack pads in
-        // overlapping pairs, and firing the second one cancels the first
-        // (two gravity flips) or re-launches from the wrong place.
-        if (!padsFired.has(it.index) && !was && !(it.id === 67 && touchedPad) && !padSpent(s, it)) {
+        // Auto-fire on entry. Nothing else holds a gravity pad back: the
+        // facing test above is the game's whole guard (see `gravityPadFaces`),
+        // so a pad on the opposite surface fires while the first is still touched.
+        if (!padsFired.has(it.index) && !was && !padSpent(s, it)) {
           activatePad(it.id, player);
           root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           spendPad(s, it);
           note(s, `pad ${it.id}`);
         }
-        touchedPad = true;
         break;
       case "coin":
         if (!s.collected.has(it.index)) {
@@ -2192,7 +2191,7 @@ function stepCore(
     for (const o of there) {
       if (seen.has(o.index)) continue;
       seen.add(o.index);
-      if (o.kind === "pad" && !padSpent(s, o)) {
+      if (o.kind === "pad" && !padSpent(s, o) && (o.id !== 67 || gravityPadFaces(o, player))) {
         nowTouching.add(o.index);
         activatePad(o.id, player);
         spendPad(s, o);
