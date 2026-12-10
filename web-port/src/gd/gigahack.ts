@@ -95,6 +95,8 @@ export const GIGAHACK_DEFAULTS = {
   showTriggers: false,
   lockCursor: false,
   lblNoclipDeaths: true,
+  fpsLimit: false,
+  fps: 60,
   noTrail: false,
   noWaveTrail: false,
   hitboxTrail: false,
@@ -262,6 +264,13 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "speedhack", label: "Enabled", cheat: true, hint: "Runs the game at a set multiplier" },
       { kind: "slider", id: "speed", label: "Speed (x)", min: 0.1, max: 3, step: 0.05, hint: "The speedhack's multiplier" },
       { kind: "toggle", id: "speedhackAudio", label: "Speedhack Audio", hint: "Matches audio speed to the Speedhack" },
+    ],
+  },
+  {
+    title: "Display",
+    entries: [
+      { kind: "toggle", id: "fpsLimit", label: "FPS Limit", hint: "Caps how many frames are drawn each second; the physics stays at 240 steps" },
+      { kind: "slider", id: "fps", label: "FPS", min: 15, max: 240, step: 5, sub: true, hint: "Frames per second" },
     ],
   },
   {

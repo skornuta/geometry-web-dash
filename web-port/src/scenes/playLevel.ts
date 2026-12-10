@@ -1567,6 +1567,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
   const loop = () => {
     const now = performance.now();
+    // Giga-Hack FPS limit: frames that come too soon are skipped whole
+    if (gigaHack().fpsLimit && now - last < 1000 / gigaHack().fps - 1) { requestAnimationFrame(loop); return; }
     let frame = (now - last) / 1000;
     last = now;
     if (frame > MAX_FRAME) frame = MAX_FRAME;
