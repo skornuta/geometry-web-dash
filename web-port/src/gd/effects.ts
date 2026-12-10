@@ -169,6 +169,8 @@ export class PlayerEffects {
   /** the drag keeps emitting 0.06 s after leaving the ground (`update` +1968..2052) */
   private dragGrace = 0;
   private streakOn = false;
+  /** mod menu Trail Always On: the streak follows the player in every state */
+  forceStreak = false;
   private wasGround = true;
   private lastMode: Gamemode = "cube";
   private readonly landAngle: number;
@@ -417,7 +419,7 @@ export class PlayerEffects {
     for (const e of this.emitters()) e.update(dt);
 
     // --- the streak ---
-    if (!p.dash && (this.streakOn || flying)) this.streak.setPosition(p.x, p.y);
+    if (!p.dash && (this.streakOn || flying || this.forceStreak)) this.streak.setPosition(p.x, p.y);
     this.streak.update(dt);
 
     // --- the wave trail ---

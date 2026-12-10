@@ -7,7 +7,7 @@ import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type Sp
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
 import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
-import { gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
+import { gigaHackOpen, gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
   advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
@@ -40,7 +40,7 @@ import { P, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
 import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign } from "../gd/physics.ts";
 import { setGamemode, type Gamemode, type PlayerState } from "../gd/gamemodes.ts";
-import { movableGroups, resolveColor as channelColor } from "../gd/triggers.ts";
+import { isTrigger, movableGroups, resolveColor as channelColor } from "../gd/triggers.ts";
 
 /** a colour channel as plain 0-255 rgb, for the effects that take one */
 function channelRgb(
@@ -993,6 +993,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   /** Show Layout: the objects that collide or act */
   const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
   const coinItems = world.interactives.filter((it) => it.kind === "coin");
+  /** Show Triggers: the level's trigger objects */
+  const triggerObjs = scene.level.objects.filter((o) => isTrigger(o.id));
+  let uncompleteAt = 0;
   let confirming = { pick: "", at: 0 };
   /** Frame Stepper: the frames stepped through, so `,` can go back */
   const frameBack: { snap: SimState; camY: number }[] = [];
@@ -1362,7 +1365,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * APPROXIMATION: additive — `updateStreakBlend` was not decoded.
    */
   const drawStreak = (st: MotionStreak, col: readonly [number, number, number]) => {
-    if (st.count < 2 || gigaHack().noTrail) return;
+    if (st.count < 2 || gigaHack().noTrail || (gigaHack().noTrailBehindWave && player.mode === "wave")) return;
     let px0 = 0, py0 = 0, px1 = 0, py1 = 0, pa = 0, pv = 0;
     const t = fxTex.streak;
     st.forEachPair((q, i) => {
@@ -1465,8 +1468,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (gh.lblNoclip && debugFlags.noclip) {
       const acc = sim.steps > 0 ? 100 * (1 - debugFlags.noclipSteps / sim.steps) : 100;
       add(`Accuracy: ${acc.toFixed(2)}%`);
-      add(`Deaths: ${debugFlags.noclipDeaths}`);
     }
+    if (gh.lblNoclipDeaths && debugFlags.noclip) add(`Deaths: ${debugFlags.noclipDeaths}`);
     if (gh.lblAttempts) add(`Attempt ${attempts}`);
     if (gh.lblJumps) add(`Jumps: ${sessionJumps}`);
     if (gh.lblTime) add(`Time: ${(sim.steps * STEP).toFixed(2)}`);
@@ -1542,6 +1545,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         } catch (err) { console.warn("Giga-Hack: could not import the recording", err); }
       });
       input.click();
+    } else if (action === "uncomplete") {
+      if (custom) gigaHackToast("Only the main levels keep stats");
+      else if (performance.now() - uncompleteAt > 2500) { uncompleteAt = performance.now(); gigaHackToast("Click again to wipe this level's stats"); }
+      else { uncompleteAt = 0; save.resetLevel(levelNum); best = 0; attempts = 1; gigaHackToast("Level stats wiped"); }
     } else if (action === "instantComplete") {
       // put the player on the level's end and let one step see it; a cheat, so nothing is saved
       if (!sim.dead && !sim.ended) {
@@ -1568,6 +1575,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     debugFlags.noclip = params.get("noclip") === "1" || gh.noclip;
     checkpoints.quick = gh.quickCheckpoints;
     checkpoints.unlimited = gh.checkpointLimit;
+    if (pfx1) pfx1.forceStreak = gh.trailAlwaysOn;
+    if (pfx2) pfx2.forceStreak = gh.trailAlwaysOn;
+    renderer.canvas.style.cursor = gh.lockCursor && !paused && !gigaHackOpen() && !sim.ended ? "none" : "";
     debugFlags.hazardScale = gh.hitboxMultiplier ? gh.hitboxScale : 1;
     // Noclip Tint: a red wash that fades, set off by each skipped death
     if (gh.noclipTint && debugFlags.noclip && debugFlags.noclipSteps !== tintSeen) tint.style.opacity = "0.28";
@@ -2371,7 +2381,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           // `GJRobotSprite::showGlow` toggles, behind the body — so all of
           // them go down first, default blend.
           if (GLOW.visible) {
-            for (const { n, put } of placed) if (n.glow) put(n.glow, GLOW.r, GLOW.g, GLOW.b);
+            for (const { n, put } of placed) if (n.glow && !gigaHack().noGlow) put(n.glow, GLOW.r, GLOW.g, GLOW.b);
           }
           for (const { part, n, put } of placed) {
             const t = part.b ? dark : 1;
@@ -2420,7 +2430,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // ship does not paint over the ship.
       if (GLOW.visible) {
         for (const l of layers) {
-          if (l.v.main && l.v.glow) layerPut(l)(l.v.glow, GLOW.r, GLOW.g, GLOW.b);
+          if (l.v.main && l.v.glow && !gigaHack().noGlow) layerPut(l)(l.v.glow, GLOW.r, GLOW.g, GLOW.b);
         }
       }
       for (const l of layers) {
@@ -2476,11 +2486,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (!fx) continue;
       drawWaveTrail(fx.wave);
       drawStreak(fx.streak, fx.colorB);
-      for (const e of fx.emitters()) drawEmitter(e);
+      for (const e of fx.emitters()) {
+        const gh = gigaHack();
+        if (gh.noRobotFire && e === fx.robotBurst) continue;
+        if (gh.noDashFire && e === fx.dash) continue;
+        if (gh.noSwingFire && fx.swingBurst?.includes(e)) continue;
+        if (gh.noShipFire && (e === fx.flame || e === fx.thrust)) continue;
+        drawEmitter(e);
+      }
     }
     for (const o of oneShots.live) if (!o.screen) drawEmitter(o.e);
     for (const w of waves) {
-      if (gigaHack().noCircle && "kind" in w && w.kind) continue;
+      if ((gigaHack().noCircle && w.kind) || (gigaHack().noOrbRing && w.kind === "orb")) continue;
       const st = circleWaveAt(w.spec, w.t);
       if (st) {
         drawWave(renderer, endTex, w.x, w.y, st.radius, w.spec.lineWidth, w.spec.outline,
@@ -2492,7 +2509,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     for (const slot of [0, 1] as const) {
       const fx = slot === 0 ? pfx1 : pfx2;
       const kit = fx?.dash.cfg.startColor ?? [strongCol1[0] / 255, strongCol1[1] / 255, strongCol1[2] / 255];
-      for (const pose of dashArtSprites(dashArt[slot])) {
+      for (const pose of gigaHack().noDashFire ? [] : dashArtSprites(dashArt[slot])) {
         const mix = pose.kitColorMix ?? 1;
         const color = pose.color ?? [1 + (kit[0] - 1) * mix, 1 + (kit[1] - 1) * mix, 1 + (kit[2] - 1) * mix];
         drawIconSprite(dashSprites.require(pose.frame), pose.x, pose.y, pose.rotation, HD,
@@ -2658,6 +2675,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       box(player.x, player.y, ih, ih, 1, 0.3, 1);
     }
 
+    // Giga-Hack Show Triggers: a marker on every trigger, with its object id
+    if (font && gigaHack().showTriggers) {
+      for (const o of triggerObjs) {
+        if (o.x < camX - zvW / 2 - 30 || o.x > camX + zvW / 2 + 30) continue;
+        renderer.draw(white.tex, 2, 2, white.frame, o.x, o.y, 22, 22, 0, 0.1, 0.9, 1, 0.35);
+        font.draw(renderer, String(o.id), o.x, o.y - 3, 0.16, 1, 1, 1, 0.95, 0);
+      }
+    }
     if (font && startPosNote) {
       startPosNote.t += 1 / 60;
       const a = Math.min(1, 2.5 - startPosNote.t);
@@ -2870,7 +2895,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
 
     // --- the reproduced PauseLayer ---
-    if (paused && !completed && font && hudSheet) {
+    if (paused && !completed && font && hudSheet && !gigaHack().hidePauseMenu) {
       const L = pauseLayout(viewW, viewH);
       // the layer's own setOpacity(75) dims the level behind the panel
       renderer.draw(white.tex, 2, 2, white.frame, camX, camCentreY, viewW, viewH, 0,

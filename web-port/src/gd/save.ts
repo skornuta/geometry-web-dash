@@ -298,6 +298,12 @@ export function levelStats(level: number): LevelStats {
   return (s.levels[key] ??= emptyStats());
 }
 
+/** forget everything recorded for a level: progress, attempts, jumps, coins */
+export function resetLevel(level: number) {
+  save().levels[String(level)] = emptyStats();
+  flush();
+}
+
 /** a level is complete only at a normal-mode 100% */
 export function isCompleted(level: number): boolean {
   return levelStats(level).normal >= 100;
