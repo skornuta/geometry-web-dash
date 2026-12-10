@@ -16,6 +16,7 @@ import { CheckpointStack } from "../gd/checkpoints.ts";
 import * as save from "../gd/save.ts";
 import { showBugReport } from "../bugReport.ts";
 import { PendingCoins } from "../gd/pendingCoins.ts";
+import { savedSongUrl } from "../gd/savedLevels.ts";
 import { createCoinPickup, stepCoinPickup, coinPickupPose, type CoinPickup } from "../gd/coinPickup.ts";
 import { createDashArt, stepDashArt, dashArtSprites, nativeDashSpeed,
   type DashArtPlayer, type DashArtState } from "../gd/dashArt.ts";
@@ -647,9 +648,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // The engine needs a user gesture before it will make a sound, so the music
   // starts on the first input rather than on load.
   const audio = new AudioEngine(save.settings());
-  const music = custom
+  let music = custom
     ? (custom.songLevel ? musicUrl(custom.songLevel) : custom.songUrl ?? null)
     : musicUrl(levelNum);
+  // a saved online level's own song: the kept copy if there is one (so it plays
+  // with the level server unreachable), and kept from now on if there is not
+  if (custom?.customSongId && custom.songUrl) {
+    const url = await Promise.race([
+      savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId),
+      new Promise<undefined>((r) => setTimeout(r, 1500)),
+    ]);
+    if (url) music = url;
+    else void savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId).then((u) => { if (u && !musicStarted) music = u; });
+  }
   const songOffset = headerFloat(scene.level, "kA13", 0);
   // Dynamic Level Height (kA37): the camera's height cap follows the level
   setLevelHeightCap(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader)

@@ -1,7 +1,7 @@
 // Saved Levels (src/gd/savedLevels.ts): what is kept, the list's order, delete.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deleteSaved, getSaved, listSaved, memoryBackend, saveLevel, setSavedBackend } from "../src/gd/savedLevels.ts";
+import { deleteSaved, getSaved, listSaved, memoryBackend, savedSongUrl, saveLevel, setSavedBackend } from "../src/gd/savedLevels.ts";
 import type { OnlineLevel } from "../src/gd/online.ts";
 
 const row = (id: number, name: string) => ({ id, name, author: "someone" }) as OnlineLevel;
@@ -37,4 +37,31 @@ test("delete removes only that level", async () => {
   await deleteSaved(1);
   assert.deepEqual((await listSaved()).map((s) => s.id), [2]);
   assert.equal(await getSaved(1), undefined);
+});
+
+test("a saved level's song is downloaded once, kept, and dropped with the last level that uses it", async () => {
+  const backend = memoryBackend();
+  setSavedBackend(backend);
+  const withSong = (data: string) => ({ ...dl(data), songLevel: null, customSongId: 555 });
+  await saveLevel(row(1, "a"), withSong("one"), 1000);
+  await saveLevel(row(2, "b"), withSong("two"), 2000);
+  let fetched = 0;
+  const fetchSong = async () => { fetched++; return new Blob(["audio"]); };
+  assert.ok(await savedSongUrl(555, "https://relay/song?id=555", 1, fetchSong));
+  assert.ok(await savedSongUrl(555, "https://relay/song?id=555", 1, fetchSong));
+  assert.equal(fetched, 1, "the second time it comes from the kept copy");
+  // with the server down the kept copy still plays
+  assert.ok(await savedSongUrl(555, "x", 1, async () => { throw new Error("offline"); }));
+  await deleteSaved(1);
+  assert.ok(await backend.getSong(555), "level 2 still uses the song");
+  await deleteSaved(2);
+  assert.equal(await backend.getSong(555), undefined);
+});
+
+test("a song is not kept for a level that is not saved, and a failed download gives nothing", async () => {
+  const backend = memoryBackend();
+  setSavedBackend(backend);
+  assert.ok(await savedSongUrl(9, "u", 77, async () => new Blob(["audio"])));
+  assert.equal(await backend.getSong(9), undefined);
+  assert.equal(await savedSongUrl(9, "u", 77, async () => { throw new Error("offline"); }), undefined);
 });

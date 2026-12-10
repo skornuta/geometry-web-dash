@@ -262,6 +262,8 @@ export interface AreaFx {
   effectId: number;
   /** the groups of the trigger that started it — how an Edit Area trigger without "use effect ID" finds it */
   srcGroups: number[];
+  /** the trigger's control id (key 534) */
+  ctl?: number;
   length: number; lengthVar: number;
   offset: number; offsetVar: number; offsetY: number; offsetYVar: number;
   modFront: number; modBack: number; deadzone: number;
@@ -390,7 +392,7 @@ function parseAreaFx(t: Trigger, kind: AreaFx["kind"]): AreaFx | null {
   const angleVar = propFloat(p, 232, 0);
   return {
     kind, src: t.index, target, center: special < 0 ? special : Math.max(0, propInt(p, P.SECONDARY_GROUP_ID, 0)),
-    effectId: propInt(p, 225, 0), srcGroups: t.groups,
+    effectId: propInt(p, 225, 0), srcGroups: t.groups, ctl: propInt(p, 534, 0) || undefined,
     length: propFloat(p, 222, 0), lengthVar: propFloat(p, 223, 0),
     offset: propFloat(p, 220, 0), offsetVar: propFloat(p, 221, 0),
     offsetY: propFloat(p, 252, 0), offsetYVar: propFloat(p, 253, 0),
@@ -664,6 +666,8 @@ export interface Pulse {
  * (multi-activate) is set.
  */
 export interface CountListener {
+  /** the registering trigger's groups and control id, and a Stop trigger's pause — as on `Eased` */
+  src?: number[]; ctl?: number; paused?: boolean;
   item: number;
   target: number;
   prev: number;
@@ -680,6 +684,8 @@ export interface CountListener {
  * matches when the blocks start (or, with key 93, stop) overlapping.
  */
 export interface CollisionListener {
+  /** the registering trigger's groups and control id, and a Stop trigger's pause — as on `Eased` */
+  src?: number[]; ctl?: number; paused?: boolean;
   a: number;
   b: number;
   onExit: boolean;
@@ -826,7 +832,7 @@ export interface TriggerRuntime {
    * is material·10000 + player) the groups to spawn; and the step each key
    * last fired on, since a key fires once a step
    */
-  eventListeners: Map<string, { group: number; src?: number[] }[]>;
+  eventListeners: Map<string, { group: number; src?: number[]; ctl?: number; paused?: boolean }[]>;
   eventFired: Map<string, number>;
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
     amount: number; inbound: boolean; detailOnly: boolean; t0: number; dur: number }[];
@@ -1939,6 +1945,8 @@ export function setItemCount(rt: TriggerRuntime, item: number, count: number) {
   const fired: CountListener[] = [];
   rt.counters = rt.counters.filter((c) => {
     if (c.item !== item) return true;
+    // a paused listener keeps counting from where the item is, but does not fire
+    if (c.paused) { c.prev = count; return true; }
     const prev = c.prev;
     c.prev = count;
     const crossed = (prev < c.target && c.target <= count)
@@ -2013,7 +2021,7 @@ export function handleBlockCollision(
   rt: TriggerRuntime, a: number, b: number, onExit: boolean,
 ) {
   for (const c of rt.collisions) {
-    if (c.onExit !== onExit) continue;
+    if (c.onExit !== onExit || c.paused) continue;
     if ((c.a === a && c.b === b) || (c.a === b && c.b === a)) {
       toggleGroupTriggered(rt, c.group, c.activate);
     }
@@ -2052,6 +2060,15 @@ function controlActions(rt: TriggerRuntime, target: number, byControlId: boolean
     const live = rt.pulses.filter((p) => !hit(p));
     if (live.length !== rt.pulses.length) { rt.pulses = live; reindexPulses(rt); }
     if (!byControlId) rt.stopped?.push(target);
+    // listeners and area effects are ended the same way (the list walks at
+    // 0x25e559 and `controlAreaEffect`, 0x2279f0, called per trigger at 0x21e346)
+    rt.counters = rt.counters.filter((c) => !hit(c));
+    rt.collisions = rt.collisions.filter((c) => !hit(c));
+    for (const [key, list] of rt.eventListeners) {
+      const live = list.filter((l) => !hit(l));
+      if (live.length !== list.length) rt.eventListeners.set(key, live);
+    }
+    rt.areaFx = rt.areaFx.filter((e) => !(byControlId ? e.ctl === target : e.srcGroups.includes(target)));
     return;
   }
   if (cmd !== CMD_PAUSE && cmd !== CMD_RESUME) return;
@@ -2059,6 +2076,9 @@ function controlActions(rt: TriggerRuntime, target: number, byControlId: boolean
   for (const w of rt.tweens) if (hit(w)) w.paused = paused;
   for (const p of rt.pending) if (hit(p)) p.paused = paused;
   for (const p of rt.pulses) if (hit(p)) p.paused = paused;
+  for (const c of rt.counters) if (hit(c)) c.paused = paused;
+  for (const c of rt.collisions) if (hit(c)) c.paused = paused;
+  for (const list of rt.eventListeners.values()) for (const l of list) if (hit(l)) l.paused = paused;
 }
 
 function lockModifier(props: Map<number, string>, key: number): number {
@@ -2196,7 +2216,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (!(ev > 0)) continue;
       const key = `${ev}:${extra}`, list = rt.eventListeners.get(key);
       if (propBool(t.props, 431)) { if (list) rt.eventListeners.set(key, list.filter((l) => l.group !== g)); }
-      else rt.eventListeners.set(key, [...(list ?? []), { group: g, src: t.groups.length ? t.groups : undefined }]);
+      else rt.eventListeners.set(key, [...(list ?? []), { group: g, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined }]);
     }
     return;
   }
@@ -2255,6 +2275,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         group,
         activate: propBool(t.props, P.ACTIVATE_GROUP),
         multi: propBool(t.props, P.MULTI_ACTIVATE_TRIGGER),
+        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined,
       });
       return;
     }
@@ -2349,6 +2370,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const b = propInt(t.props, P.BLOCK_B_ID, 0);
       const add = (a: number, bb: number) => rt.collisions.push({
         a, b: bb, onExit: propBool(t.props, P.TRIGGER_ON_EXIT), group, activate: propBool(t.props, P.ACTIVATE_GROUP),
+        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined,
       });
       if (propBool(t.props, 201)) add(PLAYER1_BLOCK, PLAYER2_BLOCK);
       else {
@@ -3661,7 +3683,7 @@ export function gameEvent(rt: TriggerRuntime, event: number, material = 0, playe
   if (rt.eventFired.get(key) !== rt.advTick) {
     rt.eventFired.set(key, rt.advTick);
     for (const l of rt.eventListeners.get(key) ?? []) {
-      if (l.group > 0) spawnNow(rt, { group: l.group, src: l.src });
+      if (l.group > 0 && !l.paused) spawnNow(rt, { group: l.group, src: l.src });
     }
   }
   if (player !== 0) gameEvent(rt, event, material, 0);

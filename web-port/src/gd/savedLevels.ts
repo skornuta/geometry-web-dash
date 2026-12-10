@@ -24,12 +24,20 @@ export interface SavedBackend {
   get(id: number): Promise<SavedLevel | undefined>;
   delete(id: number): Promise<void>;
   all(): Promise<SavedLevel[]>;
+  /** a level's custom song, the audio file as downloaded */
+  putSong(songId: number, audio: Blob): Promise<void>;
+  getSong(songId: number): Promise<Blob | undefined>;
+  deleteSong(songId: number): Promise<void>;
 }
 
 /** a backend that lives in memory: tests, and browsers that refuse IndexedDB */
 export function memoryBackend(): SavedBackend {
   const m = new Map<number, SavedLevel>();
+  const songs = new Map<number, Blob>();
   return {
+    putSong: async (id, audio) => { songs.set(id, audio); },
+    getSong: async (id) => songs.get(id),
+    deleteSong: async (id) => { songs.delete(id); },
     put: async (rec) => { m.set(rec.id, rec); },
     get: async (id) => m.get(id),
     delete: async (id) => { m.delete(id); },
@@ -37,20 +45,24 @@ export function memoryBackend(): SavedBackend {
   };
 }
 
-const DB = "gd-web-saved", STORE = "levels";
+const DB = "gd-web-saved", STORE = "levels", SONGS = "songs";
 
 function idbBackend(): SavedBackend {
   const open = () => new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => { req.result.createObjectStore(STORE, { keyPath: "id" }); };
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id" });
+      if (!db.objectStoreNames.contains(SONGS)) db.createObjectStore(SONGS);
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-  const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) => {
+  const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, name = STORE) => {
     const db = await open();
     try {
       return await new Promise<T>((resolve, reject) => {
-        const req = fn(db.transaction(STORE, mode).objectStore(STORE));
+        const req = fn(db.transaction(name, mode).objectStore(name));
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
@@ -61,6 +73,9 @@ function idbBackend(): SavedBackend {
     get: (id) => run<SavedLevel | undefined>("readonly", (s) => s.get(id)),
     delete: async (id) => { await run("readwrite", (s) => s.delete(id)); },
     all: () => run<SavedLevel[]>("readonly", (s) => s.getAll()),
+    putSong: async (id, audio) => { await run("readwrite", (s) => s.put(audio, id), SONGS); },
+    getSong: (id) => run<Blob | undefined>("readonly", (s) => s.get(id), SONGS),
+    deleteSong: async (id) => { await run("readwrite", (s) => s.delete(id), SONGS); },
   };
 }
 
@@ -84,6 +99,38 @@ export async function getSaved(id: number): Promise<SavedLevel | undefined> {
   return store().get(id);
 }
 
+/** forget a level, and its song unless another saved level uses the same one */
 export async function deleteSaved(id: number): Promise<void> {
+  const rec = await store().get(id);
   await store().delete(id);
+  const song = rec?.custom.customSongId;
+  if (!song) return;
+  const shared = (await store().all()).some((s) => s.custom.customSongId === song);
+  if (!shared) await store().deleteSong(song);
+}
+
+/** the biggest song kept: a few are over 20 MB, and a browser's storage is not endless */
+export const MAX_SONG_BYTES = 40 * 1024 * 1024;
+
+/**
+ * A saved level's custom song, as something `<audio>` or `fetch` can read.
+ * The kept copy is used when there is one; otherwise the song is downloaded
+ * and — if the level is saved — kept for next time. `undefined` when there is
+ * neither a kept copy nor a download.
+ */
+export async function savedSongUrl(
+  songId: number, remote: string, levelId: number | undefined,
+  fetchSong: (url: string) => Promise<Blob> = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`song ${res.status}`);
+    return res.blob();
+  },
+): Promise<string | undefined> {
+  const kept = await store().getSong(songId).catch(() => undefined);
+  if (kept) return URL.createObjectURL(kept);
+  let audio: Blob;
+  try { audio = await fetchSong(remote); } catch { return undefined; }
+  const saved = levelId !== undefined && !!(await store().get(levelId).catch(() => undefined));
+  if (saved && audio.size <= MAX_SONG_BYTES) await store().putSong(songId, audio).catch(() => {});
+  return URL.createObjectURL(audio);
 }

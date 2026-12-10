@@ -180,6 +180,32 @@ test("Stop with key 535 addresses a control id (key 534), not a group (win 0x21e
   assert.ok(groupState(rt, 6).dy < six, "the other one, in the same group, runs on");
 });
 
+test("Stop reaches collision listeners: stop removes them, pause holds them", async () => {
+  const blocks = [obj(1816, 300, 100, { 80: 1 }), obj(1816, 300, 200, { 80: 2, 94: 1 })];
+  const stopped = await levelOf([
+    obj(1815, 50, 15, { 57: 20, 80: 1, 95: 2, 51: 5 }), ...blocks,
+    obj(1616, 60, 15, { 51: 20 }),
+  ]);
+  let rt = createRuntime(stopped);
+  updateTriggers(rt, buildTriggers(stopped), 100, 1 / 240);
+  assert.equal(rt.collisions.length, 0, "the listener is gone");
+
+  const held = await levelOf([
+    obj(1815, 50, 15, { 57: 20, 80: 1, 95: 2, 51: 5 }), ...blocks,
+    obj(1616, 60, 15, { 51: 20, 580: 1 }),
+    obj(1616, 200, 15, { 51: 20, 580: 2 }),
+  ]);
+  const list = buildTriggers(held);
+  rt = createRuntime(held);
+  updateTriggers(rt, list, 100, 1 / 240);
+  assert.equal(rt.collisions.length, 1);
+  handleBlockCollision(rt, 1, 2, false);
+  assert.equal(groupState(rt, 5).enabled, true, "paused: the collision does nothing");
+  updateTriggers(rt, list, 250, 1 / 240);
+  handleBlockCollision(rt, 1, 2, false);
+  assert.equal(groupState(rt, 5).enabled, false, "resumed: it fires");
+});
+
 test("on-death triggers fire only once the player dies, and only if armed", async () => {
   const level = await levelOf([
     obj(1812, 100, 15, { 51: 5, 56: 1 }),
