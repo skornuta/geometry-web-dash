@@ -120,7 +120,32 @@ export function parseLevelString(data: string): Level {
     const y = parseFloat(props.get(3) ?? "0");
     level.objects.push({ id, x, y, props });
   }
+  tagAdvFollow(level);
   return level;
+}
+
+/** hidden group ids, one per object an Advanced Follow trigger can move */
+export const ADV_GROUP_BASE = 100000;
+
+/**
+ * An Advanced Follow trigger (3016) moves every object of its group on its
+ * own (`processAdvancedFollowAction`, win 0x22f300, keeps physics per object),
+ * where every other mover shifts a whole group. Each such object is given a
+ * group of its own here, so its offset rides the same path as any group's.
+ */
+function tagAdvFollow(level: Level) {
+  const targets = new Set<number>();
+  for (const o of level.objects) {
+    if (o.id !== 3016) continue;
+    const g = parseInt(o.props.get(51) ?? "", 10);
+    if (g > 0) targets.add(g);
+  }
+  if (!targets.size) return;
+  level.objects.forEach((o, i) => {
+    const raw = o.props.get(57);
+    if (!raw || !raw.split(".").some((g) => targets.has(parseInt(g, 10)))) return;
+    o.props.set(57, `${raw}.${ADV_GROUP_BASE + i}`);
+  });
 }
 
 /** read one `k_v` pair out of an underscore-separated colour string */

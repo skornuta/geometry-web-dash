@@ -7,7 +7,7 @@
 //
 // Scope: colour, move, alpha, toggle, spawn and shake. Pulse, rotate, animate,
 // follow and the count triggers are parsed and ignored — see UNIMPLEMENTED below.
-import type { Level, LevelObject } from "./level.ts";
+import { ADV_GROUP_BASE, type Level, type LevelObject } from "./level.ts";
 import { P, propInt, propFloat, propBool } from "./props.ts";
 import { NO_HSV, lightBgColor, parseHSV, transformColor, type HSV } from "./color.ts";
 import { easedValue } from "./easing.ts";
@@ -101,6 +101,10 @@ export interface Trigger {
    * nothing when the group has several objects and no parent.
    */
   followLeader?: GroupPoint;
+  /** an Advanced Follow trigger's (3016) followers: each one's own hidden group, placed point and key-6 rotation */
+  adv?: { g: number; pt: GroupPoint; rot: number }[];
+  /** the main object of an Advanced Follow trigger's direction reference group (key 565) */
+  advRefs?: Map<number, GroupPoint>;
   /** a Follow Player Y trigger's (1814) target members: the first is where the group is measured from */
   followYOf?: GroupPoint[];
   /** an Animate Keyframe trigger's (3033) animations, resolved at build time */
@@ -264,6 +268,11 @@ export interface AreaFx {
   rot: number; rotVar: number;
   toOpacity: number; fromOpacity: number;
 }
+
+/** one running Advanced Follow action: the trigger and what it chases (-1 player 1, -2 player 2, -3 none) */
+export interface AdvFollow { t: Trigger; target: number; lead?: GroupPoint; init: boolean; hist: { x: number; y: number }[] }
+/** `GameObjectPhysics`: velocity, heading, the angle it turns toward, the eased steer force, last / exclusive step */
+export interface AdvPhys { vx: number; vy: number; dx: number; dy: number; ang: number; steer: number; last: number; excl: number; rot: number }
 
 /** the game's per-object random table, stood in for by a hash of the object's index: −1..1 */
 export function areaRandom(obj: number, salt: number): number {
@@ -770,6 +779,11 @@ export interface TriggerRuntime {
   seq: Map<number, { last: number; idx: number }>;
   /** Area Move / Rotate / Scale / Fade effects in force; the scene applies them per object */
   areaFx: AreaFx[];
+  /** Advanced Follow actions in force (`m_advanceFollowInstances`), and each follower's physics by its hidden group */
+  advFollow: AdvFollow[];
+  advPhys: Map<number, AdvPhys>;
+  /** steps taken, the clock the follow physics stamps itself with */
+  advTick: number;
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
     amount: number; inbound: boolean; detailOnly: boolean; t0: number; dur: number }[];
   /**
@@ -934,7 +948,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1138,6 +1152,23 @@ function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
   return { x: x + dx, y: y + dy };
 }
 
+function advRefs(level: Level, o: LevelObject): Map<number, GroupPoint> | undefined {
+  const g = propInt(o.props, 565, 0), lead = followLeader(level, g);
+  return lead ? new Map([[g, lead]]) : undefined;
+}
+
+function advMembers(level: Level, group: number): { g: number; pt: GroupPoint; rot: number }[] {
+  const out: { g: number; pt: GroupPoint; rot: number }[] = [];
+  if (!(group > 0)) return out;
+  for (const o of level.objects) {
+    const groups = parseGroups(o);
+    if (!groups.includes(group)) continue;
+    const g = groups.find((x) => x >= ADV_GROUP_BASE);
+    if (g !== undefined) out.push({ g, pt: { x: o.x, y: o.y, groups }, rot: propFloat(o.props, 6, 0) });
+  }
+  return out;
+}
+
 export function buildTriggers(level: Level): Trigger[] {
   const out: Trigger[] = [];
   const centres = new Map<number, { x: number; y: number } | null>();
@@ -1179,7 +1210,9 @@ export function buildTriggers(level: Level): Trigger[] {
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
       centre, moveTo, moveFrom,
-      followLeader: o.id === 1347 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
+      followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
+      advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
+      adv: o.id === 3016 || o.id === 3660 ? advMembers(level, propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
       followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
       keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
     });
@@ -1230,6 +1263,7 @@ export function movableGroups(triggers: Trigger[]): Set<number> {
       if (g >= 0) s.add(g);
     }
     for (const a of t.keyframeAnims ?? []) s.add(a.target);
+    for (const m of t.adv ?? []) s.add(m.g);
   }
   // a spawn remap hands a mover's target to another group
   for (const t of triggers) {
@@ -1253,6 +1287,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
       if (g >= 0) s.add(g);
     }
     for (const a of t.keyframeAnims ?? []) s.add(a.target);
+    for (const m of t.adv ?? []) s.add(m.g);
     // an area effect moves sprites too, so its targets must not be culled by their placed x
     if (t.id === 3006 || t.id === 3008) { const g = propInt(t.props, P.TARGET_GROUP_ID, -1); if (g >= 0) s.add(g); }
   }
@@ -1266,7 +1301,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1311,6 +1346,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.particleSpawns = [];
   rt.areaTints = [];
   rt.areaFx = [];
+  rt.advFollow = []; rt.advPhys = new Map(); rt.advTick = 0;
   rt.seq.clear();
   for (const k of [...rt.timers.keys()]) if (!rt.persistTimers.has(k)) rt.timers.delete(k);
   rt.timeEvents = [];
@@ -1394,6 +1430,9 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.particleSpawns = [];
   rt.areaTints = snap.areaTints.map((a) => ({ ...a }));
   rt.areaFx = snap.areaFx.slice();
+  rt.advFollow = snap.advFollow.map((a) => ({ ...a, hist: a.hist.slice() }));
+  rt.advPhys = new Map([...snap.advPhys].map(([k, v]) => [k, { ...v }]));
+  rt.advTick = snap.advTick;
   rt.rng = snap.rng;
   rt.timers = new Map([...snap.timers].map(([k, v]) => [k, { ...v }]));
   rt.persistItems = new Set(snap.persistItems);
@@ -1460,6 +1499,8 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
+    advFollow: rt.advFollow.map((x) => ({ ...x, hist: x.hist.slice() })),
+    advPhys: new Map([...rt.advPhys].map(([k, v]) => [k, { ...v }])), advTick: rt.advTick,
   };
   // the copies above, not the originals, are what the clone resolves against
   reindexPulses(out);
@@ -2134,6 +2175,53 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
       if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      return;
+    }
+    case 3016: {
+      // **Advanced Follow** (`triggerObject` branch win 0x4a73fa): an instance
+      // of (trigger, group 51, target) joins `m_advanceFollowInstances`; one
+      // already there is only resumed. The target is key 71's group, or the
+      // players / corner by keys 138 / 200 / 201.
+      if (!t.adv?.length) return;
+      const target = propBool(t.props, 138) ? -1 : propBool(t.props, 200) ? -2 : propBool(t.props, 201) ? -3 : propInt(t.props, 71, 0);
+      if (!rt.advFollow.some((a) => a.t === t && a.target === target)) rt.advFollow.push({ t, target, lead: t.followLeader, init: false, hist: [] });
+      return;
+    }
+    case 3660: {
+      // **Edit Advanced Follow** (`triggerAdvancedFollowEditCommand`, win
+      // 0x22eac0 → `modifyGroupPhysics` 0x22ee00): every follower that already
+      // has physics gets its velocity scaled by keys 566 / 568 (+ variance) and
+      // a start-speed kick added. Key 535 addresses the followers of the
+      // instances whose control id (534) is key 51, rather than group 51.
+      const g = propInt(t.props, P.TARGET_GROUP_ID, 0);
+      const sets = propBool(t.props, 535)
+        ? rt.advFollow.filter((a) => propInt(a.t.props, 534, 0) === g).map((a) => a.t.adv ?? [])
+        : [t.adv ?? []];
+      const xOnly = propBool(t.props, 306), yOnly = propBool(t.props, 307);
+      for (const set of sets) for (const m of set) {
+        const ph = rt.advPhys.get(m.g);
+        if (!ph) continue;
+        ph.vx *= rand01(rt) * propFloat(t.props, 567, 0) + propFloat(t.props, 566, 1);
+        ph.vy *= rand01(rt) * propFloat(t.props, 569, 0) + propFloat(t.props, 568, 1);
+        const speed = rand01(rt) * propFloat(t.props, 301, 0) + propFloat(t.props, 300, 0);
+        if (speed === 0) continue;
+        const kick = advStartVelocity(rt, t, m, speed, rand01(rt) * propFloat(t.props, 564, 0) + propFloat(t.props, 563, 0));
+        if (!xOnly) ph.vy += kick.y;
+        if (!yOnly) ph.vx += kick.x;
+      }
+      return;
+    }
+    case 3661: {
+      // **Retarget Advanced Follow** (same routine, id 0xe4d): the instances
+      // named by control id (key 535), or those of the 3016 triggers in group
+      // 51, chase the new target from now on
+      const target = propBool(t.props, 138) ? -1 : propBool(t.props, 200) ? -2 : propBool(t.props, 201) ? -3 : propInt(t.props, 71, 0);
+      if (target === 0) return;
+      const g = propInt(t.props, P.TARGET_GROUP_ID, 0), byId = propBool(t.props, 535);
+      for (const a of rt.advFollow) {
+        if (byId ? propInt(a.t.props, 534, 0) !== g : !a.t.groups.includes(g)) continue;
+        a.target = target; a.lead = t.followLeader; a.hist = [];
+      }
       return;
     }
     case 3022: {
@@ -3188,4 +3276,171 @@ export function updateTriggers(
     }
     if (done) rt.tweens.splice(i, 1);
   }
+  if (rt.advFollow.length) stepAdvFollow(rt, dt * 240, playerX, playerY);
+}
+
+/** `sub_22e8b0`: an angle folded into ±`half` */
+function wrapAngle(a: number, half: number): number {
+  if (a < -half) return a + Math.floor(Math.abs(a) / half * 0.5 + 0.5) * 2 * half;
+  if (a > half) return a - Math.floor(Math.abs(a) / half * 0.5 + 0.5) * 2 * half;
+  return a;
+}
+
+/**
+ * `GJBaseGameLayer::processAdvancedFollowAction` (win 0x22f300), once per step
+ * for every instance and every object of its group. `dt` is the step in 240ths
+ * of a second. Each `value + variance` pair takes the object's own random
+ * (`areaRandom` standing in for the game's table).
+ *
+ * Mode 0 (key 367) eases straight at the target; mode 1 accelerates toward it
+ * with friction; mode 2 steers a heading and accelerates along it, braking
+ * when the target falls outside the break angle. Then the speed cap, and the
+ * object moves by its velocity.
+ *
+ * APPROXIMATION: player 2 is read as player 1, the corner target (key 201) and
+ * the start-speed / max-range reference groups (560, 366) are not followed.
+ */
+function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY: number) {
+  rt.advTick++;
+  const tick = rt.advTick;
+  for (const inst of rt.advFollow) {
+    const p = inst.t.props;
+    const f = (k: number) => propFloat(p, k, 0);
+    const xOnly = propBool(p, 306), yOnly = propBool(p, 307);
+    // `sub_2192a0`: where the target is now, or was `delay` seconds ago
+    let tx: number, ty: number;
+    if (inst.target === -1 || inst.target === -2) { tx = playerX; ty = playerY; }
+    else if (inst.target > 0 && inst.lead) { const at = pointNow(inst.lead, rt); tx = at.x; ty = at.y; }
+    else continue;
+    inst.hist.push({ x: tx, y: ty });
+    if (inst.hist.length > 2400) inst.hist.shift();
+    const mode = propInt(p, 367, 0), startMode = propInt(p, 572, 0);
+    for (let n = 0; n < inst.t.adv!.length; n++) {
+      const m = inst.t.adv![n];
+      const v = (k: number, kv: number) => { const s = f(kv); return f(k) + (s === 0 ? 0 : s * areaRandom(m.g, kv)); };
+      let ph = rt.advPhys.get(m.g);
+      if (!ph) rt.advPhys.set(m.g, (ph = { vx: 0, vy: 0, dx: 0, dy: 0, ang: 0, steer: 0, last: 0, excl: 0, rot: 0 }));
+      if (ph.excl >= tick) continue;
+      const back = Math.round(Math.max(0, v(292, 293)) * 240);
+      const tg = inst.hist[Math.max(0, inst.hist.length - 1 - back)];
+      const gs = groupState(rt, m.g);
+      if (propBool(p, 336) && m.pt.groups.some((g) => !groupState(rt, g).enabled)) continue;
+      if (tg.x === 0 && tg.y === 0) continue;
+      const pos = pointNow(m.pt, rt);
+      let ddx = tg.x - pos.x, ddy = tg.y - pos.y;
+      const dist = Math.hypot(ddx, ddy);
+      const maxSpeed = v(298, 299), accel0 = v(334, 335) * 0.01, maxRange = v(308, 309);
+      if (xOnly) ddy = 0; else if (yOnly) ddx = 0;
+      if (maxRange !== 0 && maxRange < dist) continue;
+      if (!inst.init) {
+        const speed = rand01(rt) * f(301) + f(300);
+        if (speed !== 0) {
+          const k = advStartVelocity(rt, inst.t, m, speed, rand01(rt) * f(564) + f(563)), sx = k.x, sy = k.y;
+          if (ph.last !== 0 && startMode === 2) { if (!xOnly) ph.vy += sy; if (!yOnly) ph.vx += sx; }
+          else if (ph.last === 0 || startMode === 1) { if (!xOnly) ph.vy = sy; if (!yOnly) ph.vx = sx; }
+        }
+      }
+      inst.init = true;
+      ph.last = tick;
+      if (propBool(p, 571)) ph.excl = tick;
+      const len = Math.hypot(ddx, ddy), nx = len ? ddx / len : 1, ny = len ? ddy / len : 0;
+      if (mode === 2) {
+        if (ph.dx === 0 && ph.dy === 0) { ph.dx = nx; ph.dy = ny; }
+        let steer = v(316, 317) * 0.01;
+        const steerLow = v(318, 319) * 0.01, steerHigh = v(320, 321) * 0.01;
+        const rangeLow = v(322, 323), rangeHigh = v(324, 325);
+        const brk = v(326, 327) * 0.01, brkAngle = v(328, 329) * Math.PI / 180;
+        const brkSteer = v(330, 331) * 0.01, brkLimit = f(332) + (f(333) === 0 ? 0 : f(333) * areaRandom(m.g, 331));
+        const speed = Math.hypot(ph.vx, ph.vy);
+        if (propBool(p, 337) && rangeLow >= speed) steer = steerLow;
+        else if (propBool(p, 338) && speed >= rangeHigh && rangeHigh > 0) steer = steerHigh;
+        const diff = wrapAngle(Math.atan2(ny, nx) - Math.atan2(ph.dy, ph.dx), Math.PI);
+        if (brk > 0 && Math.abs(diff) > brkAngle && speed > brkLimit) steer = brkSteer;
+        ph.steer += (steer - ph.steer) / 10;
+        const turn = diff >= 0 ? Math.min(ph.steer, diff) : Math.max(-ph.steer, diff);
+        if (turn !== 0) {
+          const a = turn * dt, c = Math.cos(a), s = Math.sin(a);
+          const rx = ph.vx * c - ph.vy * s;
+          if (!xOnly) ph.vy = ph.vx * s + ph.vy * c;
+          if (!yOnly) ph.vx = rx;
+          const h = Math.atan2(ph.dy, ph.dx) + a;
+          ph.dx = Math.cos(h); ph.dy = Math.sin(h);
+        }
+        let accel = accel0;
+        if (brk > 0 && Math.abs(diff - turn) - brkAngle > 0) {
+          const bx = Math.abs(brk * ph.dx * dt), by = Math.abs(brk * ph.dy * dt);
+          const cx = ph.vx >= 0 ? Math.min(ph.vx, bx) : Math.max(ph.vx, -bx);
+          const cy = ph.vy >= 0 ? Math.min(ph.vy, by) : Math.max(ph.vy, -by);
+          if (!xOnly) ph.vy -= cy;
+          if (!yOnly) ph.vx -= cx;
+          accel = 0;
+        }
+        const toTarget = propBool(p, 305);
+        if (!xOnly) ph.vy += (toTarget ? ny : ph.dy) * accel * dt;
+        if (!yOnly) ph.vx += (toTarget ? nx : ph.dx) * accel * dt;
+      } else {
+        if (mode === 1) {
+          const near = v(359, 360);
+          let accel = accel0, fr = v(558, 559) * 0.01;
+          if (near > 0 && near > dist) {
+            const k = 1 - dist / near;
+            accel = (v(357, 358) * 0.01 - accel) * k + accel;
+            fr = (v(561, 562) * 0.01 - fr) * k + fr;
+          }
+          if (fr !== 0) {
+            const k = fr * dt;
+            if (!xOnly) ph.vy -= ph.vy * k;
+            if (!yOnly) ph.vx -= ph.vx * k;
+          }
+          if (!xOnly) ph.vy += ny * accel * dt;
+          if (!yOnly) ph.vx += nx * accel * dt;
+        } else {
+          const ease = Math.max(1, v(361, 362));
+          if (!xOnly) ph.vy = ddy / ease;
+          if (!yOnly) ph.vx = ddx / ease;
+        }
+        // the heading eases toward the velocity (keys 364 dead zone, 363 easing)
+        if (dist >= f(364)) ph.ang = Math.atan2(ph.vy, ph.vx);
+        const cur = Math.atan2(ph.dy, ph.dx);
+        const h = cur + wrapAngle(ph.ang - cur, Math.PI) / Math.max(1, f(363));
+        ph.dx = Math.cos(h); ph.dy = Math.sin(h);
+      }
+      // key 339: the object turns a quarter of the way to its heading each step
+      let rot = 0;
+      if (propBool(p, 339)) {
+        rot = wrapAngle(90 - Math.atan2(ph.dy, ph.dx) * 180 / Math.PI + f(340) - (m.rot + ph.rot), 180) * 0.25;
+      }
+      const sp = xOnly ? Math.abs(ph.vx) : yOnly ? Math.abs(ph.vy) : Math.hypot(ph.vx, ph.vy);
+      if (sp > maxSpeed && maxSpeed > 0) {
+        const k = maxSpeed / sp;
+        if (xOnly) ph.vx *= k; else if (yOnly) ph.vy *= k; else { ph.vx *= k; ph.vy *= k; }
+      }
+      if (!yOnly) gs.dx += ph.vx * dt;
+      if (!xOnly) gs.dy += ph.vy * dt;
+      if (rot !== 0) {
+        ph.rot += rot;
+        gs.rot = -ph.rot * Math.PI / 180;
+        gs.cx = m.pt.x; gs.cy = m.pt.y;
+      }
+    }
+  }
+}
+
+/** `sub_22e950`: key 563 is degrees clockwise from up, turned by the reference object's bearing */
+function advStartVelocity(
+  rt: TriggerRuntime, t: Trigger, m: { pt: GroupPoint }, speed: number, dir: number,
+): { x: number; y: number } {
+  let ang = (90 - dir) * Math.PI / 180;
+  const ref = propInt(t.props, 565, 0);
+  if (ref > 0) {
+    const rp = followLeaderNow(rt, t, ref), pos = pointNow(m.pt, rt);
+    if (rp && (pos.x !== rp.x || pos.y !== rp.y)) ang += Math.atan2(pos.y - rp.y, pos.x - rp.x) + Math.PI / 2;
+  }
+  return { x: Math.cos(ang) * speed, y: Math.sin(ang) * speed };
+}
+
+/** a reference group's main object, where it is now */
+function followLeaderNow(rt: TriggerRuntime, t: Trigger, group: number): { x: number; y: number } | null {
+  const lead = t.advRefs?.get(group);
+  return lead ? pointNow(lead, rt) : null;
 }
