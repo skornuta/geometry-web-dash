@@ -38,15 +38,16 @@ async function pass() {
     if (!runs.length) break;
     let progress = 0;
     for (const r of runs) {
-      let percent = null;
+      let percent = null, found = null;
       try {
         const meta = await glue.levelMeta(r.run.kind, r.run.id);
         if (!meta) { console.log(`${r.level}: level not available, left waiting`); continue; }
+        found = { stars: meta.stars, rank: meta.rank, name: meta.name };
         percent = (await glue.verify(meta, r.run.events, r.run.steps)).percent;
       } catch (e) {
         console.log(`${r.level}: could not be replayed (${e.message}), thrown away`);
       }
-      await fetch(`${relay}/admin/verdict`, { method: "POST", headers: admin, body: JSON.stringify({ user: r.user, level: r.level, percent }) });
+      await fetch(`${relay}/admin/verdict`, { method: "POST", headers: admin, body: JSON.stringify({ user: r.user, level: r.level, percent, meta: found }) });
       console.log(`${r.level} user ${r.user}: claimed ${r.claimed}%, reached ${percent ?? "nothing"}${percent === null ? "" : "%"}`);
       settled++; progress++;
     }

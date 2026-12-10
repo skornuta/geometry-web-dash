@@ -159,3 +159,33 @@ test("too many tries from one address are slowed down, and other paths fall thro
   assert.equal(last, 429);
   assert.equal(await handleAccounts(new Request("https://relay.test/search?q=x"), s.env, {}), null);
 });
+
+test("a relay that cannot reach the level server still keeps an online run, and the verdict brings the level's stars", async () => {
+  const { handleAccounts, SCHEMA } = await import("../proxy/accounts.js");
+  const { DatabaseSync } = await import("node:sqlite");
+  const sql = new DatabaseSync(":memory:");
+  sql.exec(SCHEMA);
+  const db = { prepare: (q: string) => ({ bind: (...a: unknown[]) => ({
+    run: async () => { const r = sql.prepare(q).run(...a as never[]); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } }; },
+    first: async () => sql.prepare(q).get(...a as never[]) ?? null,
+    all: async () => ({ results: sql.prepare(q).all(...a as never[]) }),
+  }) }) };
+  const env = { DB: db, PEPPER: "p", ADMIN_KEY: "k", SITE_URL: "https://x.test", ALLOWED_ORIGINS: "*" };
+  const deps = { levelMeta: async () => { throw new Error("403"); } };
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await handleAccounts(new Request(`https://r.test${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env, deps);
+    return { status: res!.status, data: await res!.json() };
+  };
+  const reg = await call("POST", "/account/register", { name: "Runner", email: "r@x.test", password: "longpassword" });
+  const auth = { Authorization: `Bearer ${reg.data.token}` };
+  const sent = await call("POST", "/score", { kind: "online", id: 77, steps: 100, percent: 100, events: [] }, auth);
+  assert.deepEqual(sent.data, { percent: 100, verified: false });
+  const pending = await call("GET", "/admin/pending", undefined, { "X-Admin-Key": "k" });
+  assert.equal(pending.data.runs.length, 1);
+  const r = pending.data.runs[0];
+  await call("POST", "/admin/verdict", { user: r.user, level: r.level, percent: 100, meta: { stars: 10, rank: 12, name: "Hard One" } }, { "X-Admin-Key": "k" });
+  const board = await call("GET", "/leaderboard");
+  assert.equal(board.data.players[0].stars, 10);
+  assert.equal(board.data.players[0].hardest, "Hard One");
+  assert.equal(board.data.players[0].demons, 1);
+});

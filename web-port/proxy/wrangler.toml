@@ -19,4 +19,4 @@ VERIFY_INLINE = "0"
 [[d1_databases]]
 binding = "DB"
 database_name = "geometry-web-dash"
-database_id = "REPLACE_WITH_THE_ID_WRANGLER_PRINTS"
+database_id = "d97f168c-9068-4c9e-aa13-84dd66589a27"

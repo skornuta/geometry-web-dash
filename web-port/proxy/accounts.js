@@ -273,7 +273,11 @@ const routes = {
     if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) refuse(400, "That run cannot be read");
     const events = cleanEvents(body.events);
     // the level's stars and difficulty come from the server's own copy, never from the page
-    const meta = await deps.levelMeta(kind, id);
+    // (a relay that only stores runs may not be able to reach the level server
+    // at all; the outside verifier then supplies them with its verdict)
+    let meta = null;
+    if (deps.verify || kind === "main") meta = await deps.levelMeta(kind, id);
+    else meta = await deps.levelMeta(kind, id).catch(() => null) ?? { stars: 0, rank: 0, name: "" };
     if (!meta) refuse(404, "That level could not be found");
     const key = levelKey(kind, id);
     if (deps.verify) {
@@ -329,7 +333,13 @@ const routes = {
   },
   "POST /admin/verdict": async ({ db, env, request, now }) => {
     requireAdmin(request, env);
-    const { user, level, percent } = await readJson(request);
+    const { user, level, percent, meta } = await readJson(request);
+    // the verifier's own reading of the level, for a run stored without one
+    if (meta && percent !== null && percent !== undefined) {
+      await db.prepare("UPDATE scores SET stars = ?, rank = ?, level_name = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
+        .bind(Math.max(0, Math.min(10, Math.floor(Number(meta.stars) || 0))), Math.max(0, Math.min(14, Math.floor(Number(meta.rank) || 0))),
+          String(meta.name ?? "").slice(0, 40), user, level).run();
+    }
     // `percent` is what the replay reached; null throws the run away
     if (percent === null || percent === undefined) await db.prepare("DELETE FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).run();
     else await db.prepare("UPDATE scores SET percent = ?, verified = 1, run = NULL, updated = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
