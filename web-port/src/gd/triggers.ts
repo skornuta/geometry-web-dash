@@ -784,6 +784,13 @@ export interface TriggerRuntime {
   advPhys: Map<number, AdvPhys>;
   /** steps taken, the clock the follow physics stamps itself with */
   advTick: number;
+  /**
+   * Event trigger (3604) listeners, `m_eventTriggers`: by "event:extra" (extra
+   * is material·10000 + player) the groups to spawn; and the step each key
+   * last fired on, since a key fires once a step
+   */
+  eventListeners: Map<string, { group: number; src?: number[] }[]>;
+  eventFired: Map<string, number>;
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
     amount: number; inbound: boolean; detailOnly: boolean; t0: number; dur: number }[];
   /**
@@ -948,7 +955,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 3604, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1301,7 +1308,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1347,6 +1354,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.areaTints = [];
   rt.areaFx = [];
   rt.advFollow = []; rt.advPhys = new Map(); rt.advTick = 0;
+  rt.eventListeners = new Map(); rt.eventFired = new Map();
   rt.seq.clear();
   for (const k of [...rt.timers.keys()]) if (!rt.persistTimers.has(k)) rt.timers.delete(k);
   rt.timeEvents = [];
@@ -1433,6 +1441,8 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.advFollow = snap.advFollow.map((a) => ({ ...a, hist: a.hist.slice() }));
   rt.advPhys = new Map([...snap.advPhys].map(([k, v]) => [k, { ...v }]));
   rt.advTick = snap.advTick;
+  rt.eventListeners = new Map([...snap.eventListeners].map(([k, v]) => [k, v.slice()]));
+  rt.eventFired = new Map(snap.eventFired);
   rt.rng = snap.rng;
   rt.timers = new Map([...snap.timers].map(([k, v]) => [k, { ...v }]));
   rt.persistItems = new Set(snap.persistItems);
@@ -1501,6 +1511,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     animated: new Map(rt.animated),
     advFollow: rt.advFollow.map((x) => ({ ...x, hist: x.hist.slice() })),
     advPhys: new Map([...rt.advPhys].map(([k, v]) => [k, { ...v }])), advTick: rt.advTick,
+    eventListeners: new Map([...rt.eventListeners].map(([k, v]) => [k, v.slice()])), eventFired: new Map(rt.eventFired),
   };
   // the copies above, not the originals, are what the clone resolves against
   reindexPulses(out);
@@ -2004,6 +2015,21 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       easing: Math.min(40, Math.max(1, propFloat(t.props, 113, 0))),
       padding: Math.min(1, Math.max(0, propFloat(t.props, 114, 0))),
     });
+    return;
+  }
+  if (t.id === 3604) {
+    // **Event trigger** (`activateEventTrigger`, win 0x232110): for every
+    // event id of key 430, under the extras of keys 447 (material) and 525
+    // (player), group 51 joins the listeners — every firing adds one more.
+    // With key 431 the group's listeners for those events are removed instead.
+    const g = propInt(t.props, 51, 0), extra = propInt(t.props, 447, 0) * 10000 + propInt(t.props, 525, 0);
+    for (const part of (t.props.get(430) ?? "").split(".")) {
+      const ev = parseInt(part, 10);
+      if (!(ev > 0)) continue;
+      const key = `${ev}:${extra}`, list = rt.eventListeners.get(key);
+      if (propBool(t.props, 431)) { if (list) rt.eventListeners.set(key, list.filter((l) => l.group !== g)); }
+      else rt.eventListeners.set(key, [...(list ?? []), { group: g, src: t.groups.length ? t.groups : undefined }]);
+    }
     return;
   }
   if (t.id === 3640) {
@@ -3276,7 +3302,25 @@ export function updateTriggers(
     }
     if (done) rt.tweens.splice(i, 1);
   }
+  rt.advTick++;
   if (rt.advFollow.length) stepAdvFollow(rt, dt * 240, playerX, playerY);
+}
+
+/**
+ * `GJBaseGameLayer::gameEventTriggered` (win 0x231ff0): the listeners of
+ * (event, material, player) spawn their groups, once a step per key; an event
+ * with a player then also reaches the listeners that name no player.
+ */
+export function gameEvent(rt: TriggerRuntime, event: number, material = 0, player = 0) {
+  if (!rt.eventListeners.size) return;
+  const key = `${event}:${material * 10000 + player}`;
+  if (rt.eventFired.get(key) !== rt.advTick) {
+    rt.eventFired.set(key, rt.advTick);
+    for (const l of rt.eventListeners.get(key) ?? []) {
+      if (l.group > 0) rt.pending.push({ at: rt.time, group: l.group, src: l.src });
+    }
+  }
+  if (player !== 0) gameEvent(rt, event, material, 0);
 }
 
 /** `sub_22e8b0`: an angle folded into ±`half` */
@@ -3301,7 +3345,6 @@ function wrapAngle(a: number, half: number): number {
  * the start-speed / max-range reference groups (560, 366) are not followed.
  */
 function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY: number) {
-  rt.advTick++;
   const tick = rt.advTick;
   for (const inst of rt.advFollow) {
     const p = inst.t.props;

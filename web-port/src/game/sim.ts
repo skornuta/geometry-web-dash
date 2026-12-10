@@ -38,7 +38,7 @@ import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
   pairKey, pairA, pairB, addItemCount, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
-  handleBlockCollision, activateCustomRing, groupAnchor,
+  handleBlockCollision, activateCustomRing, groupAnchor, gameEvent,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
 import type { Level } from "../gd/level.ts";
@@ -855,7 +855,11 @@ function fireTouchedOrb(
     if (!player.usedCustomRing) {
       player.usedCustomRing = true;
       s.usedOrbs.add(it.index);
-      if (s.triggers) activateCustomRing(s.triggers.rt, it.props);
+      if (s.triggers) {
+        activateCustomRing(s.triggers.rt, it.props);
+        gameEvent(s.triggers.rt, 8, 0, slot + 1);
+        gameEvent(s.triggers.rt, 40, 0, slot + 1);
+      }
       root.jumps++;
       note(s, "toggle orb");
     }
@@ -876,6 +880,11 @@ function fireTouchedOrb(
   // key 99 orbs may be re-used; every other orb is spent for as long as the
   // player stays on it
   if (!propBool(it.props, P.MULTI_ACTIVATE_ORB)) s.usedOrbs.add(it.index);
+  // "orb activated", then the orb's own event (`ringJump`, win 0x398dd3 / 0x398e03)
+  if (s.triggers?.rt.eventListeners.size) {
+    gameEvent(s.triggers.rt, 8, 0, slot + 1);
+    if (OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id], 0, slot + 1);
+  }
   note(s, `orb ${it.id}`);
   return true;
 }
@@ -982,11 +991,65 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
 function padSpent(s: SimState, it: Interactive): boolean {
   return s.usedPortals.has(it.index);
 }
+/**
+ * `GJBaseGameLayer`'s object-type → `GJGameEvent` table (win 0x232560), by
+ * object id: gamemode portals 26-33, orbs 34-44, pads 45-49, the gravity,
+ * mirror, size, dual and teleport portals 50-59.
+ */
+const OBJECT_EVENT: Record<number, number> = {
+  12: 26, 13: 27, 47: 28, 111: 29, 660: 30, 745: 31, 1331: 32, 1933: 33,
+  36: 34, 141: 35, 1333: 36, 84: 37, 1022: 38, 1330: 39, 1594: 40, 1704: 41, 1751: 42, 3004: 43, 3027: 44,
+  35: 45, 140: 46, 1332: 47, 67: 48, 3005: 49,
+  11: 50, 10: 51, 2926: 52, 45: 53, 46: 54, 99: 55, 101: 56, 286: 57, 287: 58, 747: 59, 2902: 59,
+};
+
 function spendPad(s: SimState, it: Interactive) {
+  // a pad raises its own event, then "pad activated" (win 0x217b89 / 0x217b9b)
+  const rt = s.triggers?.rt;
+  if (rt?.eventListeners.size) {
+    if (OBJECT_EVENT[it.id]) gameEvent(rt, OBJECT_EVENT[it.id]);
+    gameEvent(rt, 9);
+  }
   if (!propBool(it.props, P.MULTI_ACTIVATE_ORB)) s.usedPortals.add(it.index);
 }
 
+/**
+ * One step, then the landing events of `PlayerObject::hitGround` (win
+ * 0x39bf30): by the speed the player came down at — over 14 hard (5), over 8
+ * normal (4), over 4 soft (3), over 1 feather (2) — and by how far below (or
+ * above) its take-off height it landed: over 7.5 fall low (65), 150 medium
+ * (66), 300 high (67), 450 very high (68). The take-off height is taken when
+ * the player leaves the ground (`updateJump`, win 0x38c175).
+ *
+ * APPROXIMATION: the speed is the one the step began with, and the landing
+ * surface's material is not passed.
+ */
 function stepOne(
+  s: SimState, world: CollisionWorld, dt: number, holding: boolean,
+  onDual?: () => void, skipTriggers = false, root: SimState = s,
+) {
+  const rt = s.triggers?.rt;
+  if (!rt?.eventListeners.size) { stepOneCore(s, world, dt, holding, onDual, skipTriggers, root); return; }
+  const { player } = s;
+  const was = player.onGround, speed = Math.abs(player.yVel), who = s === root ? 1 : 2;
+  if (was) fallStart.set(player, player.y);
+  stepOneCore(s, world, dt, holding, onDual, skipTriggers, root);
+  if (!was && player.onGround) {
+    const ev = speed > 14 ? 5 : speed > 8 ? 4 : speed > 4 ? 3 : speed > 1 ? 2 : 0;
+    if (ev) gameEvent(rt, ev, 0, who);
+    const from = fallStart.get(player);
+    if (from !== undefined) {
+      const d = Math.abs(from - player.y);
+      const fall = d > 450 ? 68 : d > 300 ? 67 : d > 150 ? 66 : d > 7.5 ? 65 : 0;
+      if (fall) gameEvent(rt, fall, 0, who);
+    }
+  }
+}
+
+/** the height each player last stood at, for the fall events */
+const fallStart = new WeakMap<object, number>();
+
+function stepOneCore(
   s: SimState, world: CollisionWorld, dt: number, holding: boolean,
   onDual?: () => void, skipTriggers = false, root: SimState = s,
 ) {
@@ -1872,6 +1935,8 @@ function stepCore(
           const lift = !(player.onGround && zeroedBy && zeroedBy.index >= 0
             && !testedBefore(s, it.obj, zeroedBy.index));
           applyPortal(it.id, it.props, player, run, onDual, undefined, lift);
+          // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
+          if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
           if (startedWave && passBox === pb && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
             const half = 15 * (player.mini ? MINI_SCALE : 1) * (player.mode === "spider" ? SPIDER_SIZE : 1);
             passBox = { x: pb.x, y: pb.y, hw: half, hh: half };
@@ -1986,6 +2051,11 @@ function stepCore(
     // the step runs in the player's frame (src/game/frame.ts)
     const exit = anchor && toLocal(player, anchor.x, anchor.y);
     applyPortal(it.id, it.props, player, run, onDual, exit);
+    if (s.triggers?.rt.eventListeners.size) {
+      gameEvent(s.triggers.rt, 59);
+      // "teleported" (`teleportPlayer`, win 0x2107be)
+      gameEvent(s.triggers.rt, 25, 0, s === root ? 1 : 2);
+    }
     player.teleported = true;
     s.teleportedStep = true;
     note(s, `portal ${it.id} y${before.toFixed(0)}->${player.y.toFixed(0)}`);
@@ -2118,6 +2188,9 @@ export function simStep(
   const trt = s.triggers?.rt;
   if (trt && holding !== trt.touchHeld) {
     trt.touchHeld = holding;
+    // `handleButton` (win 0x233a30): jump push 69 / release 70, per player
+    gameEvent(trt, holding ? 69 : 70, 0, 1);
+    if (s.dual) gameEvent(trt, holding ? 69 : 70, 0, 2);
     if (trt.touchActions.length) {
       playerButton(trt, holding, true);
       if (s.dual) playerButton(trt, holding, false);
