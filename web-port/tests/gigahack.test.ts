@@ -5,10 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseLevelString } from "../src/gd/level.ts";
 import { CollisionWorld } from "../src/game/collision.ts";
-import { applySmartStart, chosenStartPos, createSim, resetSim, smartStart } from "../src/game/sim.ts";
+import { applySmartStart, chosenStartPos, createSim, debugFlags, resetSim, simPress, simStep, smartStart, STEP } from "../src/game/sim.ts";
 import { SPEEDS } from "../src/gd/physics.ts";
 import { buildTriggers, movableGroups } from "../src/gd/triggers.ts";
-import { GIGAHACK_DEFAULTS, GIGAHACK_WINDOWS, parseGigaHack } from "../src/gd/gigahack.ts";
+import { cheating, gameSpeed, GIGAHACK_DEFAULTS, GIGAHACK_WINDOWS, Macro, parseGigaHack, parseGigaHackLayout } from "../src/gd/gigahack.ts";
 
 async function start(body: string, smart: boolean) {
   const level = await parseLevelString(`kS38,|;${body}1,1,2,9000,3,-1000;`);
@@ -50,10 +50,79 @@ test("a restart on a smart start position lands in the same state", async () => 
   assert.equal(s.player.x, 1500);
 });
 
-test("the menu's settings default on, survive bad storage, and every entry is a real setting", () => {
+test("the menu's settings default sensibly, survive bad storage, and every entry is a real setting", () => {
   assert.deepEqual(parseGigaHack(null), GIGAHACK_DEFAULTS);
   assert.deepEqual(parseGigaHack("{not json"), GIGAHACK_DEFAULTS);
   assert.equal(parseGigaHack('{"smartStartPos":false,"startPosSwitcher":"yes","extra":1}').smartStartPos, false);
   assert.equal(parseGigaHack('{"startPosSwitcher":"yes"}').startPosSwitcher, true, "a mistyped value is ignored");
-  for (const w of GIGAHACK_WINDOWS) for (const e of w.entries) assert.ok(e.id in GIGAHACK_DEFAULTS, e.id);
+  assert.equal(parseGigaHack('{"speed":2.5}').speed, 2.5);
+  assert.equal(parseGigaHack('{"speed":true}').speed, 1);
+  const ids = new Set<string>();
+  for (const w of GIGAHACK_WINDOWS) for (const e of w.entries) {
+    if (e.kind === "button" || e.kind === "note") continue;
+    assert.ok(e.id in GIGAHACK_DEFAULTS, e.id);
+    assert.ok(!ids.has(e.id), `${e.id} is listed once`);
+    ids.add(e.id);
+    assert.equal(typeof GIGAHACK_DEFAULTS[e.id], e.kind === "toggle" ? "boolean" : "number", e.id);
+  }
+  assert.equal(ids.size, Object.keys(GIGAHACK_DEFAULTS).length, "every setting has a menu entry");
+  assert.deepEqual(parseGigaHackLayout('{"binds":{"noclip":"KeyN","nope":"KeyX"},"pos":{"Level":{"x":5,"y":6}}}'),
+    { binds: { noclip: "KeyN" }, pos: { Level: { x: 5, y: 6 } } });
+});
+
+test("no cheat is on by default; a speedhack at 1x is not a cheat", () => {
+  assert.equal(cheating(GIGAHACK_DEFAULTS), false);
+  assert.equal(cheating({ ...GIGAHACK_DEFAULTS, noclip: true }), true);
+  assert.equal(cheating({ ...GIGAHACK_DEFAULTS, speedhack: true }), false);
+  assert.equal(cheating({ ...GIGAHACK_DEFAULTS, speedhack: true, speed: 0.5 }), true);
+  assert.equal(gameSpeed({ ...GIGAHACK_DEFAULTS, speedhack: true, speed: 0.5 }), 0.5);
+  assert.equal(gameSpeed({ ...GIGAHACK_DEFAULTS, speed: 2 }), 1, "the slider alone does nothing");
+});
+
+test("noclip skips deaths and counts them", async () => {
+  // a spike on the floor right in the cube's path
+  const level = await parseLevelString("kS38,|;1,8,2,400,3,15;1,1,2,9000,3,-1000;");
+  const world = new CollisionWorld(level, () => ({ w: 30, h: 30 }), movableGroups(buildTriggers(level)));
+  const run = () => { const s = createSim(0, SPEEDS[1], level); for (let i = 0; i < 480 && !s.dead; i++) simStep(s, world, STEP, false); return s; };
+  assert.equal(run().dead, true, "the spike kills");
+  debugFlags.noclip = true; debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
+  try {
+    const s = run();
+    assert.equal(s.dead, false);
+    assert.ok(s.player.x > 500, "ran through it");
+    assert.equal(debugFlags.noclipDeaths, 1, "one death skipped");
+    assert.ok(debugFlags.noclipSteps > 1 && debugFlags.noclipSteps < 60, `inside it for ${debugFlags.noclipSteps} steps`);
+  } finally { debugFlags.noclip = false; }
+});
+
+test("a recorded run plays back to the same place", async () => {
+  // three spikes that need three jumps
+  const level = await parseLevelString("kS38,|;1,8,2,500,3,15;1,8,2,900,3,15;1,8,2,1300,3,15;1,1,2,9000,3,-1000;");
+  const world = new CollisionWorld(level, () => ({ w: 30, h: 30 }), movableGroups(buildTriggers(level)));
+  const macro = new Macro();
+  const a = createSim(0, SPEEDS[1], level);
+  let held = false;
+  for (let i = 0; i < 1400 && !a.dead; i++) {
+    const want = [440, 840, 1240].some((x) => a.player.x >= x && a.player.x < x + 20);
+    if (want && !held) { macro.recordPress(a.steps); simPress(a, world); }
+    held = want;
+    macro.recordHold(a.steps, held);
+    simStep(a, world, STEP, held);
+  }
+  assert.equal(a.dead, false, "the recorded run clears the spikes");
+  assert.equal(macro.events.filter((e) => e.press).length, 3);
+
+  const b = createSim(0, SPEEDS[1], level);
+  macro.seek(0);
+  let hold = false;
+  for (let i = 0; i < 1400 && !b.dead; i++) {
+    for (const ev of macro.take(b.steps)) { if (ev.press) simPress(b, world); if (ev.hold !== undefined) hold = ev.hold; }
+    simStep(b, world, STEP, hold);
+  }
+  assert.equal(b.dead, false);
+  assert.deepEqual([b.player.x, b.player.y], [a.player.x, a.player.y]);
+
+  // recording again from a checkpoint cuts the tail off
+  macro.rewind(macro.events[2].step);
+  assert.equal(macro.events.length, 2);
 });

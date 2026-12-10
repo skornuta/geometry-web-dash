@@ -163,6 +163,7 @@ export class AudioEngine {
     src.connect(own);
     own.connect(this.musicGain!);
     src.connect(this.meter!);
+    if (this.musicRate !== 1) src.playbackRate.value = this.musicRate;
     src.start(0, offset);
     this.channels.set(0, { src, gain: own });
     this.musicSource = src;
@@ -330,6 +331,14 @@ export class AudioEngine {
     if (!c) return;
     try { c.src.stop(); } catch { /* not started */ }
     this.channels.delete(channel);
+  }
+
+  /** the music's playback rate (a mod-menu speedhack); 1 is normal */
+  private musicRate = 1;
+  setMusicRate(rate: number) {
+    if (rate === this.musicRate) return;
+    this.musicRate = rate;
+    if (this.musicSource) this.musicSource.playbackRate.value = rate;
   }
 
   stopMusic() {

@@ -894,10 +894,21 @@ function note(s: SimState, what: string) {
 }
 
 /** debug (`?noclip=1`): nothing kills the player, so a screenshot can be taken anywhere in a level */
-export const debugFlags = { noclip: false };
+export const debugFlags = {
+  noclip: false,
+  /** with noclip on: the steps a death was skipped on, and how many separate deaths that was */
+  noclipSteps: 0, noclipDeaths: 0, lastHitStep: -2,
+};
 
 function die(s: SimState, reason: string, id: number) {
-  if (debugFlags.noclip) return;
+  if (debugFlags.noclip) {
+    if (debugFlags.lastHitStep !== s.steps) {
+      if (s.steps !== debugFlags.lastHitStep + 1) debugFlags.noclipDeaths++;
+      debugFlags.noclipSteps++;
+      debugFlags.lastHitStep = s.steps;
+    }
+    return;
+  }
   s.dead = true;
   s.deathCause = { reason, id, x: s.player.x, y: s.player.y };
   note(s, `DIED ${reason}${id ? " id" + id : ""}`);

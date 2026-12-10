@@ -6,9 +6,10 @@ import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
-import { gigaHack } from "../gd/gigahack.ts";
+import { cheating, gameSpeed, gigaHack, Macro } from "../gd/gigahack.ts";
+import { setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, createSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -104,6 +105,8 @@ import { ASSET, BASE } from "../assetBase.ts";
 
 /** how long the cube stays dead before the level restarts */
 const RESPAWN_DELAY = 0.8;
+/** Giga-Hack Instant Respawn skips the wait */
+const respawnDelay = () => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds : RESPAWN_DELAY;
 /** practice mode's on-screen checkpoint buttons, in design units from the screen's centre (see the HUD block) */
 const CHECKPOINT_BTN_Y = -120.6;
 const CHECKPOINT_PLACE_X = -28.2;
@@ -373,7 +376,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * touch the save.
    */
   // (a custom level never touches the main levels' save)
-  const scored = startX0 === 0 && !testMode && !params.has("manual") && !custom;
+  const scoredBase = startX0 === 0 && !testMode && !params.has("manual") && !custom;
+  /** Giga-Hack: a cheat was on at some point in this attempt */
+  let cheated = cheating(gigaHack());
+  /** Giga-Hack Safe Mode: nothing is saved (always, or for a cheated attempt) */
+  const safeMode = () => gigaHack().safeMode || (gigaHack().autoSafeMode && cheated);
   /**
    * The attempt number on screen and on the results is **this session's**:
    * `PlayLayer + 0x2f1c`, zeroed by `PlayLayer::init` and `fullReset`, bumped
@@ -383,7 +390,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * contradicts.
    */
   let attempts = 1;
-  if (scored) save.recordAttempt(levelNum);
+  if ((scoredBase && !safeMode())) save.recordAttempt(levelNum);
   /**
    * `PlayLayer + 0x3728`: jumps this session, printed by the results screen.
    * Zeroed only by `init` and `fullReset` — a death does not reset it.
@@ -675,15 +682,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const d = sim.jumps - jumpsSeen;
     jumpsSeen = sim.jumps;
     sessionJumps += d;
-    if (scored) save.recordJump(levelNum, d);
+    if ((scoredBase && !safeMode())) save.recordJump(levelNum, d);
   };
   /**
    * Bank this attempt's progress. Practice and normal are separate stats and
    * neither ever moves backwards, so this is safe to call on every death.
    */
   const bankProgress = () => {
-    if (scored) save.recordProgress(levelNum, percentNow(), practice);
-    else if (custom?.onlineId && startX0 === 0 && !testMode && !startPos && !params.has("manual")) recordOnlineProgress(custom.onlineId, percentNow(), practice);
+    if ((scoredBase && !safeMode())) save.recordProgress(levelNum, percentNow(), practice);
+    else if (custom?.onlineId && !safeMode() && startX0 === 0 && !testMode && !startPos && !params.has("manual")) recordOnlineProgress(custom.onlineId, percentNow(), practice);
     // the session's best run, as the info label shows it: the longest start-to-death stretch
     const from = checkpoints.last && practice ? Math.min(100, (checkpoints.last.x / L) * 100) : startPercentNow();
     const to = percentNow();
@@ -695,6 +702,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     bankProgress();
     bankJumps();
     resetSim(sim, startX, startSpeed, simStart());
+    cheated = cheating(gigaHack());
+    debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
+    if (macroMode === "record") macro.rewind(0);
+    else { macro.seek(0); if (macroMode === "play") holding = false; }
     jumpsSeen = 0;
     endSeq = null;
     portalY = null;
@@ -709,7 +720,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     runSteps = 0;
     endT = 0;
     attempts++;
-    if (scored) save.recordAttempt(levelNum);
+    if ((scoredBase && !safeMode())) save.recordAttempt(levelNum);
     best = 0;
     coinsSeen.clear();
     pending.clear();
@@ -748,6 +759,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // loads the checkpoint (win 0x3b94b1) and then calls `updateAttempts`
     // unconditionally (0x3b97f1 -> 0x3b9bad)
     attempts++;
+    // a recording is cut back to the checkpoint, as the run is
+    if (macroMode === "record") macro.rewind(sim.steps, holding);
+    else macro.seek(sim.steps);
     attemptLabel = undefined;
     retryLabel = true;
     practiceRespawn = true;
@@ -930,7 +944,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
             x: e.x, y: e.y, t: 0, color: [255, 255, 255], alpha: 1,
           });
           const ord = coinOrdinal.get(e.index);
-          if (scored && ord !== undefined) pending.take(ord);
+          if ((scoredBase && !safeMode()) && ord !== undefined) pending.take(ord);
         }
         continue;
       }
@@ -957,9 +971,41 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       [ghostPose[0], sim.dual && !sim.dual.dead ? ghostPose[1] : null]);
   };
   const drainEffects = (dt: number) => advancePresentation(dt, sim.effects.splice(0));
-  const pressSim = () => { simPress(sim, world); drainEffects(0); };
+  const pressSim = () => {
+    if (macroMode === "record") macro.recordPress(sim.steps);
+    simPress(sim, world);
+    drainEffects(0);
+  };
+  /** Giga-Hack Replay: the recording for this level, and what is being done with it */
+  const macro = new Macro();
+  let macroMode: "off" | "record" | "play" = "off";
+  /** the Auto Clicker's own held state */
+  let autoHeld = false;
   const stepGame = (camera = true) => {
+    if (macroMode === "play") {
+      for (const ev of macro.take(sim.steps)) {
+        if (ev.press) pressSim();
+        if (ev.hold !== undefined) holding = ev.hold;
+      }
+    } else {
+      const gh = gigaHack();
+      if (gh.autoClicker) {
+        // Giga-Hack Auto Clicker: `acHold` frames down, `acRelease` up, a frame being four steps
+        const down = sim.steps % ((gh.acHold + gh.acRelease) * 4) < gh.acHold * 4;
+        if (down && !autoHeld) pressSim();
+        if (down !== autoHeld) holding = autoHeld = down;
+      } else if (autoHeld) { autoHeld = false; holding = false; }
+      if (macroMode === "record") macro.recordHold(sim.steps, holding);
+    }
     simStep(sim, world, STEP, holding, warnDual);
+    if (!sim.dead && !sim.ended) {
+      const gh = gigaHack();
+      if (gh.autoKill && percentNow() >= gh.autoKillAt) sim.dead = true;
+      if (debugFlags.noclip && sim.steps > 0) {
+        if (gh.noclipAccLimit && 100 * (1 - debugFlags.noclipSteps / sim.steps) < gh.noclipAcc) sim.dead = true;
+        if (gh.noclipDeathLimit && debugFlags.noclipDeaths > gh.noclipMaxDeaths) sim.dead = true;
+      }
+    }
     // practice checkpoints are counted and dropped per physics step (see checkpoints.ts)
     if (practice && !sim.ended) checkpoints.step(sim, camY);
     drainEffects(STEP);
@@ -978,7 +1024,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let pressUnseen = false;
   let releaseAfterStep = false;
   const press = () => {
-    if (sim.dead && deadFor >= RESPAWN_DELAY) retryRequested = true;
+    if (sim.dead && deadFor >= respawnDelay()) retryRequested = true;
     if (!sim.dead && !paused && !completed) {
       const nowMs = performance.now();
       info.clicks.push(nowMs);
@@ -989,12 +1035,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (paused || completed || sim.ended) return;
     audio.ensure();
     if (!musicStarted) startMusic();
+    if (macroMode === "play") return;
+    if (gigaHack().jumpHack) {
+      // Jump Hack: the press is taken as if the icon stood on the ground
+      sim.player.onGround = true;
+      if (sim.dual) sim.dual.player.onGround = true;
+    }
     holding = true;
     releaseAfterStep = false;
     pressUnseen = true;
     pressSim();
   };
   const release = () => {
+    if (macroMode === "play") return;
     if (pressUnseen && !paused) { releaseAfterStep = true; return; }
     holding = false;
   };
@@ -1137,6 +1190,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         e.preventDefault();
         if (!e.repeat) chooseMenu();
       }
+      return;
+    }
+    // Giga-Hack Frame Stepper: `.` advances one 60 Hz frame (four physics steps)
+    if (e.code === "Period" && gigaHack().frameStepper && !sim.dead && !sim.ended) {
+      e.preventDefault();
+      for (let i = 0; i < 4 && !sim.dead; i++) stepGame();
       return;
     }
     // Q / E: previous / next start position, the real beginning included
@@ -1289,13 +1348,155 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let lastHudGeometry: ReturnType<typeof hudGeometry> | null = null;
   let acc = 0;
 
+  /**
+   * Giga-Hack Show Trajectory: two copies of the simulation are run ahead, one
+   * with the button held and one with it released, and their paths drawn as
+   * dots — green for holding, red for letting go, a cross where a copy dies.
+   */
+  const TRAJECTORY_STEPS = 180;
+  const drawTrajectory = () => {
+    if (!gigaHack().showTrajectory || sim.dead || sim.ended || completed) return;
+    const noclip = debugFlags.noclip;
+    debugFlags.noclip = false;
+    for (const hold of [true, false]) {
+      const c = cloneSim(sim);
+      if (hold && !holding) simPress(c, world);
+      const [r, g, b] = hold ? [0.3, 1, 0.45] : [1, 0.35, 0.3];
+      for (let i = 1; i <= TRAJECTORY_STEPS && !c.dead && !c.ended; i++) {
+        simStep(c, world, STEP, hold);
+        if (i % 3 === 0 || c.dead) {
+          const d = c.dead ? 9 : 3;
+          renderer.draw(white.tex, 2, 2, white.frame, c.player.x, c.player.y, d, d, c.dead ? Math.PI / 4 : 0, r, g, b, 0.9);
+        }
+      }
+    }
+    debugFlags.noclip = noclip;
+  };
+
+  // --- Giga-Hack labels (DOM, so the text stays crisp) ---
+  const labels = document.createElement("div");
+  labels.style.cssText = "position:fixed;z-index:11;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;"
+    + "color:#fff;white-space:pre;pointer-events:none;text-shadow:0 1px 2px #000,0 0 4px #000;display:none";
+  document.body.appendChild(labels);
+  const sessionStart = performance.now();
+  let maxCps = 0;
+  const updateLabels = () => {
+    const gh = gigaHack();
+    if (!gh.labels) { labels.style.display = "none"; return; }
+    const lines: string[] = [];
+    if (gh.lblCheat) lines.push(cheated ? "\u25CF cheated" : "\u25CF legit");
+    if (gh.lblFps) lines.push(`${Math.round(info.fps)} FPS`);
+    if (gh.lblCps) {
+      const now = performance.now();
+      const cps = info.clicks.filter((t) => now - t <= 1000).length;
+      if (cps > maxCps) maxCps = cps;
+      lines.push(`${cps}/${maxCps} CPS`);
+    }
+    if (gh.lblAttempts) lines.push(`Attempt ${attempts}`);
+    if (gh.lblBest) lines.push(`Best run ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
+    if (gh.lblPercent) lines.push(`${percentNow().toFixed(2)}%`);
+    if (gh.lblNoclip && debugFlags.noclip) {
+      const acc = sim.steps > 0 ? 100 * (1 - debugFlags.noclipSteps / sim.steps) : 100;
+      lines.push(`Noclip ${acc.toFixed(2)}%  ${debugFlags.noclipDeaths} deaths`);
+    }
+    if (gh.lblClock) lines.push(new Date().toLocaleTimeString());
+    if (gh.lblSession) {
+      const t = Math.floor((performance.now() - sessionStart) / 1000);
+      lines.push(`Session ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+    }
+    if (gh.lblPosition) lines.push(`x ${sim.player.x.toFixed(1)}  y ${sim.player.y.toFixed(1)}`);
+    if (gh.lblMode) {
+      const p = sim.player;
+      lines.push(`${p.mode}${p.mini ? " mini" : ""}${p.gravityFlipped ? " flipped" : ""}  ${(sim.run.speed / SPEEDS[1]).toFixed(2)}x`);
+    }
+    if (gh.lblJumps) lines.push(`${sessionJumps} jumps`);
+    if (gh.lblTime) lines.push(`${(sim.steps * STEP).toFixed(2)} s`);
+    if (gh.lblFrame) lines.push(`Step ${sim.steps}`);
+    if (gh.lblVelocity) lines.push(`yVel ${sim.player.yVel.toFixed(1)}`);
+    if (gh.speedhack && gh.speed !== 1) lines.push(`Speedhack ${gh.speed.toFixed(2)}x`);
+    if (macroMode !== "off") lines.push(macroMode === "record" ? `REC ${macro.events.length}` : `PLAY ${macro.events.length}`);
+    if (safeMode()) lines.push("Safe mode");
+    labels.style.display = "block";
+    labels.style.color = "#fff";
+    labels.textContent = lines.join("\n");
+    const c = gh.labelCorner;
+    labels.style.left = c === 0 || c === 2 ? "10px" : "";
+    labels.style.right = c === 1 || c === 3 ? "10px" : "";
+    labels.style.top = c < 2 ? "34px" : "";
+    labels.style.bottom = c >= 2 ? "10px" : "";
+    labels.style.textAlign = c === 1 || c === 3 ? "right" : "left";
+  };
+
+  // --- Giga-Hack buttons ---
+  const MACRO_KEY = `giga-hack-macro-${custom?.onlineId ?? levelNum}`;
+  try {
+    const stored = JSON.parse(localStorage.getItem(MACRO_KEY) ?? "null");
+    if (Array.isArray(stored)) macro.events = stored;
+  } catch { /* no recording */ }
+  const storeMacro = () => {
+    try { localStorage.setItem(MACRO_KEY, JSON.stringify(macro.events)); } catch { /* storage off */ }
+  };
+  let wantScreenshot = false;
+  setGigaHackActionHandler((action) => {
+    if (action === "replayRecord") {
+      if (macroMode === "record") { macroMode = "off"; storeMacro(); }
+      else { macroMode = "record"; macro.events = []; reset(); }
+    } else if (action === "replayPlay") {
+      if (macroMode === "play") { macroMode = "off"; holding = false; }
+      else if (macro.events.length) {
+        if (macroMode === "record") storeMacro();
+        macroMode = "play";
+        cheated = true;
+        reset();
+        cheated = true;
+      }
+    } else if (action === "replayClear") {
+      macroMode = "off";
+      macro.events = [];
+      try { localStorage.removeItem(MACRO_KEY); } catch { /* storage off */ }
+    } else if (action === "replayExport") {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ level: custom?.onlineId ?? levelNum, tps: 240, events: macro.events })], { type: "application/json" }));
+      a.download = `giga-hack-macro-${custom?.onlineId ?? levelNum}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } else if (action === "replayImport") {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.addEventListener("change", async () => {
+        try {
+          const data = JSON.parse(await input.files![0].text());
+          const events = Array.isArray(data) ? data : data.events;
+          if (!Array.isArray(events) || events.some((e) => typeof e?.step !== "number")) throw new Error("not a Giga-Hack recording");
+          macroMode = "off";
+          macro.events = events;
+          storeMacro();
+        } catch (err) { console.warn("Giga-Hack: could not import the recording", err); }
+      });
+      input.click();
+    } else if (action === "killPlayer") { if (!sim.dead && !sim.ended) sim.dead = true; }
+    else if (action === "togglePractice") { bankProgress(); best = 0; practice = !practice; reset(); }
+    else if (action === "screenshot") wantScreenshot = true;
+    else if (action === "restart") reset();
+  });
+
   const loop = () => {
     const now = performance.now();
     let frame = (now - last) / 1000;
     last = now;
     if (frame > MAX_FRAME) frame = MAX_FRAME;
+    // --- Giga-Hack, per frame ---
+    const gh = gigaHack();
+    debugFlags.noclip = params.get("noclip") === "1" || gh.noclip;
+    checkpoints.quick = gh.quickCheckpoints;
+    if (cheating(gh)) cheated = true;
+    const speedMul = gameSpeed(gh);
+    audio.setMusicRate(gh.speedhackAudio ? speedMul : 1);
+    const wallFrame = frame;
+    frame *= speedMul;
     const cosmeticWallTime = sim.dead || sim.ended ? frame : 0;
-    if (frame > 0) info.fps += (1 / frame - info.fps) * 0.1;
+    if (wallFrame > 0) info.fps += (1 / wallFrame - info.fps) * 0.1;
     // the camera's per-frame eases (a static's follow, the sideways chase) run on
     // the time the simulation covered: the wall-clock frame in play, but in a
     // replay (`?manual=1`) the browser's frame time has nothing to do with the
@@ -1303,7 +1504,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const camFrame = manual ? Math.max(0, runSteps - camSteps) * STEP : frame;
     camSteps = runSteps;
     {
-      const target = sim.run.mirrored ? 1 : 0;
+      const target = sim.run.mirrored && !gh.noMirror ? 1 : 0;
       // a restart (or checkpoint load) resets it with `noEffects`: no ease
       const jumpedBack = sim.player.x < flipLastX - 60;
       flipLastX = sim.player.x;
@@ -1317,14 +1518,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
     if (paused || completed) {
       // frozen: keep rendering so the overlay and the banner stay visible
-    } else if (manual) {
+    } else if (manual || gh.frameStepper) {
+      // Giga-Hack Frame Stepper freezes the level the same way; `.` steps it.
       // `?manual=1`: the simulation is driven by __play.stepTick() instead of
       // wall-clock time, so a recorded run replays here exactly as it did in
       // the headless search. Rendering still runs every frame.
     } else if (sim.dead) {
       deadFor += frame;
       // `Auto-Retry` off: the player restarts with a press once the death has played out
-      if (deadFor >= RESPAWN_DELAY && (save.settings().autoRetry || retryRequested)) {
+      if (deadFor >= respawnDelay() && (save.settings().autoRetry || retryRequested)) {
         retryRequested = false;
         if (practice && checkpoints.length) respawnAtCheckpoint();
         else reset();
@@ -1375,6 +1577,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         shake.add(rtShake.strength);
       }
       shake.update(frame);
+      if (gh.noShake) shake.reset();
       if (explode) explode.t += frame;
     }
 
@@ -1382,11 +1585,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       deathPlayed = true;
       // `destroyPlayer`: a normal-mode death above the saved best shows the popup.
       // The save is only written at the next reset, so it still holds the old best.
-      if (scored && shouldShowNewBest({
+      if ((scoredBase && !safeMode()) && shouldShowNewBest({
         percent: percentNow(), savedBest: save.levelStats(levelNum).normal, practice,
       })) {
         newBest = { t: 0, percent: deathPercent(percentNow()) };
       }
+      if (macroMode === "play") { macroMode = "off"; holding = false; }
       // `playDeathEffect`, death effect 1: the sprite, the particles, two waves
       const dead = sim.dual?.dead ? sim.dual.player : player;
       const size = dead.mini ? MINI_SCALE : 1;
@@ -1398,8 +1602,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         scale: s8 * (DEATH_SCALE + (2 * Math.random() - 1) * DEATH_SCALE_VAR),
         rot: (2 * Math.random() - 1) * DEATH_ROTATION_VAR,
       };
-      if (fxLib) oneShots.add(deathExplosion(fxLib, dead.x, dead.y, size));
-      for (const w of DEATH_WAVES) {
+      if (fxLib && !gh.noDeathEffect) oneShots.add(deathExplosion(fxLib, dead.x, dead.y, size));
+      for (const w of gh.noDeathEffect ? [] : DEATH_WAVES) {
         waves.push({
           spec: { from: w.from * s8, to: w.to * s8, duration: w.duration, fadeIn: false,
             outline: false, lineWidth: 4 },
@@ -1408,7 +1612,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       }
       pfx1?.stopAll();
       pfx2?.stopAll();
-      shake.add(DEATH_SHAKE);
+      if (!gh.noDeathEffect) shake.add(DEATH_SHAKE);
       audio.stopMusic();
       void audio.playSfx(SFX.death);
     }
@@ -1449,7 +1653,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           bankProgress();
           // `recordCoin` refuses practice pickups itself; the guard keeps the
           // pending buffer from being written at all outside normal mode
-          if (!practice) {
+          if (!practice && !safeMode()) {
             for (const ord of pending.ordinals()) save.recordCoin(levelNum, ord, false);
           }
           pending.clear();
@@ -2278,7 +2482,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // yellow = interactive, white = the player's box (the one hazards test),
     // magenta = the player's inner box (the one solids kill with).
     const hbSettings = save.settings();
-    if (debug || (hbSettings.showHitboxes && practice) || (hbSettings.hitboxOnDeath && sim.dead)) {
+    drawTrajectory();
+    if (debug || gigaHack().showHitboxes || (gigaHack().hitboxOnDeath && sim.dead) || (hbSettings.showHitboxes && practice) || (hbSettings.hitboxOnDeath && sim.dead)) {
       const box = (x: number, y: number, hw: number, hh: number,
                    r: number, gg: number, bb: number, rotation = 0) => {
         const t = 1.2;
@@ -2352,7 +2557,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // a second variable of its own (0134), which the port does not expose, so
     // in practice the counter shows as it does by default (`updateAttempts`,
     // win 0x3b9d0f-0x3b9db7)
-    if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts) {
+    if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts && !gigaHack().hideAttempts) {
       font.draw(renderer, `Attempt ${attempts}`, attemptLabel.x, attemptLabel.y,
         0.32, 1, 1, 1, 0.85, 0);
     }
@@ -2706,6 +2911,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     renderer.flush();
     // tooling: the loop's own JS time (sim steps, scene build-up, draw calls)
     loopMs[loopI++ % loopMs.length] = performance.now() - now;
+    updateLabels();
+    if (wantScreenshot) {
+      // taken inside the frame, while the canvas still holds what was drawn
+      wantScreenshot = false;
+      const a = document.createElement("a");
+      a.href = renderer.canvas.toDataURL("image/png");
+      a.download = `giga-hack-${Date.now()}.png`;
+      a.click();
+    }
     requestAnimationFrame(loop);
   };
   loop();
