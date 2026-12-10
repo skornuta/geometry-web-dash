@@ -5,7 +5,12 @@ set -e
 DEMO="${DEMO_DIR:-$(cd .. && cd .. && pwd)/geometry-web-dash-demo}"
 [ -d "$DEMO/.git" ] || { echo "no demo repo at $DEMO (set DEMO_DIR)"; exit 1; }
 # relative base: the build works under any repo name, so forks need no changes
-GD_BASE=./ npm run build
+# the relay's address, written by scripts/deploy-relay.sh; without it the site has no online levels or accounts
+if [ -z "$VITE_GD_PROXY" ] && [ -f .relay.env ]; then
+  VITE_GD_PROXY=$(grep '^RELAY=' .relay.env | cut -d= -f2-)
+fi
+[ -n "$VITE_GD_PROXY" ] || echo "warning: no relay address (run scripts/deploy-relay.sh): online levels and accounts will not work on the site"
+GD_BASE=./ VITE_GD_PROXY="$VITE_GD_PROXY" npm run build
 # replace everything but the repo's own files
 find "$DEMO" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md ! -name .nojekyll ! -name CNAME -exec rm -rf {} +
 cp -R dist/. "$DEMO"/

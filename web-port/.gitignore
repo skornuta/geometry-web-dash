@@ -11,3 +11,5 @@ shot*.png
 proxy/frame-sizes.json
 # local accounts database of the dev server
 .dev-accounts.sqlite*
+# the relay address and admin key (scripts/deploy-relay.sh)
+.relay.env
