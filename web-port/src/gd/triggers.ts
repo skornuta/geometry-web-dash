@@ -987,12 +987,8 @@ const LEGACY_COLOR_TARGET: Record<number, number> = {
   744: 1003, 900: 1009, 915: 1002,
 };
 
-/**
- * The two ids whose setup turns blending on before the level's own key 17 is
- * read. Every other trigger starts from the constructor's zeroed +0x5cc..+0x5cf
- * (0x1a2288), which also defaults opacity (+0x5b0) to 1.0.
- */
-const LEGACY_COLOR_BLENDING = new Set([104, 915]);
+/** the legacy colour ids whose setup ends with blending off and opacity 1.0 (win 0x4a9ce5-0x4a9d0d) */
+const FIXED_BLEND_OPACITY = new Set([29, 30, 105, 900]);
 
 /** parsed and intentionally inert this milestone */
 /** parsed and intentionally inert — see FIDELITY.md 4.x for the reason each one has */
@@ -2452,12 +2448,16 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       r: pc ? pc.r : propInt(t.props, P.RED, 255),
       g: pc ? pc.g : propInt(t.props, P.GREEN, 255),
       b: pc ? pc.b : propInt(t.props, P.BLUE, 255),
-      // the trigger carries its own fields; an absent key is the object's
-      // default, not whatever the channel happens to hold right now
-      opacity: propFloat(t.props, P.OPACITY, 1),
-      blending: t.props.has(P.BLENDING)
-        ? propBool(t.props, P.BLENDING)
-        : LEGACY_COLOR_BLENDING.has(t.id),
+      // The trigger carries its own fields (`EffectGameObject::customObjectSetup`):
+      // - opacity is key 35 only when key 36 is 1 or more — 0 if 35 is then
+      //   absent — and 1.0 otherwise (win 0x4a9b55-0x4a9bbd);
+      // - blending is key 17, off when absent (0x4a9ab8-0x4a9ae8);
+      // - ids 29, 30, 105 and 900 end with blending off and opacity 1 whatever
+      //   their keys say (0x4a9ce5-0x4a9d0d);
+      // - 104, loaded as a 915, is forced to blend (`objectFromVector` 0x19e4df -> 0x19e528).
+      opacity: FIXED_BLEND_OPACITY.has(t.id) ? 1
+        : propInt(t.props, 36, 0) >= 1 ? propFloat(t.props, P.OPACITY, 0) : 1,
+      blending: t.id === 104 ? true : FIXED_BLEND_OPACITY.has(t.id) ? false : propBool(t.props, P.BLENDING),
       // updateColor takes the copy source, its HSV and the copy-opacity flag
       // as arguments, so every colour trigger sets all three — one without
       // them clears whatever copy the channel had

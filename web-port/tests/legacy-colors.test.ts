@@ -54,9 +54,14 @@ test("every legacy colour trigger id drives its sourced channel", () => {
   }
 });
 
-test("104 and 915 arrive with blending already on; the others do not", () => {
+test("104 always blends; every other id blends only by key 17", () => {
+  // `objectFromVector` win 0x19e4df -> 0x19e528 forces `[0x5df] = 1` for an
+  // object saved as 104; `customObjectSetup` 0x4a9ab8-0x4a9ae8 writes key 17
+  // (0 when absent) for the rest, 915 included
   assert.equal(run([{ id: 104, x: 1, props: rgb(1, 2, 3) }]).get(1002)!.blending, true);
-  assert.equal(run([{ id: 915, x: 1, props: rgb(1, 2, 3) }]).get(1002)!.blending, true);
+  assert.equal(run([{ id: 104, x: 1, props: { ...rgb(1, 2, 3), 17: "0" } }]).get(1002)!.blending, true, "even with key 17 = 0");
+  assert.equal(run([{ id: 915, x: 1, props: rgb(1, 2, 3) }]).get(1002)!.blending, false, "915 without key 17 does not blend");
+  assert.equal(run([{ id: 915, x: 1, props: { ...rgb(1, 2, 3), 17: "1" } }]).get(1002)!.blending, true);
   for (const id of [29, 30, 105, 221, 717, 718, 743, 744, 900]) {
     assert.equal(run([{ id, x: 1, props: rgb(1, 2, 3) }]).get(
       { 29: 1000, 30: 1001, 105: 1004, 221: 1, 717: 2, 718: 3, 743: 4, 744: 1003, 900: 1009 }[id]!,
@@ -64,9 +69,26 @@ test("104 and 915 arrive with blending already on; the others do not", () => {
   }
 });
 
-test("an explicit key 17 overrides the id's default blending", () => {
-  assert.equal(run([{ id: 104, x: 1, props: { ...rgb(1, 2, 3), 17: "0" } }]).get(1002)!.blending, false);
-  assert.equal(run([{ id: 29, x: 1, props: { ...rgb(1, 2, 3), 17: "1" } }]).get(1000)!.blending, true);
+test("29, 30, 105 and 900 never blend and are always opaque, whatever keys 17 and 35 say", () => {
+  // `customObjectSetup` tail, win 0x4a9ce5-0x4a9d0d: `[0x5df] = 0`, `[0x5c0] = 1.0`
+  const ch: Record<number, number> = { 29: 1000, 30: 1001, 105: 1004, 900: 1009 };
+  for (const id of [29, 30, 105, 900]) {
+    const c = run([{ id, x: 1, props: { ...rgb(1, 2, 3), 17: "1", 35: "0.5", 36: "1" } }]).get(ch[id])!;
+    assert.equal(c.blending, false, `id ${id}`);
+    assert.equal(c.opacity, 1, `id ${id}`);
+  }
+  // the 2.x ids do read them
+  const c = run([{ id: 744, x: 1, props: { ...rgb(1, 2, 3), 17: "1", 35: "0.5", 36: "1" } }]).get(1003)!;
+  assert.equal(c.blending, true);
+  assert.equal(c.opacity, 0.5);
+});
+
+test("opacity is key 35 only on an object with key 36; alone it is ignored", () => {
+  // win 0x4a9b55-0x4a9bbd: key 36 >= 1 -> key 35, or 0 when 35 is absent; otherwise 1.0
+  const of = (props: Record<number, string>) => run([{ id: 744, x: 1, props: { ...rgb(1, 2, 3), ...props } }]).get(1003)!.opacity;
+  assert.equal(of({ 35: "0.5" }), 1, "no key 36: opaque");
+  assert.equal(of({ 35: "0.5", 36: "1" }), 0.5);
+  assert.equal(of({ 36: "1" }), 0, "key 36 without key 35: transparent");
 });
 
 test("a trigger with no key 35 sets opacity to 1, it does not inherit the channel's", () => {
@@ -82,10 +104,11 @@ test("a BG trigger with tint-ground also drives the ground, at full opacity", ()
   const bg = colors.get(1000)!, ground = colors.get(1001)!;
   assert.deepEqual([bg.r, bg.g, bg.b], [10, 20, 30]);
   assert.deepEqual([ground.r, ground.g, ground.b], [10, 20, 30]);
-  assert.equal(bg.opacity, 0.5);
+  // a BG trigger's own blending and opacity are fixed too (win 0x4a9ce5-0x4a9d0d)
+  assert.equal(bg.opacity, 1);
   // `fmov s1, #1.0` / `mov w3, #0` — the follow-up call hardcodes both
   assert.equal(ground.opacity, 1);
-  assert.equal(bg.blending, true);
+  assert.equal(bg.blending, false);
   assert.equal(ground.blending, false);
 });
 
