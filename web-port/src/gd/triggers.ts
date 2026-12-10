@@ -49,6 +49,12 @@ export interface GroupState {
   /** key 70: the objects orbit the centre but keep their own facing */
   lockRot: boolean;
   /**
+   * A Rotate trigger with no pivot turns each object about itself: radians
+   * CCW, added to the object's own rotation and never to its position
+   * (the no-pivot loop, win 0x22bf73-0x22c037).
+   */
+  spin: number;
+  /**
    * Scale trigger (2067): the group's size factors, about `(scx, scy)` — or,
    * with no centre group, each object about itself (`scaleOwn`).
    */
@@ -461,6 +467,8 @@ type Tween = Eased & (
   | {
     kind: "rotate"; group: number; delta: number; t: number; dur: number;
     cx: number; cy: number; lockRot: boolean; kPrev: number;
+    /** no pivot: the objects turn in place */
+    own?: boolean;
   }
   | {
     kind: "scale"; group: number; fx: number; fy: number; t: number; dur: number;
@@ -1241,7 +1249,14 @@ export function buildTriggers(level: Level): Trigger[] {
       const m = members.get(g)!;
       return m.length ? m : undefined;
     };
-    if (o.id === 1346 || o.id === 2067) {
+    if (o.id === 1346) {
+      // The pivot is one object: the centre group's parent, or its only
+      // member; a group of several with no parent gives no pivot (win
+      // 0x22b972-0x22b9c4).
+      const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
+      if (lead) centre = { x: lead.x, y: lead.y };
+    }
+    if (o.id === 2067) {
       const g = propInt(o.props, P.SECONDARY_GROUP_ID, -1);
       if (g > 0) {
         if (!centres.has(g)) centres.set(g, groupCentre(level, g));
@@ -1588,7 +1603,7 @@ export function groupState(rt: TriggerRuntime, group: number): GroupState {
   let s = rt.groups.get(group);
   if (!s) {
     rt.groups.set(group, (s = {
-      dx: 0, dy: 0, alpha: 1, enabled: true, rot: 0, cx: 0, cy: 0, lockRot: false,
+      dx: 0, dy: 0, alpha: 1, enabled: true, rot: 0, cx: 0, cy: 0, lockRot: false, spin: 0,
       sx: 1, sy: 1, scx: 0, scy: 0, scaleOwn: false,
     }));
   }
@@ -2740,17 +2755,26 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       return;
     }
     case 1346: { // rotate
+      // The per-step rotation (win 0x22b940-0x22c04b). With a pivot object the
+      // group orbits it, and each object also turns by the same angle unless
+      // key 70 locks it (0x22bb00-0x22bb1a). Without one nothing moves: each
+      // object turns in place, and a locked rotation does nothing at all
+      // (0x22bf73-0x22bf7e). APPROXIMATION: the pivot is where its object was
+      // placed; the game reads the object's position each step.
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
-      // Without a centre there is nothing to rotate about, and guessing one
-      // (the group's own bounding box, say) would move the objects somewhere
-      // the level never asked for.
-      if (group < 0 || !t.centre) return;
+      if (group < 0) return;
       const deg = propFloat(t.props, P.ROTATE_DEGREES, 0)
         + propFloat(t.props, P.ROTATE_TIMES_360, 0) * 360;
       // key 68 is degrees CW, like key 6; the world and the renderer are CCW
       const delta = (-deg * Math.PI) / 180;
       const lockRot = propBool(t.props, P.LOCK_OBJECT_ROTATION);
       const s = groupState(rt, group);
+      if (!t.centre) {
+        if (lockRot) return;
+        if (dur <= 0) s.spin += delta;
+        else rt.tweens.push({ kind: "rotate", group, delta, t: 0, dur, ...ease, cx: 0, cy: 0, lockRot, kPrev: 0, own: true });
+        return;
+      }
       s.cx = t.centre.x;
       s.cy = t.centre.y;
       s.lockRot = lockRot;
@@ -3537,10 +3561,13 @@ export function updateTriggers(
       w.kPrev = k;
     } else if (w.kind === "rotate") {
       const s = groupState(rt, w.group);
-      s.rot += (k - w.kPrev) * w.delta;
-      s.cx = w.cx;
-      s.cy = w.cy;
-      s.lockRot = w.lockRot;
+      if (w.own) s.spin += (k - w.kPrev) * w.delta;
+      else {
+        s.rot += (k - w.kPrev) * w.delta;
+        s.cx = w.cx;
+        s.cy = w.cy;
+        s.lockRot = w.lockRot;
+      }
       w.kPrev = k;
     } else {
       groupState(rt, w.group).alpha = w.from + (w.to - w.from) * k;
@@ -3731,4 +3758,17 @@ function advStartVelocity(
 function followLeaderNow(rt: TriggerRuntime, t: Trigger, group: number): { x: number; y: number } | null {
   const lead = t.advRefs?.get(group);
   return lead ? pointNow(lead, rt) : null;
+}
+
+/**
+ * Whether a Rotate trigger turns this object's own facing. Solids, breakables
+ * and slopes (object types 0, 21, 25) keep theirs — they only orbit — unless
+ * they are no-touch (key 121) or the level allows it (`kA41`, the settings
+ * byte at +0x1d1 copied to the layer's `[0x888]`, win 0x23b32b): the object's
+ * `[0x36c]`, set at 0x1a0a13-0x1a0a3f and 0x23ae59-0x23ae7f, tested before
+ * every rotation write (0x22bed8, 0x22bfbc).
+ */
+export function turnsWithGroup(level: Level, type: number, noTouch: boolean): boolean {
+  if (type !== 0 && type !== 21 && type !== 25) return true;
+  return noTouch || /(?:^|,)kA41,1(?:,|$)/.test(level.rawHeader);
 }

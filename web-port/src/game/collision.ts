@@ -179,14 +179,15 @@ export const SPECIAL_BLOCKS: ReadonlyMap<number, SpecialBlock> = new Map([
  */
 function placeInGroups(
   x0: number, y0: number, groups: number[], rt?: TriggerRuntime,
-): { x: number; y: number; rot: number; lockRot: boolean; sx: number; sy: number } | null {
-  let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, lockRot = false;
+): { x: number; y: number; rot: number; face: number; sx: number; sy: number } | null {
+  let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, lockRot = false, spin = 0;
   let sx = 1, sy = 1, scx = 0, scy = 0, scaled = false;
   if (rt) {
     for (const g of groups) {
       const s = groupState(rt, g);
       dx += s.dx; dy += s.dy;
       if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; lockRot = s.lockRot; }
+      spin += s.spin;
       if (s.sx !== 1 || s.sy !== 1) {
         sx *= s.sx; sy *= s.sy;
         if (!s.scaleOwn) { scx = s.scx; scy = s.scy; scaled = true; }
@@ -205,7 +206,9 @@ function placeInGroups(
     x = cx + px * ca - py * sa;
     y = cy + px * sa + py * ca;
   }
-  return { x: x + dx, y: y + dy, rot, lockRot, sx, sy };
+  // `face` is how far the object itself has turned: the orbit's angle unless
+  // locked, plus any rotation in place
+  return { x: x + dx, y: y + dy, rot, face: (lockRot ? 0 : rot) + spin, sx, sy };
 }
 
 export class CollisionWorld {
@@ -403,8 +406,8 @@ export class CollisionWorld {
       if (!t) continue;
       if (Math.abs(t.x - box.x) > box.hw + c.hw + COL) continue;
       const cs = t.sx !== 1 || t.sy !== 1 ? { ...c, hw: c.hw * Math.abs(t.sx), hh: c.hh * Math.abs(t.sy) } : c;
-      if (!t.rot) { out.push(t.x !== c.x || t.y !== c.y || cs !== c ? { ...cs, x: t.x, y: t.y } : c); continue; }
-      out.push(rotated(cs, t.x, t.y, t.rot, t.lockRot));
+      if (!t.rot && !t.face) { out.push(t.x !== c.x || t.y !== c.y || cs !== c ? { ...cs, x: t.x, y: t.y } : c); continue; }
+      out.push(rotated(cs, t.x, t.y, t.face));
     }
     return out;
   }
@@ -855,13 +858,13 @@ export function overlaps(a: Box, b: Box): boolean {
  * oriented box with it, synthesising one if it had none, and the enclosing AABB
  * is widened to match so the column index still finds it.
  *
- * APPROXIMATION, and the only one here: a **solid** keeps its axis-aligned box,
- * because `resolveSolid` has no oriented form. 12 objects in L22 are affected
- * and nothing else in the 22 levels is.
+ * A **solid** keeps its axis-aligned box: the game does not turn solids,
+ * breakables or slopes (`turnsWithGroup` in gd/triggers.ts). APPROXIMATION: a
+ * level with `kA41` does turn them, and `resolveSolid` has no oriented form.
  */
-function rotated(c: Collider, x: number, y: number, rot: number, lockRot: boolean): Collider {
+function rotated(c: Collider, x: number, y: number, rot: number): Collider {
   const out: Collider = { ...c, x, y };
-  if (c.radius !== undefined || lockRot || c.kind !== "hazard") return out;
+  if (c.radius !== undefined || !rot || c.kind !== "hazard") return out;
   const ca = Math.cos(rot), sa = Math.sin(rot);
   const base = c.obb ?? { hw: c.hw, hh: c.hh, cos: 1, sin: 0 };
   const cos = base.cos * ca - base.sin * sa;

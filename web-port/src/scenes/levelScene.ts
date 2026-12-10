@@ -38,7 +38,7 @@ import {
 } from "../gd/enterEffect.ts";
 import {
   buildTriggers, groupState, isTrigger, itemCount, parseGroups, positionedGroups, type TriggerRuntime,
-  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre } from "../gd/triggers.ts";
+  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup } from "../gd/triggers.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
 } from "../gd/objectAnim.ts";
@@ -632,6 +632,16 @@ export class LevelScene {
   /** the frame each ground pit was given at load (`gd/pits.ts`), by object index */
   private pits = new Map<number, string>();
   /** a level object or one of `synth`, by the index a draw item carries */
+  /** whether a Rotate trigger turns object `i`'s facing (`turnsWithGroup`), remembered */
+  private turnCache = new Map<number, boolean>();
+  private turns(i: number): boolean {
+    const known = this.turnCache.get(i);
+    if (known !== undefined) return known;
+    const o = this.objAt(i);
+    const v = !o || turnsWithGroup(this.level, OBJECT_DEFS.get(o.id)?.type ?? 7, o.props.get(121) === "1");
+    this.turnCache.set(i, v);
+    return v;
+  }
   private objAt(i: number): LevelObject | undefined {
     const n = this.level.objects.length;
     return i < n ? this.level.objects[i] : this.synth[i - n];
@@ -1568,7 +1578,7 @@ export class LevelScene {
       // group transform first: a moved sprite has to be culled where it is now
       let dx = 0, dy = 0, alpha = 1;
       if (up) { const uo = this.objAt(it.obj); if (uo) { dx = up.x - uo.x; dy = up.y - uo.y; } }
-      let rot = 0, cx = 0, cy = 0, lockRot = false;
+      let rot = 0, cx = 0, cy = 0, lockRot = false, spin = 0;
       let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true;
       if (rt && it.groups.length) {
         let hidden = false;
@@ -1576,6 +1586,7 @@ export class LevelScene {
           const gs = groupState(rt, g);
           dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
           if (gs.rot) { rot += gs.rot; cx = gs.cx; cy = gs.cy; lockRot = gs.lockRot; }
+          spin += gs.spin;
           if (gs.sx !== 1 || gs.sy !== 1) {
             gsx *= gs.sx; gsy *= gs.sy;
             if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; }
@@ -1665,8 +1676,9 @@ export class LevelScene {
         const px = ix - cx, py = iy - cy;
         ix = cx + px * ca - py * sa;
         iy = cy + px * sa + py * ca;
-        if (!lockRot) irot += rot;
+        if (!lockRot && this.turns(it.obj)) irot += rot;
       }
+      if (spin && this.turns(it.obj)) irot += spin;
       let x = ix + dx;
       const cull = it.cull * Math.max(1, Math.abs(gsx), Math.abs(gsy));
       if (x + cull < left || x - cull > right) continue;
