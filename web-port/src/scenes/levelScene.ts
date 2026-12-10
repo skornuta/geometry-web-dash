@@ -328,6 +328,8 @@ export class LevelScene {
   private curObj = -1;
   /** Objects removed this attempt (breakable blocks and collected coins). */
   destroyed?: Set<number>;
+  /** mod menu Show Layout: when set, only these objects (the ones that collide or act) are drawn */
+  layoutOnly?: Set<number> | null;
   /**
    * Object indices of secret coins already collected **in a previous session**
    * (from the save). Those draw as white outlines, as the game does. Coins
@@ -1572,6 +1574,7 @@ export class LevelScene {
       }
       // Removed objects (including collected coins) no longer draw.
       if (this.destroyed?.has(it.obj)) continue;
+      if (this.layoutOnly && !this.layoutOnly.has(it.obj)) continue;
       // UI objects (3613) draw in their own pass, at their place on screen
       const up = uiPos?.get(it.obj);
       if (ui ? !up : !!up) continue;

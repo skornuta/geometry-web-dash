@@ -990,6 +990,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
   const hitboxTrail: { x: number; y: number; half: number }[] = [];
+  /** Show Layout: the objects that collide or act */
+  const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
+  const coinItems = world.interactives.filter((it) => it.kind === "coin");
   let confirming = { pick: "", at: 0 };
   /** Frame Stepper: the frames stepped through, so `,` can go back */
   const frameBack: { snap: SimState; camY: number }[] = [];
@@ -1383,10 +1386,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!w.active || gigaHack().noWaveTrail) return;
     w.clearBehind(player.x - resolveView(renderer.canvas.width, renderer.canvas.height).viewW);
     const c = w.color;
-    for (const [half, a, r, g, b] of [
-      [6 * w.size, 1, c[0] / 255, c[1] / 255, c[2] / 255],
-      [2 * w.size, 0.65, 1, 1, 1],
-    ] as const) {
+    const k = gigaHack().waveTrailSize;
+    const passes: [number, number, number, number, number][] = [
+      [6 * w.size * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
+      [2 * w.size * k, 0.65, 1, 1, 1],
+    ];
+    if (gigaHack().solidWaveTrail) passes.length = 1;
+    for (const [half, a, r, g, b] of passes) {
       w.forEachSegment((x0, y0, x1, y1) => {
         const l = Math.hypot(x1 - x0, y1 - y0) || 1;
         const ox = (-(y1 - y0) / l) * half, oy = ((x1 - x0) / l) * half;
@@ -1562,6 +1568,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     debugFlags.noclip = params.get("noclip") === "1" || gh.noclip;
     checkpoints.quick = gh.quickCheckpoints;
     checkpoints.unlimited = gh.checkpointLimit;
+    debugFlags.hazardScale = gh.hitboxMultiplier ? gh.hitboxScale : 1;
     // Noclip Tint: a red wash that fades, set off by each skipped death
     if (gh.noclipTint && debugFlags.noclip && debugFlags.noclipSteps !== tintSeen) tint.style.opacity = "0.28";
     else if (tint.style.opacity !== "0") tint.style.opacity = String(Math.max(0, Number(tint.style.opacity) - frame * 1.6));
@@ -1614,6 +1621,16 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       acc = advanceFixedSteps(acc, frame, () => {
         if (inputQueue.length) drainInputs(stepWall); else stepClock += stepWall;
         stepGame();
+        if (gh.autoPickupCoins && !sim.dead) {
+          // Auto Pickup Coins: a coin the player has drawn level with is taken
+          for (const it of coinItems) {
+            if (it.x <= player.x && !sim.collected.has(it.index)) {
+              sim.collected.add(it.index);
+              sim.destroyed.add(it.obj);
+              sim.effects.push({ kind: "coin", player: 0, obj: it.obj, id: it.id, index: it.index, x: it.x, y: it.y });
+            }
+          }
+        }
         if (gh.hitboxTrail) {
           hitboxTrail.push({ x: player.x, y: player.y, half: half0 * (player.mini ? MINI_SCALE : 1) });
           while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
@@ -1946,7 +1963,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // (`prePixelateShader` win 0x4860a0)
     const pixelOn = !!sh && !!rtc && (sh.pxX > 1 || sh.pxY > 1
       || rtc.tweens.some((w) => w.kind === "shader" && (w.field === "pxX" || w.field === "pxY")));
-    const shaderOn = !gigaHack().noShaders && !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0
+    const shaderOn = !gigaHack().noShaders && !gigaHack().showLayout && !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0
       || sh.glStrength > 0 || pixelOn || sh.splitCols !== 0 || sh.splitRows !== 0 || sh.mbX !== 0 || sh.mbY !== 0 || sh.piX !== 0 || sh.piY !== 0);
     // The shaders take only the layers in Shader Setup's range (`rt.shaderZ`):
     // the frame goes down in the game's layer order — 1 background, 3–7
@@ -2162,11 +2179,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     scene.drawBackground(vX, vY, zvW, zvH);
     layerClose(1);
     layerOpen(2);
-    scene.drawMiddleground(vX, vY, zvW, zvH, zoom);
+    if (!gigaHack().showLayout) scene.drawMiddleground(vX, vY, zvW, zvH, zoom);
     layerClose(2);
     // breakable blocks the player has smashed stop being drawn as well as
     // colliding; the set is per-attempt and cleared by resetSim
     scene.destroyed = sim.destroyed;
+    scene.layoutOnly = gigaHack().showLayout ? layoutObjs : null;
     // the pulse runs on level time; in practice the game holds it at 0.5
     // (`updateVisibility` m1 0xa4dd4 — APPROXIMATION A51: the +0x3059 case,
     // practice with the music synced, is not identified and not modelled)
@@ -2177,7 +2195,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         else audioFx.step(lt - audioFx.clock, practice);
       } else stepPulse(meterPulse, audio.musicPeak());
     }
-    scene.audioPulse = practice || gigaHack().noPulse ? 0.5 : audioFx ? audioFx.value : meterPulse.p1;
+    scene.audioPulse = practice || gigaHack().noPulse || gigaHack().showLayout ? 0.5 : audioFx ? audioFx.value : meterPulse.p1;
     // custom particle objects (2065) run on the render frame, like the other
     // object emitters, and hold still while paused
     if (!paused) scene.stepParticles(frame, vX - zvWObj / 2, vX + zvWObj / 2);

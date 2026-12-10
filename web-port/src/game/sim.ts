@@ -896,6 +896,8 @@ function note(s: SimState, what: string) {
 /** debug (`?noclip=1`): nothing kills the player, so a screenshot can be taken anywhere in a level */
 export const debugFlags = {
   noclip: false,
+  /** mod menu: scales the box hazards are tested against (1 = the game's) */
+  hazardScale: 1,
   /** with noclip on: the steps a death was skipped on, and how many separate deaths that was */
   noclipSteps: 0, noclipDeaths: 0, lastHitStep: -2,
 };
@@ -2007,7 +2009,7 @@ function stepCore(
   // Go frame 2437, the real run drops past a spike's tip while its edge
   // overlaps the next block by 0.74 units, the block lifts it to y=45, and it
   // jumps on — the port died on the spike from the pre-landing position.
-  const hb: Box = { x: player.x, y: player.y, hw: modeHalf, hh: modeHalf };
+  const hb: Box = { x: player.x, y: player.y, hw: modeHalf * debugFlags.hazardScale, hh: modeHalf * debugFlags.hazardScale };
   for (const c of near) {
     if (c.kind !== "hazard") continue;
     // the ship's box turns with it against a tilted hazard (see `easeShipRotation`)
