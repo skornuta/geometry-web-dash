@@ -1,0 +1,26 @@
+-- generated from SCHEMA in accounts.js: npm run gen:schema
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL UNIQUE,
+  email_hash TEXT NOT NULL,
+  pass_hash TEXT NOT NULL,
+  pass_salt TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  banned INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resets (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scores (
+  user_id INTEGER NOT NULL,
+  level_key TEXT NOT NULL,
+  percent INTEGER NOT NULL,
+  verified INTEGER NOT NULL,
+  stars INTEGER NOT NULL DEFAULT 0,
+  rank INTEGER NOT NULL DEFAULT 0,
+  level_name TEXT NOT NULL DEFAULT '',
+  run TEXT,
+  updated INTEGER NOT NULL,
+  PRIMARY KEY (user_id, level_key)
+);
+CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);

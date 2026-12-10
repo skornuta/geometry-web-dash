@@ -16,7 +16,9 @@
     "gen:hitboxes": "node scripts/gen-hitboxes.mjs",
     "gen:anim": "node scripts/gen-anim.mjs",
     "gen:colors": "node scripts/gen-color-sprites.mjs",
-    "gen:native": "node scripts/gen-native-geometry.mjs"
+    "gen:native": "node scripts/gen-native-geometry.mjs",
+    "gen:frame-sizes": "node scripts/gen-frame-sizes.mjs",
+    "gen:schema": "node -e \"import('./proxy/accounts.js').then(m=>require('fs').writeFileSync('proxy/schema.sql','-- generated from SCHEMA in accounts.js: npm run gen:schema\\\\n'+m.SCHEMA.trim()+'\\\\n'))\""
   },
   "engines": {
     "//": "Node 24 for `node --test` with TypeScript type-stripping; Node 20 cannot load the tests' .ts imports at all",

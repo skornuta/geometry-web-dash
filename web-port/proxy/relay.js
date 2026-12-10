@@ -45,6 +45,9 @@ async function post(endpoint, fields) {
   return answer;
 }
 
+/** the level server's download answer for one level (accounts: the trusted copy a run is checked against) */
+export const fetchLevelText = (id) => post("downloadGJLevel22.php", { levelID: String(id) });
+
 const digits = (v, max = 12) => typeof v === "string" && v.length <= max && /^\d+$/.test(v);
 
 function cors(origin, allowed) {

@@ -6,3 +6,8 @@ data/
 
 # screenshot-verification output
 shot*.png
+
+# generated from the game's atlases (npm run gen:frame-sizes)
+proxy/frame-sizes.json
+# local accounts database of the dev server
+.dev-accounts.sqlite*

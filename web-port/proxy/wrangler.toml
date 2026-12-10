@@ -5,3 +5,18 @@ compatibility_date = "2026-01-01"
 [vars]
 # the sites allowed to call the relay, comma-separated
 ALLOWED_ORIGINS = "https://geometryweb.me,https://www.geometryweb.me"
+# where the game is served: main levels are read from it, reset links point at it
+SITE_URL = "https://geometryweb.me"
+# "1" replays runs inside the request (needs the paid plan's CPU time);
+# "0" leaves them for scripts/verify-pending.mjs
+VERIFY_INLINE = "0"
+
+# Accounts and the leaderboard. Create the database once with
+#   npx wrangler d1 create geometry-web-dash
+# put the id it prints below, then load the tables:
+#   npx wrangler d1 execute geometry-web-dash --remote --file=schema.sql
+# Secrets (npx wrangler secret put NAME): PEPPER, ADMIN_KEY, RESEND_API_KEY, MAIL_FROM
+[[d1_databases]]
+binding = "DB"
+database_name = "geometry-web-dash"
+database_id = "REPLACE_WITH_THE_ID_WRANGLER_PRINTS"
