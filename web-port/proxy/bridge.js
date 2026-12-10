@@ -1,0 +1,104 @@
+// The level server refuses every request that comes from Cloudflare, so a
+// relay hosted there cannot ask it anything. This is the way round: a machine
+// the server does accept (scripts/relay-host.mjs on a home connection) keeps
+// one WebSocket open to this object, and the relay sends its questions down
+// it. Answers are kept in the database, so what has been fetched once is still
+// served while no host is connected.
+
+/** the only questions the host is ever asked */
+export const BRIDGE_ENDPOINTS = new Set(["getGJLevels21.php", "downloadGJLevel22.php", "getGJSongInfo.php"]);
+const PART = 400_000; // characters a WebSocket message carries at most
+
+export class Bridge {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.waiting = new Map();
+    this.n = 0;
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+  async fetch(request) {
+    if (request.headers.get("Upgrade") === "websocket") {
+      const pair = new WebSocketPair();
+      for (const old of this.ctx.getWebSockets()) { try { old.close(1000, "replaced"); } catch { /* gone */ } }
+      this.ctx.acceptWebSocket(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0], headers: { "Sec-WebSocket-Protocol": "gdbridge" } });
+    }
+    const socket = this.ctx.getWebSockets()[0];
+    if (!socket) return new Response("no host", { status: 503 });
+    const job = await request.json();
+    const id = `${Date.now()}-${++this.n}`;
+    const answer = new Promise((res, rej) => {
+      const t = setTimeout(() => { this.waiting.delete(id); rej(new Error("the host did not answer")); }, 25000);
+      this.waiting.set(id, { res, rej, t, parts: [] });
+    });
+    try {
+      socket.send(JSON.stringify({ id, endpoint: job.endpoint, fields: job.fields }));
+      return new Response(await answer);
+    } catch (e) {
+      return new Response(String(e.message ?? e), { status: 504 });
+    }
+  }
+  webSocketMessage(_ws, message) {
+    let m;
+    try { m = JSON.parse(message); } catch { return; }
+    const w = this.waiting.get(m.id);
+    if (!w) return;
+    if (m.error) { clearTimeout(w.t); this.waiting.delete(m.id); w.rej(new Error(m.error)); return; }
+    w.parts.push(String(m.part ?? ""));
+    if (m.last) { clearTimeout(w.t); this.waiting.delete(m.id); w.res(w.parts.join("")); }
+  }
+  webSocketClose() { /* the host reconnects by itself */ }
+  webSocketError() { /* the host reconnects by itself */ }
+}
+
+/** how long an answer is served without asking again, in seconds */
+const FRESH = { "getGJLevels21.php": 300, "downloadGJLevel22.php": 86400, "getGJSongInfo.php": 7 * 86400 };
+const MAX_KEPT = 1_500_000; // a database row holds about 2 MB
+
+/**
+ * The relay's way to the level server on Cloudflare: a kept answer while it is
+ * fresh, else the host, else the kept answer however old, else a refusal.
+ * @param {{ db: any, bridge: { fetch: (r: Request) => Promise<Response> }, now?: () => number }} o
+ */
+export function bridgedUpstream(o) {
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  return async (endpoint, fields) => {
+    if (!BRIDGE_ENDPOINTS.has(endpoint)) throw new Error("unknown question");
+    const key = `${endpoint}?${new URLSearchParams(Object.entries(fields).sort()).toString()}`;
+    const kept = await o.db.prepare("SELECT body, fetched FROM upstream WHERE key = ?").bind(key).first();
+    if (kept && now() - kept.fetched < FRESH[endpoint]) return kept.body;
+    let problem = "";
+    try {
+      const res = await o.bridge.fetch(new Request("https://bridge/ask", { method: "POST", body: JSON.stringify({ endpoint, fields }) }));
+      if (res.ok) {
+        const body = await res.text();
+        // "-1" is the server's "nothing": not worth keeping in place of a real answer
+        if (body.length <= MAX_KEPT && body.trim() !== "-1") {
+          await o.db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, fetched = excluded.fetched")
+            .bind(key, body, now()).run();
+        }
+        return body;
+      }
+      problem = res.status === 503 ? "online levels are offline right now" : await res.text();
+    } catch (e) { problem = String(e.message ?? e); }
+    if (kept) return kept.body;
+    throw new Error(problem);
+  };
+}
+
+/** does this request carry the admin key as its second WebSocket protocol? */
+export function bridgeKeyOk(request, key) {
+  const offered = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
+  const given = offered[1] ?? "";
+  if (!key || offered[0] !== "gdbridge" || given.length !== key.length) return false;
+  let diff = 0;
+  for (let i = 0; i < key.length; i++) diff |= given.charCodeAt(i) ^ key.charCodeAt(i);
+  return diff === 0;
+}
+
+/** split an answer into the messages the host sends back */
+export function answerParts(id, body) {
+  const out = [];
+  for (let i = 0; i === 0 || i < body.length; i += PART) out.push({ id, part: body.slice(i, i + PART), last: i + PART >= body.length });
+  return out;
+}

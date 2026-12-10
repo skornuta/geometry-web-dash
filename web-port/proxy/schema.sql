@@ -24,3 +24,5 @@ CREATE TABLE IF NOT EXISTS scores (
   PRIMARY KEY (user_id, level_key)
 );
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
+-- the level server's answers, kept so they are served while no host is connected (bridge.js)
+CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);

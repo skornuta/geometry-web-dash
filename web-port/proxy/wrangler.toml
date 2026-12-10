@@ -20,3 +20,12 @@ VERIFY_INLINE = "0"
 binding = "DB"
 database_name = "geometry-web-dash"
 database_id = "d97f168c-9068-4c9e-aa13-84dd66589a27"
+
+# the connection to a machine the level server accepts (bridge.js)
+[[durable_objects.bindings]]
+name = "BRIDGE"
+class_name = "Bridge"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Bridge"]

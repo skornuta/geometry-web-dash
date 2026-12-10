@@ -20,7 +20,7 @@
 const SERVER = "https://www.boomlings.com/database/";
 /** the game client's own shared secret for level requests (public knowledge) */
 const SECRET = "Wmfd2893gb7";
-const SONG_HOSTS = new Set(["audio.ngfiles.com", "geometrydashfiles.b-cdn.net"]);
+const SONG_HOSTS = new Set(["audio.ngfiles.com", "geometrydashfiles.b-cdn.net", "geometrydashcontent.b-cdn.net"]);
 /**
  * search types the page may ask for: 0 text, 1 downloads, 2 likes, 3 trending,
  * 4 recent, 5 one user's levels (q = the user id), 6 featured, 7 magic,
@@ -30,7 +30,8 @@ const SEARCH_TYPES = new Set(["0", "1", "2", "3", "4", "5", "6", "7", "11", "16"
 /** `diff`: comma list of -3 auto, -2 demon, -1 N/A, 1 easy .. 5 insane; `len`: 0 tiny .. 5 platformer */
 const listOf = (v, re) => typeof v === "string" && v.length <= 24 && v.split(",").every((x) => re.test(x));
 
-async function post(endpoint, fields) {
+/** ask the level server itself; only works from an address it accepts (it refuses Cloudflare's) */
+export async function post(endpoint, fields) {
   const body = new URLSearchParams({ gameVersion: "22", binaryVersion: "42", ...fields, secret: SECRET });
   const res = await fetch(SERVER + endpoint, {
     method: "POST",
@@ -41,7 +42,7 @@ async function post(endpoint, fields) {
   const answer = await res.text();
   // a refusal from the server's front door (Cloudflare "error code: 1005" with a
   // 403, say) is not an answer: report it, so it is neither parsed nor cached
-  if (!res.ok) throw new Error(`the level server answered ${res.status}: ${answer.trim().slice(0, 80)}`);
+  if (!res.ok) throw new Error(`the level server answered ${res.status}: ${answer.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300)}`);
   return answer;
 }
 
@@ -66,7 +67,8 @@ const text = (body, status, headers, maxAge = 0) => new Response(body, {
 
 /**
  * @param {Request} request
- * @param {{ allowedOrigins?: string[], prefix?: string }} [opts]
+ * @param {{ allowedOrigins?: string[], prefix?: string, upstream?: (endpoint: string, fields: Record<string,string>) => Promise<string> }} [opts]
+ *   upstream: how to reach the level server when this code cannot do it directly.
  *   allowedOrigins: who may call (default everyone). prefix: a path prefix to strip ("/gdproxy").
  * @returns {Promise<Response>}
  */
@@ -83,6 +85,7 @@ export async function handle(request, opts = {}) {
   if (opts.prefix && path.startsWith(opts.prefix)) path = path.slice(opts.prefix.length);
   const q = url.searchParams;
 
+  const ask = opts.upstream ?? post;
   try {
     if (path === "/search") {
       const str = (q.get("q") ?? "").slice(0, 60);
@@ -98,20 +101,20 @@ export async function handle(request, opts = {}) {
         featured: "0", original: "0", twoPlayer: "0", coins: "0", epic: "0",
       };
       if (star === "1") form.star = "1";
-      const body = await post("getGJLevels21.php", form);
+      const body = await ask("getGJLevels21.php", form);
       return text(body, 200, headers, 60);
     }
     if (path === "/level") {
       const id = q.get("id");
       if (!digits(id)) return text("bad request", 400, headers);
-      const body = await post("downloadGJLevel22.php", { levelID: id });
+      const body = await ask("downloadGJLevel22.php", { levelID: id });
       return text(body, 200, headers, 300);
     }
     if (path === "/song") {
       const id = q.get("id");
       if (!digits(id)) return text("bad request", 400, headers);
       // a failed lookup still leaves the library CDN to try
-      const info = await post("getGJSongInfo.php", { songID: id }).catch(() => "");
+      const info = await ask("getGJSongInfo.php", { songID: id }).catch(() => "");
       const parts = info.split("~|~");
       const at = parts.indexOf("10");
       let link = at >= 0 && at % 2 === 0 ? decodeURIComponent(parts[at + 1] ?? "") : "";
