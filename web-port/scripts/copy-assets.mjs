@@ -59,8 +59,10 @@ for (const f of files) {
     n++;
   }
 }
-// sfx + levels folders wholesale (small)
-for (const dir of ["sfx", "levels"]) {
+// sfx + levels + songs folders wholesale (small): the game reads an SFX or Song
+// trigger's bundled file from `sfx/` and `songs/` (see src/gd/audioPaths.ts)
+for (const dir of ["sfx", "levels", "songs"]) {
+  if (!existsSync(join(src, dir))) continue;
   cpSync(join(src, dir), join(dst, dir), { recursive: true });
   n += readdirSync(join(src, dir)).length;
 }

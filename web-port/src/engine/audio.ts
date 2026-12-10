@@ -66,6 +66,30 @@ export class AudioEngine {
     return buf;
   }
 
+  /**
+   * The first of `urls` that loads — a bundled file, then where it can be
+   * downloaded from. Remembered under the first URL, so the second lookup of a
+   * sound that only the fallback has does not ask for the bundled file again.
+   */
+  private missing = new Set<string>();
+  async loadAny(urls: string | string[]): Promise<AudioBuffer> {
+    if (typeof urls === "string") return this.load(urls);
+    const cached = this.buffers.get(urls[0]);
+    if (cached) return cached;
+    // a sound that is nowhere stays silent without asking again each time it fires
+    if (this.missing.has(urls[0])) throw new Error(`audio ${urls[0]}: not available`);
+    let last: unknown = new Error("no audio source");
+    for (const url of urls) {
+      try {
+        const buf = await this.load(url);
+        this.buffers.set(urls[0], buf);
+        return buf;
+      } catch (e) { last = e; }
+    }
+    this.missing.add(urls[0]);
+    throw last;
+  }
+
   private musicUrl: string | null = null;
 
   /**
@@ -172,13 +196,13 @@ export class AudioEngine {
    * an `end` of 0 plays to the end of the song.
    */
   async playChannel(
-    channel: number, url: string,
+    channel: number, url: string | string[],
     o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean },
   ) {
     this.ensure();
     const request = this.channelRequest;
     let buf: AudioBuffer;
-    try { buf = await this.load(url); } catch (e) { this.warnOnce(url, e); return; }
+    try { buf = await this.loadAny(url); } catch (e) { this.warnOnce(typeof url === "string" ? url : url[0], e); return; }
     if (request !== this.channelRequest) return;
     if (channel === 0) { try { this.musicSource?.stop(); } catch { /* not started */ } this.musicSource = null; }
     this.stopChannel(channel);
@@ -234,14 +258,14 @@ export class AudioEngine {
 
   /** an SFX trigger's sound (`sub_17bcc0`): like `playChannel`, through the effects volume */
   async playSound(
-    url: string,
+    url: string | string[],
     o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean },
     tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean },
   ) {
     this.ensure();
     const request = this.channelRequest;
     let buf: AudioBuffer;
-    try { buf = await this.load(url); } catch (e) { this.warnOnce(url, e); return; }
+    try { buf = await this.loadAny(url); } catch (e) { this.warnOnce(typeof url === "string" ? url : url[0], e); return; }
     if (request !== this.channelRequest) return;
     if (tag.unique) this.editSounds({ groups: [], sfxGroup: 0, uniqueId: tag.uniqueId, byGroup: 0 }, { stop: true, dur: 0 });
     const ctx = this.ctx!, now = ctx.currentTime;
@@ -299,7 +323,7 @@ export class AudioEngine {
   }
 
   /** fetch and decode a song ahead of the trigger that plays it (key 399) */
-  prepare(url: string) { this.ensure(); void this.load(url).catch((e) => this.warnOnce(url, e)); }
+  prepare(url: string | string[]) { this.ensure(); void this.loadAny(url).catch((e) => this.warnOnce(typeof url === "string" ? url : url[0], e)); }
 
   private stopChannel(channel: number) {
     const c = this.channels.get(channel);
