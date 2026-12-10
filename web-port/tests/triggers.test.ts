@@ -470,3 +470,14 @@ test("Dash (Level 22) crusher ceiling (group 265) descends and holds flat at -12
   assert.ok(Math.abs(g.dy - -122.1) < 0.2, `expected g265.dy ≈ -122.1, got ${g.dy}`);
 });
 
+
+test("Scale 2067: a factor of 0 is 1, a negative factor is used (win 0x21f4c0)", () => {
+  const level = fakeLevel([
+    { id: 2067, x: 0, props: { 51: "3", 150: "0", 151: "2" } },
+    { id: 2067, x: 0, props: { 51: "4", 150: "-1", 151: "-0.5" } },
+  ]);
+  const rt = createRuntime(level);
+  updateTriggers(rt, buildTriggers(level), 0, 1 / 60);
+  assert.deepEqual([groupState(rt, 3).sx, groupState(rt, 3).sy], [1, 2]);
+  assert.deepEqual([groupState(rt, 4).sx, groupState(rt, 4).sy], [-1, -0.5]);
+});

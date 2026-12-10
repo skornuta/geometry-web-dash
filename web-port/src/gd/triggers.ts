@@ -3170,9 +3170,11 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     case 2067: { // scale
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
-      let fx = propFloat(t.props, P.SCALE_X_BY, 1);
-      let fy = propFloat(t.props, P.SCALE_Y_BY, 1);
-      if (!(fx > 0) || !(fy > 0)) return;
+      // `triggerTransformCommand` (win 0x21f4c0-0x21f53b): a factor of exactly
+      // 0 (which is also what an absent key reads as) becomes 1; any other
+      // value is used as it is, negatives included (they mirror the group)
+      let fx = propFloat(t.props, P.SCALE_X_BY, 0) || 1;
+      let fy = propFloat(t.props, P.SCALE_Y_BY, 0) || 1;
       // "divide by" undoes an earlier scale by the same factor
       if (propBool(t.props, P.SCALE_DIV_X)) fx = 1 / fx;
       if (propBool(t.props, P.SCALE_DIV_Y)) fy = 1 / fy;
@@ -3654,7 +3656,8 @@ export function updateTriggers(
     } else if (w.kind === "scale") {
       // factors compound: the group is at 1 + (f-1)·k of its start
       const s = groupState(rt, w.group);
-      const m = (f: number, q: number) => 1 + (f - 1) * q;
+      // (a negative factor passes through 0 on the way: never divide by it)
+      const m = (f: number, q: number) => (1 + (f - 1) * q) || 1e-6;
       s.sx *= m(w.fx, k) / m(w.fx, w.kPrev);
       s.sy *= m(w.fy, k) / m(w.fy, w.kPrev);
       w.kPrev = k;
