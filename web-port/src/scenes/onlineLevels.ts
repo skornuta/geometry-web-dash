@@ -28,6 +28,7 @@ import { SceneFade } from "../engine/transition.ts";
 import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
+import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
   LENGTH_NAMES, downloadLevel, emptySearch, searchLevels,
@@ -141,7 +142,7 @@ const compact = (n: number) =>
 const songOf = (l: OnlineLevel) => (l.songId ? l.songName : OFFICIAL_SONGS[l.officialSong] ?? "Stereo Madness");
 
 type View = "search" | "browse" | "info";
-interface Stored { view: View; req: SearchRequest; page: number; scroll: number; level: OnlineLevel | null; text: string }
+interface Stored { view: View; req: SearchRequest; page: number; scroll: number; level: OnlineLevel | null; text: string; saved?: boolean }
 
 export async function startOnlineLevels(renderer: Renderer) {
   const fade = new SceneFade(renderer);
@@ -217,15 +218,31 @@ export async function startOnlineLevels(renderer: Renderer) {
   const setPopup = (on: boolean) => { popup = on; layout = ""; };
 
   const persist = () => {
-    const s: Stored = { view, req, page, scroll, level, text: field.value };
+    const s: Stored = { view, req, page, scroll, level, text: field.value, saved: savedMode };
     try { sessionStorage.setItem(STATE_KEY, JSON.stringify(s)); } catch { /* private mode */ }
   };
 
   const maxScroll = () => Math.max(0, levels.length * CELL_H - LIST.h);
+  /** the list being browsed is the Saved Levels, not a search */
+  let savedMode = false;
+  /** ids with a saved copy, for the level page's Delete button */
+  const savedIds = new Set<number>();
+  void listSaved().then((list) => { for (const s of list) savedIds.add(s.id); layout = ""; }).catch(() => {});
   const load = async () => {
     const mine = ++request;
     busy = true; status = ""; levels = []; scroll = 0;
     try {
+      if (savedMode) {
+        // Saved Levels: read from this browser, the level server is not asked
+        const list = await listSaved();
+        if (mine !== request) return;
+        levels = list.map((s) => s.level);
+        savedIds.clear();
+        for (const s of list) savedIds.add(s.id);
+        total = levels.length;
+        status = levels.length ? "" : "No saved levels yet";
+        return;
+      }
       const res = await searchLevels(req, page);
       if (mine !== request) return;
       levels = res.levels;
@@ -247,7 +264,21 @@ export async function startOnlineLevels(renderer: Renderer) {
     layout = "";
     persist();
   };
+  const startSaved = () => {
+    savedMode = true;
+    page = 0;
+    show("browse");
+    void load();
+  };
+  const removeSaved = async () => {
+    if (!level || busy) return;
+    const id = level.id;
+    await deleteSaved(id).catch(() => {});
+    savedIds.delete(id);
+    if (savedMode) { show("browse"); void load(); } else layout = "";
+  };
   const startSearch = (type: number, query: string) => {
+    savedMode = false;
     req = {
       type, query: query.trim(),
       diffs: [...filters.diffs], lengths: [...filters.lengths], star: filters.star,
@@ -257,7 +288,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     void load();
   };
   const turnPage = (d: number) => {
-    if (busy) return;
+    if (busy || savedMode) return;
     const next = page + d;
     if (next < 0 || (d > 0 && (page + 1) * 10 >= total)) return;
     page = next;
@@ -268,7 +299,17 @@ export async function startOnlineLevels(renderer: Renderer) {
     busy = true;
     status = "Downloading...";
     try {
-      const custom = await downloadLevel(level.id);
+      let custom;
+      try {
+        custom = await downloadLevel(level.id);
+        // every level opened to play goes into Saved Levels
+        await saveLevel(level, custom).then(() => { savedIds.add(level!.id); }).catch((e) => console.error("saved levels:", e));
+      } catch (e) {
+        // the level server cannot be reached: play the saved copy, if there is one
+        const kept = await getSaved(level.id).catch(() => undefined);
+        if (!kept) throw e;
+        custom = kept.custom;
+      }
       storeCustomLevel({ ...custom, name: level.name });
       persist();
       fade.go(() => { location.href = "?custom=1"; });
@@ -347,6 +388,11 @@ export async function startOnlineLevels(renderer: Renderer) {
       sprite("find", "GJ_longBtn06_001.png", bx + 42.5, Y(BAR.y), () => startSearch(0, field.value));
       // the user button: the typed text as a creator's name is what a text search already matches
       sprite("user", "GJ_longBtn05_001.png", bx + 85, Y(BAR.y), () => startSearch(0, field.value));
+      menu.add(new MenuItem({
+        id: "saved", content: { w: 70, h: 30 }, x: R - 45, y: T - 22,
+        onActivate: startSaved,
+        render: (_r, px, py, s) => textButton("Saved", px, py, 70, 30, 0.6, s),
+      }));
       for (const q of QUICK) {
         const wide = q.row === 0;
         const frame = wide ? "GJ_longBtn03_001.png" : "GJ_longBtn04_001.png";
@@ -395,6 +441,13 @@ export async function startOnlineLevels(renderer: Renderer) {
     } else {
       sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
       sprite("info", "GJ_infoBtn_001.png", R - 30.5, Y(190.5), () => setPopup(true));
+      if (level && savedIds.has(level.id)) {
+        menu.add(new MenuItem({
+          id: "delete", content: { w: 70, h: 30 }, x: R - 45, y: T - 22,
+          onActivate: () => { void removeSaved(); },
+          render: (_r, px, py, s) => textButton("Delete", px, py, 70, 30, 0.55, s),
+        }));
+      }
     }
   };
 
@@ -536,7 +589,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     drawUiSprite(renderer, side, r.x0 + r.w + 7, Y(LIST.y), { scaleY: LIST.h / 64, flipX: true });
     drawUiSprite(renderer, F("GJ_table_bottom_001.png"), 0, r.y0 - 8);
     drawUiSprite(renderer, F("GJ_table_top_001.png"), 0, r.y0 + r.h + 14);
-    label(font, TITLES[req.type] ?? "Online Levels", 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
+    label(font, savedMode ? "Saved Levels" : TITLES[req.type] ?? "Online Levels", 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
     if (levels.length) {
       const first = page * 10 + 1;
       label(goldFont, `${first} to ${first + levels.length - 1} of ${total}`, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
@@ -631,6 +684,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       filters.star = req.star;
       page = s.page;
       level = s.level;
+      savedMode = !!s.saved;
       if (s.view !== "search") {
         const keep = s.scroll ?? 0;
         void load().then(() => { scroll = Math.min(maxScroll(), keep); });
