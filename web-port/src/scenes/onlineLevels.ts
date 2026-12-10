@@ -384,10 +384,10 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (view === "search") {
       // APPROXIMATION: the three bar buttons' spacing
       const bx = FIELD.x + FIELD.w / 2 + 4 + 19.75;
-      sprite("clear", "GJ_longBtn07_001.png", bx, Y(BAR.y), () => { field.value = ""; persist(); });
-      sprite("find", "GJ_longBtn06_001.png", bx + 42.5, Y(BAR.y), () => startSearch(0, field.value));
+      sprite("find", "GJ_longBtn06_001.png", bx, Y(BAR.y), () => startSearch(0, field.value));
+      sprite("user", "GJ_longBtn05_001.png", bx + 42.5, Y(BAR.y), () => startSearch(0, field.value));
+      sprite("clear", "GJ_longBtn07_001.png", bx + 85, Y(BAR.y), () => { field.value = ""; persist(); });
       // the user button: the typed text as a creator's name is what a text search already matches
-      sprite("user", "GJ_longBtn05_001.png", bx + 85, Y(BAR.y), () => startSearch(0, field.value));
       menu.add(new MenuItem({
         id: "saved", content: { w: 70, h: 30 }, x: R - 45, y: T - 22,
         onActivate: startSaved,
