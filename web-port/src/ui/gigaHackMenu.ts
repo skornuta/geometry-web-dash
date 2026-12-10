@@ -6,13 +6,15 @@
  * title and fold when it is clicked. It is drawn in the DOM, over the canvas,
  * because it is a tool laid on top of the game rather than one of its screens.
  */
+import "@fontsource-variable/nunito";
 import {
   GIGAHACK_ACCENTS, GIGAHACK_CHEATS, GIGAHACK_WINDOWS, gigaHack, gigaHackLayout, saveGigaHackLayout, setGigaHack,
   type GigaHackEntry, type GigaHackId,
 } from "../gd/gigahack.ts";
 
 const WIDTH = 190, GAP = 4, ROW = 22;
-const TEXT = "#cfcfcf";
+const TEXT = "#d6d6d6";
+export const FONT = '"Nunito Variable",Nunito,ui-rounded,system-ui,sans-serif';
 let root: HTMLDivElement | undefined;
 let actionHandler: ((action: string) => void) | undefined;
 /** the hack waiting for a key to be bound to it */
@@ -161,7 +163,7 @@ function applyTheme() {
 function build(): HTMLDivElement {
   repaint.length = 0;
   const el = css(document.createElement("div"), "position:fixed;inset:0;z-index:50;display:none;pointer-events:none;"
-    + `font:13px/1 Montserrat,Nunito,"Varela Round",ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:${TEXT}`);
+    + `font:600 13px/1 ${FONT};color:${TEXT}`);
 
   // the search box sits in a window of its own, first in the row
   const windows: { title: string; body: HTMLElement; win: HTMLElement }[] = [];
@@ -178,7 +180,7 @@ function build(): HTMLDivElement {
     const dash = css(document.createElement("span"), "position:absolute;left:8px;font-weight:700");
     dash.textContent = "\u2013";
     head.append(dash, w.title);
-    css(head, `position:relative;height:${ROW}px;line-height:${ROW}px;text-align:center;font-weight:700;font-size:14px;color:#fff;`
+    css(head, `position:relative;height:${ROW}px;line-height:${ROW}px;text-align:center;font-weight:800;font-size:14px;color:#fff;`
       + "cursor:grab;user-select:none");
     const body = document.createElement("div");
     body.style.cssText = "max-height:calc(100vh - 60px);overflow-y:auto;scrollbar-width:thin;padding:2px 0 3px";
@@ -367,4 +369,21 @@ export function installGigaHack() {
       paintAll();
     }
   }, true);
+}
+
+let toast: HTMLElement | undefined;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** a short note in the menu's own style, bottom centre */
+export function gigaHackToast(text: string) {
+  if (!toast) {
+    toast = css(document.createElement("div"), `position:fixed;left:50%;bottom:36px;transform:translateX(-50%);z-index:60;`
+      + `padding:7px 14px;background:rgba(43,43,43,.95);color:#fff;font:700 14px/1 ${FONT};pointer-events:none;`
+      + "transition:opacity .2s;box-shadow:0 2px 10px rgba(0,0,0,.45)");
+    document.body.appendChild(toast);
+  }
+  toast.textContent = text;
+  toast.style.borderBottom = `3px solid ${accent()}`;
+  toast.style.opacity = "1";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast!.style.opacity = "0"; }, 2200);
 }

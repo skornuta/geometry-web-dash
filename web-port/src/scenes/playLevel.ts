@@ -7,7 +7,7 @@ import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type Sp
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
 import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
-import { setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
+import { gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
   advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
@@ -786,7 +786,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // chime set has to follow the same rewind or they re-collect in silence
     coinsSeen.clear();
     for (const idx of sim.collected) coinsSeen.add(idx);
-    pending.clear();
+    if (!gigaHack().coinsInPractice) pending.clear();
     restartMusic();
   };
 
@@ -990,6 +990,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
   const hitboxTrail: { x: number; y: number; half: number }[] = [];
+  let confirming = { pick: "", at: 0 };
   /** Frame Stepper: the frames stepped through, so `,` can go back */
   const frameBack: { snap: SimState; camY: number }[] = [];
   /** the Auto Clicker's own held state */
@@ -1144,6 +1145,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     release();
     // --- the sourced pause row ---
     if (pick === "resume") { setPaused(false); return; }
+    {
+      // Giga-Hack Confirm Exit / Reset / Practice: the first click only asks
+      const gh = gigaHack();
+      const ask = pick === "quit" ? gh.confirmExit
+        : pick === "practice" ? gh.confirmPractice
+        : pick === "restart" || pick === "restartFull" ? gh.confirmRestart : false;
+      if (ask && !(confirming.pick === pick && performance.now() - confirming.at < 2500)) {
+        confirming = { pick, at: performance.now() };
+        gigaHackToast("Click again to confirm");
+        return;
+      }
+      confirming = { pick: "", at: 0 };
+    }
     if (pick === "restart") { setPaused(false); reset(); return; }
     if (pick === "restartFull") {
       // `onRestartFull` restarts from the very beginning, dropping every
@@ -1723,7 +1737,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           bankProgress();
           // `recordCoin` refuses practice pickups itself; the guard keeps the
           // pending buffer from being written at all outside normal mode
-          if (!practice && !safeMode()) {
+          if ((!practice || (gigaHack().coinsInPractice && scoredBase)) && !safeMode()) {
             for (const ord of pending.ordinals()) save.recordCoin(levelNum, ord, false);
           }
           pending.clear();
