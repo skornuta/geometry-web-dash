@@ -3065,16 +3065,19 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       return;
     }
     case 1007: { // alpha
+      // `GJEffectManager::runOpacityActionOnGroup` (win 0x260a70): the group's
+      // opacity action is replaced every time (0x260b43 / 0x260b58) — a trigger
+      // with no duration lands on its target at once and ends whatever fade was
+      // running (0x260b20-0x260b29). The fade is linear, with no easing argument
+      // (`updateEffects` 0x25bf7d-0x25bfcc), and an absent key 35 is 0
+      // (`customObjectSetup` 0x4a9d71-0x4a9da2).
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
       const s = groupState(rt, group);
-      const to = propFloat(t.props, P.OPACITY, 1);
-      if (dur <= 0) {
-        s.alpha = to;
-      } else {
-        rt.tweens = rt.tweens.filter((w) => !(w.kind === "alpha" && w.group === group));
-        rt.tweens.push({ kind: "alpha", group, from: s.alpha, to, t: 0, dur, ...ease });
-      }
+      const to = propFloat(t.props, P.OPACITY, 0);
+      rt.tweens = rt.tweens.filter((w) => !(w.kind === "alpha" && w.group === group));
+      if (dur <= 0) s.alpha = to;
+      else rt.tweens.push({ kind: "alpha", group, from: s.alpha, to, t: 0, dur, ease: 0, rate: 0, src: ease.src });
       return;
     }
     case 1049: { // toggle
