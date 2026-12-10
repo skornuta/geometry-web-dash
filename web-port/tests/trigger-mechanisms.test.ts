@@ -86,17 +86,35 @@ test("a group of several objects centres on its bounding box, not its mean", asy
   assert.equal(groupState(rt, 10).dx, 150 - 900);
 });
 
-test("running over a collectible adds its amount to the item and removes it", async () => {
-  // collisionCheckObjects +1516..1628 -> addPickupTrigger: key 80 names the
-  // item, key 77 the amount (1 when absent — see FIDELITY §6.2, A27)
+test("a collectible counts one, toggles its group or scores points — each only by its own flag", async () => {
+  // `EffectGameObject::triggerObject` win 0x4a5f77-0x4a6135 (object type 30);
+  // flags from `customObjectSetup` 0x4a8df3-0x4a8f51: 381 pickup item, 382
+  // toggle trigger, 383 points, 78 subtract, legacy 79 (1 pickup, 2 toggle).
   const lvl = await parseLevelString(
-    "kS38,|;1,1614,2,120,3,15,80,1;1,1614,2,240,3,15,80,1,77,4;1,1614,2,360,3,15,80,2,78,1,77,3;");
+    "kS38,|;" +
+    "1,1614,2,120,3,15,80,1,381,1;" +            // item 1 + 1
+    "1,1614,2,180,3,15,80,1,381,1,77,4;" +       // + 1 again: key 77 is not read
+    "1,1614,2,240,3,15,80,2,381,1,78,1,77,3;" +  // item 2 - 1
+    "1,1614,2,300,3,15,80,3;" +                  // no flag: item 3 untouched
+    "1,1614,2,360,3,15,80,4,79,1;" +             // legacy pickup mode
+    "1,1614,2,420,3,15,51,7,382,1;" +            // toggle group 7 off (no key 56)
+    "1,1614,2,480,3,15,51,8,382,1,56,1;" +       // toggle group 8 on, which also spawns it
+    "1,1614,2,540,3,15,383,25;" +                // 25 points
+    "1,1049,2,0,3,300,57,8,62,1,51,9;");         // spawned with group 8: turns group 9 off
   const world = new CollisionWorld(lvl, () => ({ w: 30, h: 30 }));
   const s = createSim(0, SPEEDS[1], lvl);
-  for (let i = 0; i < 240 * 3 && s.player.x < 420; i++) simStep(s, world, 1 / 240, false);
-  assert.equal(itemCount(s.triggers!.rt, 1), 5, "1 + 4");
-  assert.equal(itemCount(s.triggers!.rt, 2), -3, "key 78 subtracts");
-  assert.equal(s.destroyed.size, 3, "all three stop being drawn");
+  const rt = s.triggers!.rt;
+  groupState(rt, 8).enabled = false;
+  for (let i = 0; i < 240 * 4 && s.player.x < 600; i++) simStep(s, world, 1 / 240, false);
+  assert.equal(itemCount(rt, 1), 2, "two pickups, one each");
+  assert.equal(itemCount(rt, 2), -1, "key 78 takes one away");
+  assert.equal(itemCount(rt, 3), 0, "without key 381 the item is not counted");
+  assert.equal(itemCount(rt, 4), 1, "legacy key 79 = 1 counts");
+  assert.equal(groupState(rt, 7).enabled, false, "toggle mode, no key 56: group off");
+  assert.equal(groupState(rt, 8).enabled, true, "toggle mode with key 56: group on");
+  assert.equal(groupState(rt, 9).enabled, false, "and the activated group was spawned");
+  assert.equal(rt.points, 25, "key 383 adds points");
+  assert.equal(s.destroyed.size, 8, "all eight stop being drawn");
 });
 
 test("the sim reports every orb it fires, multi-activate ones included", async () => {

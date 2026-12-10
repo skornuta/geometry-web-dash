@@ -37,7 +37,7 @@ import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type Wor
 import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
-  pairKey, pairA, pairB, addItemCount, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
+  pairKey, pairA, pairB, collectPickup, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
   handleBlockCollision, activateCustomRing, groupAnchor, gameEvent,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
@@ -2121,9 +2121,8 @@ function stepCore(
       case "collect":
         // The collectible (1614). `collisionCheckObjects` (+1516..1628) guards
         // it with `hasBeenTriggered`/`storeTriggeredID` — once per object per
-        // attempt — then runs the object's own pickup, which adds key 77 to
-        // key 80's item. The object is removed from the level, so the scene
-        // stops drawing it.
+        // attempt — then runs the object's own pickup (`collectPickup`). The
+        // object is removed from the level, so the scene stops drawing it.
         if (!s.collected.has(it.index)) {
           s.collected.add(it.index);
           s.destroyed.add(it.obj);
@@ -2131,13 +2130,7 @@ function stepCore(
           if (s.triggers) gameEvent(s.triggers.rt, 63);
           root.effects.push({ kind: "collect", player: s === root ? 0 : 1,
             obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
-          if (!skipTriggers && s.triggers) {
-            const item = propInt(it.props, P.ITEM_ID, 0);
-            if (item) {
-              const n = it.props.has(P.COUNT) ? propInt(it.props, P.COUNT, 0) : 1;
-              addItemCount(s.triggers.rt, item, propBool(it.props, P.SUBTRACT_COUNT) ? -n : n);
-            }
-          }
+          if (!skipTriggers && s.triggers) collectPickup(s.triggers.rt, it.props);
           note(s, `collect ${it.id}`);
         }
         break;

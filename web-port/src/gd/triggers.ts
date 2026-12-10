@@ -1919,6 +1919,32 @@ export function setItemCount(rt: TriggerRuntime, item: number, count: number) {
   for (const c of fired) toggleGroupTriggered(rt, c.group, c.activate);
 }
 
+/**
+ * A collectible (object type 30) was picked up: `EffectGameObject::triggerObject`
+ * win 0x4a5f77-0x4a6135. Three independent parts, by the object's own flags
+ * (`customObjectSetup` 0x4a8df3-0x4a8f51):
+ * - pickup item (key 381, or legacy key 79 = 1): item key 80, kept in 0..9999,
+ *   goes up by exactly one — down with key 78. Key 77 is not read.
+ * - toggle trigger (key 382, or legacy key 79 = 2): `toggleGroupTriggered` on
+ *   group 51 with key 56.
+ * - points (key 383): added to the level's points.
+ */
+export function collectPickup(rt: TriggerRuntime, props: Map<number, string>) {
+  let pickup = propBool(props, 381), toggle = propBool(props, 382);
+  if (props.has(79)) {
+    const legacy = propInt(props, 79, 0);
+    pickup = legacy === 1;
+    if (legacy === 2) toggle = true;
+  }
+  if (pickup) {
+    const item = Math.min(9999, Math.max(0, propInt(props, P.ITEM_ID, 0)));
+    addItemCount(rt, item, propBool(props, P.SUBTRACT_COUNT) ? -1 : 1);
+  }
+  if (toggle) toggleGroupTriggered(rt, propInt(props, P.TARGET_GROUP_ID, 0), propBool(props, P.ACTIVATE_GROUP));
+  const points = propInt(props, 383, 0);
+  if (points) rt.points += points;
+}
+
 /** `GJEffectManager::addCountToItem` (m1 `0x281bd4`) */
 export function addItemCount(rt: TriggerRuntime, item: number, delta: number) {
   setItemCount(rt, item, itemCount(rt, item) + delta);
