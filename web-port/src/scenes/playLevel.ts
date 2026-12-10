@@ -1637,6 +1637,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const songs = sim.triggers?.rt.songs;
     if (songs?.length) {
       for (const q of songs) {
+        if (q.sfx) {
+          if (q.edit) audio.editSounds(q.sfx, q.edit);
+          else if (musicStarted) void audio.playSound(`${RELAY}/sfx?id=${q.song}`, q, q.sfx);
+          continue;
+        }
         if (q.edit) { audio.editChannel(q.channel, q.edit); continue; }
         const url = `${RELAY}/song?id=${q.song}`;
         if (q.prep) audio.prepare(url);

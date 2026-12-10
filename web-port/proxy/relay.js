@@ -8,6 +8,7 @@
 //   GET /search?q=<text>&page=<n>[&type=<n>][&diff=..][&len=..][&star=1]  -> getGJLevels21.php
 //   GET /level?id=<levelID>                   -> downloadGJLevel22.php
 //   GET /song?id=<songID>                     -> the song's audio, streamed
+//   GET /sfx?id=<sfxID>                       -> a sound effect of the SFX library
 //
 // It is deliberately not a general proxy: the upstream hosts are fixed, ids
 // must be numbers, and a song is only ever fetched from the two hosts the game
@@ -126,6 +127,20 @@ export async function handle(request, opts = {}) {
       }
       out.set("Cache-Control", "public, max-age=86400");
       return new Response(audio.body, { status: audio.status, headers: out });
+    }
+    if (path === "/sfx") {
+      // a sound effect of the game's SFX library, which it fetches from its CDN by id
+      const id = q.get("id");
+      if (!digits(id)) return text("bad request", 400, headers);
+      const audio = await fetch(`https://geometrydashfiles.b-cdn.net/sfx/s${id}.ogg`);
+      if (!audio.ok) return text("sound not found", 404, headers);
+      const out = new Headers(headers);
+      for (const h of ["Content-Type", "Content-Length"]) {
+        const v = audio.headers.get(h);
+        if (v) out.set(h, v);
+      }
+      out.set("Cache-Control", "public, max-age=86400");
+      return new Response(audio.body, { status: 200, headers: out });
     }
   } catch (e) {
     return text(`relay error: ${String(e && e.message ? e.message : e)}`, 502, headers);

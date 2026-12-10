@@ -280,6 +280,13 @@ export interface SongRequest {
   start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; prep: boolean;
   /** an Edit Song trigger (3605) instead: stop the channel, or ease its volume / speed over `dur` seconds */
   edit?: { stop: boolean; volume?: number; speed?: number; dur: number };
+  /**
+   * an SFX (3602) or Edit SFX (3603) trigger instead of a song: `song` is then
+   * the sound's id. A sound is known by the groups of the trigger that played
+   * it, its SFX group (key 455) and its unique id (key 416); an edit names
+   * its targets the same way (keys 457, 455, 416).
+   */
+  sfx?: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean; byGroup: number };
 }
 
 /** one running Advanced Follow action: the trigger and what it chases (-1 player 1, -2 player 2, -3 none) */
@@ -970,7 +977,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 3604, 1934, 3605, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 3016, 3660, 3661, 3604, 1934, 3605, 3602, 3603, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -2549,6 +2556,38 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: propBool(t.props, 399),
+      });
+      return;
+    }
+    case 3602: {
+      // **SFX** (win 0x241c50): the library sound of key 392 plays with the
+      // trigger's volume, pitch, window, fades and loop; with key 415 the
+      // sound already playing under the unique id (416) stops first.
+      // APPROXIMATION: the proximity volume (group 51) is not applied.
+      const id = propInt(t.props, 392, 0);
+      if (id > 0) rt.songs.push({
+        song: id, channel: -1,
+        volume: t.props.has(406) ? propFloat(t.props, 406, 1) : 1, speed: propInt(t.props, 404, 0),
+        start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
+        fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
+        loop: propBool(t.props, 413), prep: false,
+        sfx: { groups: t.groups, sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: propBool(t.props, 415), byGroup: 0 },
+      });
+      return;
+    }
+    case 3603: {
+      // **Edit SFX** (win 0x241e50): the sounds started by the SFX triggers of
+      // group 457, those of SFX group 455 and the one with unique id 416 are
+      // stopped or have their volume / pitch eased, as Edit Song does
+      rt.songs.push({
+        song: 0, channel: -1, volume: 1, speed: 0, start: 0, end: 0, fadeIn: 0, fadeOut: 0, loop: false, prep: false,
+        edit: {
+          stop: propBool(t.props, 417) || propBool(t.props, 414),
+          volume: propBool(t.props, 418) ? propFloat(t.props, 406, 1) : undefined,
+          speed: propBool(t.props, 419) ? propInt(t.props, 404, 0) : undefined,
+          dur: propFloat(t.props, 10, 0),
+        },
+        sfx: { groups: [], sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: false, byGroup: propInt(t.props, 457, 0) },
       });
       return;
     }

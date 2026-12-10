@@ -1079,8 +1079,18 @@ function stepOne(
   if (!rt?.eventListeners.size) { stepOneCore(s, world, dt, holding, onDual, skipTriggers, root); return; }
   const { player } = s;
   const was = player.onGround, speed = Math.abs(player.yVel), who = s === root ? 1 : 2;
+  const flipped = player.gravityFlipped, dash = player.dash !== 0, wave = player.mode === "wave";
   if (was) fallStart.set(player, player.y);
   stepOneCore(s, world, dt, holding, onDual, skipTriggers, root);
+  // gravity inverted 10 / restored 11 (`flipGravity`, win 0x39a224)
+  if (player.gravityFlipped !== flipped) gameEvent(rt, player.gravityFlipped ? 10 : 11, 0, who);
+  // dash start 23 / stop 24 (win 0x396176 / 0x396cfc)
+  if ((player.dash !== 0) !== dash) gameEvent(rt, dash ? 24 : 23, 0, who);
+  // the wave's push 21 / release 22, when its held state changes (win 0x38ca77)
+  if (wave && player.mode === "wave") {
+    const held = waveHeld.get(player) ?? false;
+    if (held !== holding) { waveHeld.set(player, holding); gameEvent(rt, holding ? 21 : 22, 0, who); }
+  }
   if (!was && player.onGround) {
     const ev = speed > 14 ? 5 : speed > 8 ? 4 : speed > 4 ? 3 : speed > 1 ? 2 : 0;
     if (ev) gameEvent(rt, ev, 0, who);
@@ -1093,8 +1103,12 @@ function stepOne(
   }
 }
 
+const JUMP_EVENT: Partial<Record<string, number>> = { cube: 12, robot: 13, ball: 19, ufo: 15, swing: 20 };
+
 /** the height each player last stood at, for the fall events */
 const fallStart = new WeakMap<object, number>();
+/** whether each wave last had the button down */
+const waveHeld = new WeakMap<object, boolean>();
 
 function stepOneCore(
   s: SimState, world: CollisionWorld, dt: number, holding: boolean,
@@ -1208,6 +1222,7 @@ function stepCore(
   // 58.7% to 100% and changes no other level's sweep result.
   if (holding && player.queuedHold && spiderCanTeleport(s)) {
     spiderTeleport(player, world, s.triggers?.rt);
+    if (s.triggers) gameEvent(s.triggers.rt, 18, 0, s === root ? 1 : 2);
     s.teleportedStep = true;
     player.queuedHold = false;
     consumed = true;
@@ -1223,7 +1238,14 @@ function stepCore(
   // a player about to jump is not carried: `stepPlayer` must run first
   const wasOnGround = player.onGround;
   const preX = player.x, preY = player.y;
-  consumed = stepPlayer(player, dt, run.speed, input) || consumed;
+  const acted = stepPlayer(player, dt, run.speed, input);
+  consumed = acted || consumed;
+  // the jump's event (`updateJump`, win 0x38bf52 / 0x38c88d / 0x38c954): cube
+  // 12, robot boost start 13, ball switch 19, UFO jump 15, swing switch 20
+  if (acted && s.triggers?.rt.eventListeners.size) {
+    const ev = JUMP_EVENT[player.mode];
+    if (ev) gameEvent(s.triggers.rt, ev, 0, s === root ? 1 : 2);
+  }
   // the collision pass sees the angle from before this step's turn: the game
   // turns the sprite after its collisions (ToE 2 f20490-20491, native capture)
   const rotForPass = player.shipRot ?? 0;
@@ -2058,6 +2080,8 @@ function stepCore(
           root.effects.push({ kind: "coin", player: s === root ? 0 : 1,
             obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           run.coins++;
+          // "user coin" (`checkCollisions`, win 0x215c5a)
+          if (s.triggers) gameEvent(s.triggers.rt, 62);
         }
         break;
       case "collect":

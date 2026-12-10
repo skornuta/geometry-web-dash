@@ -229,6 +229,75 @@ export class AudioEngine {
     }
   }
 
+  /** SFX trigger sounds still playing, with what an Edit SFX trigger finds them by */
+  private sounds: { src: AudioBufferSourceNode; gain: GainNode; groups: number[]; sfxGroup: number; uniqueId: number }[] = [];
+
+  /** an SFX trigger's sound (`sub_17bcc0`): like `playChannel`, through the effects volume */
+  async playSound(
+    url: string,
+    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean },
+    tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean },
+  ) {
+    this.ensure();
+    const request = this.channelRequest;
+    let buf: AudioBuffer;
+    try { buf = await this.load(url); } catch (e) { this.warnOnce(url, e); return; }
+    if (request !== this.channelRequest) return;
+    if (tag.unique) this.editSounds({ groups: [], sfxGroup: 0, uniqueId: tag.uniqueId, byGroup: 0 }, { stop: true, dur: 0 });
+    const ctx = this.ctx!, now = ctx.currentTime;
+    const src = ctx.createBufferSource(), gain = ctx.createGain();
+    src.buffer = buf;
+    src.playbackRate.value = Math.pow(2, o.speed / 12);
+    const from = Math.min(Math.max(0, o.start / 1000), buf.duration);
+    const to = o.end > 0 ? Math.min(o.end / 1000, buf.duration) : buf.duration;
+    src.loop = o.loop;
+    if (o.loop) { src.loopStart = from; src.loopEnd = to; }
+    const fadeIn = o.fadeIn / 1000, fadeOut = o.fadeOut / 1000;
+    const span = Math.max(0, to - from) / src.playbackRate.value;
+    gain.gain.setValueAtTime(fadeIn > 0 ? 0 : o.volume, now);
+    if (fadeIn > 0) gain.gain.linearRampToValueAtTime(o.volume, now + fadeIn);
+    if (!o.loop && fadeOut > 0 && span > fadeOut) {
+      gain.gain.setValueAtTime(o.volume, now + span - fadeOut);
+      gain.gain.linearRampToValueAtTime(0, now + span);
+    }
+    src.connect(gain);
+    gain.connect(this.sfxGain!);
+    const entry = { src, gain, groups: tag.groups, sfxGroup: tag.sfxGroup, uniqueId: tag.uniqueId };
+    src.onended = () => { this.sounds = this.sounds.filter((x) => x !== entry); };
+    if (o.loop) src.start(0, from); else src.start(0, from, Math.max(0, to - from));
+    this.sounds.push(entry);
+  }
+
+  /** an Edit SFX trigger: the sounds its target names are stopped or eased */
+  editSounds(
+    target: { sfxGroup: number; uniqueId: number; byGroup: number; groups: number[] },
+    o: { stop: boolean; volume?: number; speed?: number; dur: number },
+  ) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, at = now + Math.max(0, o.dur);
+    for (const x of [...this.sounds]) {
+      const hit = (target.byGroup > 0 && x.groups.includes(target.byGroup))
+        || (target.sfxGroup > 0 && x.sfxGroup === target.sfxGroup)
+        || (target.uniqueId > 0 && x.uniqueId === target.uniqueId);
+      if (!hit) continue;
+      if (o.stop) {
+        try { x.src.stop(); } catch { /* not started */ }
+        this.sounds = this.sounds.filter((y) => y !== x);
+        continue;
+      }
+      if (o.volume !== undefined) {
+        x.gain.gain.cancelScheduledValues(now);
+        x.gain.gain.setValueAtTime(x.gain.gain.value, now);
+        x.gain.gain.linearRampToValueAtTime(o.volume, at);
+      }
+      if (o.speed !== undefined) {
+        x.src.playbackRate.cancelScheduledValues(now);
+        x.src.playbackRate.setValueAtTime(x.src.playbackRate.value, now);
+        x.src.playbackRate.linearRampToValueAtTime(Math.pow(2, o.speed / 12), at);
+      }
+    }
+  }
+
   /** fetch and decode a song ahead of the trigger that plays it (key 399) */
   prepare(url: string) { this.ensure(); void this.load(url).catch((e) => this.warnOnce(url, e)); }
 
@@ -242,6 +311,8 @@ export class AudioEngine {
   stopMusic() {
     this.channelRequest++;
     for (const ch of [...this.channels.keys()]) this.stopChannel(ch);
+    for (const x of this.sounds) { try { x.src.stop(); } catch { /* not started */ } }
+    this.sounds = [];
     this.musicRequest++;
     try { this.musicSource?.stop(); } catch { /* not started */ }
     this.musicSource = null;
