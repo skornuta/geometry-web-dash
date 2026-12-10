@@ -1078,10 +1078,23 @@ function stepOne(
   const rt = s.triggers?.rt;
   if (!rt?.eventListeners.size) { stepOneCore(s, world, dt, holding, onDual, skipTriggers, root); return; }
   const { player } = s;
-  const was = player.onGround, speed = Math.abs(player.yVel), who = s === root ? 1 : 2;
+  const was = player.onGround, speed = Math.abs(player.yVel) / RAW_VELOCITY, who = s === root ? 1 : 2;
   const flipped = player.gravityFlipped, dash = player.dash !== 0, wave = player.mode === "wave";
+  const vel = player.yVel / RAW_VELOCITY, orb = s.touchedOrb?.index, boosting = player.mode === "robot" && player.jumping;
   if (was) fallStart.set(player, player.y);
   stepOneCore(s, world, dt, holding, onDual, skipTriggers, root);
+  // an orb newly under the player: "orb touched" (win 0x393866)
+  if (s.touchedOrb && s.touchedOrb.index !== orb) gameEvent(rt, 7, 0, who);
+  // the robot's boost ending (win 0x38c10d)
+  if (boosting && player.mode === "robot" && !player.jumping) gameEvent(rt, 14, 0, who);
+  // fall speed low 76 / medium 77 / high 78: the falling speed crossing 2, 7
+  // and 14 (`updateJump`, win 0x38ef78); the ship and UFO raise none
+  if (player.mode !== "ship" && player.mode !== "ufo") {
+    const sign = player.gravityFlipped ? -1 : 1, now = player.yVel / RAW_VELOCITY * sign, before = vel * sign;
+    if (now < -2 && before > -2) gameEvent(rt, 76, 0, who);
+    if (now < -7 && before > -7) gameEvent(rt, 77, 0, who);
+    if (now < -14 && before > -14) gameEvent(rt, 78, 0, who);
+  }
   // gravity inverted 10 / restored 11 (`flipGravity`, win 0x39a224)
   if (player.gravityFlipped !== flipped) gameEvent(rt, player.gravityFlipped ? 10 : 11, 0, who);
   // dash start 23 / stop 24 (win 0x396176 / 0x396cfc)
@@ -1140,6 +1153,8 @@ function stepOneCore(
       if (!anchor) continue;
       // (world coordinates: the step has not entered the player's frame yet)
       applyPortal(2902, props, player, s.run, undefined, anchor);
+      // "teleported" (`teleportPlayer`, win 0x2107be)
+      gameEvent(rt, 25, 0, 1);
       player.teleported = true;
       s.teleportedStep = true;
     }
@@ -2093,6 +2108,8 @@ function stepCore(
         if (!s.collected.has(it.index)) {
           s.collected.add(it.index);
           s.destroyed.add(it.obj);
+          // "pickup item" (the collectible's entry of the table at win 0x232560)
+          if (s.triggers) gameEvent(s.triggers.rt, 63);
           root.effects.push({ kind: "collect", player: s === root ? 0 : 1,
             obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           if (!skipTriggers && s.triggers) {
