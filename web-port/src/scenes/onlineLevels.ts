@@ -379,6 +379,18 @@ export async function startOnlineLevels(renderer: Renderer) {
       id, frame: F(frame), x, y, spriteScale: opts.scale ?? 1, sizeMult: opts.sizeMult ?? 1.2, onActivate,
       render: (r, px, py, s) => drawUiSprite(r, F(frame), px, py, { scale: s, flipX: opts.flipX }),
     }));
+  const creatorX = (i: number) => ((i % 5) - 2) * 96, creatorY = (i: number) => (1 - Math.floor(i / 5)) * 95 - 2;
+  /** the creator buttons that open something: Saved, Featured, Search */
+  const CREATOR_LIVE = new Set([1, 10, 14]);
+  const drawCreator = (viewW: number, viewH: number) => {
+    drawCorners(viewW, viewH);
+    const dim = { scale: 0.8, r: 0.45, g: 0.45, b: 0.45 }; // APPROXIMATION: the shade
+    CREATOR.forEach((frame, i) => {
+      if (!CREATOR_LIVE.has(i)) drawUiSprite(renderer, F(frame), creatorX(i), creatorY(i), dim);
+    });
+    drawUiSprite(renderer, F("GJ_lock_open_001.png"), viewW / 2 - 18, viewH / 2 - 20, dim);
+    drawUiSprite(renderer, F("secretDoorBtn_open_001.png"), viewW / 2 - 20, -viewH / 2 + 22, dim);
+  };
   const build = (viewW: number, viewH: number) => {
     menu.items.length = 0;
     const L = -viewW / 2, R = viewW / 2, T = viewH / 2, Y = (y: number) => y - viewH / 2;
@@ -400,17 +412,11 @@ export async function startOnlineLevels(renderer: Renderer) {
         10: () => startSearch(6, ""),
         14: () => show("search"),
       };
+      // only the buttons that do something are controls; `drawCreator` draws
+      // the rest greyed out, the way the game shows Versus and The Map
       CREATOR.forEach((frame, i) => {
-        const x = ((i % 5) - 2) * 96, y = (1 - Math.floor(i / 5)) * 95 - 2;
-        // Versus and The Map are greyed out in the game (APPROXIMATION: the shade)
-        const dim = i === 4 || i === 5 ? 0.45 : 1;
-        menu.add(new MenuItem({
-          id: `creator-${i}`, frame: F(frame), x, y, spriteScale: 0.8, sizeMult: 1.2, onActivate: open[i] ?? (() => {}),
-          render: (r, px, py, sc) => drawUiSprite(r, F(frame), px, py, { scale: sc, r: dim, g: dim, b: dim }),
-        }));
+        if (open[i]) sprite(`creator-${i}`, frame, creatorX(i), creatorY(i), open[i], { scale: 0.8 });
       });
-      sprite("vault", "GJ_lock_open_001.png", R - 18, T - 20, () => {}, { scale: 0.8 });
-      sprite("door", "secretDoorBtn_open_001.png", R - 20, -T + 22, () => {}, { scale: 0.8 });
     } else if (view === "search") {
       // APPROXIMATION: the three bar buttons' spacing
       const bx = FIELD.x + FIELD.w / 2 + 4 + 19.75;
@@ -733,7 +739,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     renderer.begin();
     renderer.draw(gradient.tex, gradient.texW, gradient.texH, gradient.frame,
       0, 0, viewW + 10, viewH + 10, 0, BG[0], BG[1], BG[2], 1);
-    if (view === "creator") drawCorners(viewW, viewH);
+    if (view === "creator") drawCreator(viewW, viewH);
     else if (view === "search") drawSearch(viewW, viewH, now);
     else if (view === "browse") drawBrowse(viewW, viewH, scale);
     else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
