@@ -61,8 +61,10 @@ export function makeGlue(o: GlueOptions) {
         data = await res.text();
       }
       const stars = starsFor(id);
+      // a main level's face is its own, not a function of its stars (Stereo Madness: Easy, 1 star);
       // the three main demons carry the plain Demon face
-      return { kind, id, name: info.name, stars, rank: info.difficulty === "demon" ? 10 : Math.min(9, stars), data: data.trim() };
+      const face: Record<string, number> = { easy: 2, normal: 3, hard: 5, harder: 7, insane: 9, demon: 10 };
+      return { kind, id, name: info.name, stars, rank: face[info.difficulty] ?? Math.min(9, stars), data: data.trim() };
     }
     return metaFromDownload(await o.fetchLevelText(id), id);
   };
