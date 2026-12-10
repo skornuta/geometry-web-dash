@@ -1,196 +1,247 @@
 /**
- * The Giga-Hack menu: an overlay of small draggable windows of toggles,
- * sliders and buttons, opened with Tab. It is drawn in the DOM, over the
- * canvas, because it is a tool laid on top of the game rather than one of the
- * game's own screens.
+ * The Giga-Hack menu, opened with Tab: a row of narrow windows across the top
+ * of the screen, one per category, in the manner of the PC mod menus. A hack
+ * is a line of text — lit in the accent colour while it is on; its options
+ * stay folded under it behind the arrow on its right. Windows drag by their
+ * title and fold when it is clicked. It is drawn in the DOM, over the canvas,
+ * because it is a tool laid on top of the game rather than one of its screens.
  */
 import {
-  GIGAHACK_WINDOWS, gigaHack, gigaHackLayout, saveGigaHackLayout, setGigaHack,
+  GIGAHACK_ACCENTS, GIGAHACK_CHEATS, GIGAHACK_WINDOWS, gigaHack, gigaHackLayout, saveGigaHackLayout, setGigaHack,
   type GigaHackEntry, type GigaHackId,
 } from "../gd/gigahack.ts";
 
-const ACCENT = "#7df9c4";
+const WIDTH = 176, GAP = 6, ROW = 22;
 let root: HTMLDivElement | undefined;
 let actionHandler: ((action: string) => void) | undefined;
-/** the toggle waiting for a key to be bound to it */
+/** the hack waiting for a key to be bound to it */
 let binding: GigaHackId | undefined;
+/** hacks whose options are unfolded (not remembered between visits) */
+const unfolded = new Set<string>();
 const repaint: (() => void)[] = [];
 
 /** the scene on screen handles the menu's buttons (record, screenshot, ...) */
 export function setGigaHackActionHandler(fn: ((action: string) => void) | undefined) { actionHandler = fn; }
 export function gigaHackOpen(): boolean { return !!root && root.style.display !== "none"; }
 
-function keyName(code: string): string {
-  return code.replace(/^Key|^Digit/, "").replace(/^Arrow/, "");
-}
+const accent = () => GIGAHACK_ACCENTS[gigaHack().accent]?.color ?? GIGAHACK_ACCENTS[0].color;
+const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace(/^Arrow/, "");
+const paintAll = () => { for (const p of repaint) p(); };
 
-function entryRow(e: GigaHackEntry): HTMLElement {
-  const pad = "sub" in e && e.sub ? "22px" : "10px";
-  if (e.kind === "note") {
-    const n = document.createElement("div");
-    n.textContent = e.label;
-    n.style.cssText = "padding:5px 10px 7px;opacity:.55;font-size:11px;max-width:200px";
-    return n;
-  }
-  if (e.kind === "button") {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = e.label;
-    b.title = e.hint;
-    b.dataset.action = e.action;
-    b.style.cssText = `display:block;width:calc(100% - 20px);margin:5px 10px;padding:5px 8px;border-radius:5px;`
-      + `border:1px solid ${ACCENT}55;background:${ACCENT}1c;color:inherit;font:inherit;cursor:pointer`;
-    b.addEventListener("click", () => {
-      if (e.action === "resetLayout") { gigaHackLayout().pos = {}; saveGigaHackLayout(); rebuild(); return; }
-      if (e.action === "clearBinds") { gigaHackLayout().binds = {}; saveGigaHackLayout(); for (const p of repaint) p(); return; }
-      actionHandler?.(e.action);
-    });
-    return b;
-  }
+function css<T extends HTMLElement>(el: T, text: string): T { el.style.cssText = text; return el; }
+
+function baseRow(e: { hint: string; label: string }, sub: boolean): HTMLDivElement {
   const row = document.createElement("div");
   row.title = e.hint;
   row.dataset.label = e.label.toLowerCase();
-  row.style.cssText = `display:flex;align-items:center;gap:8px;padding:6px 10px 6px ${pad};cursor:pointer;user-select:none`;
-  row.addEventListener("mouseenter", () => { row.style.background = "rgba(255,255,255,.07)"; });
+  css(row, `position:relative;display:flex;align-items:center;height:${ROW}px;padding:0 6px 0 ${sub ? 16 : 9}px;`
+    + "cursor:pointer;user-select:none;white-space:nowrap");
+  row.addEventListener("mouseenter", () => { row.style.background = "rgba(255,255,255,.08)"; });
   row.addEventListener("mouseleave", () => { row.style.background = "none"; });
+  return row;
+}
+
+function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): HTMLElement {
+  if (e.kind === "note") {
+    const n = document.createElement("div");
+    n.textContent = e.label;
+    return css(n, "padding:4px 9px 6px;opacity:.5;font-size:10px;white-space:normal");
+  }
+  if (e.kind === "button") {
+    const row = baseRow(e, false);
+    row.dataset.action = e.action;
+    row.style.justifyContent = "center";
+    row.textContent = e.label;
+    row.addEventListener("click", () => {
+      if (e.action === "resetLayout") { gigaHackLayout().pos = {}; gigaHackLayout().closed = {}; saveGigaHackLayout(); rebuild(); return; }
+      if (e.action === "clearBinds") { gigaHackLayout().binds = {}; saveGigaHackLayout(); paintAll(); return; }
+      if (e.action === "disableCheats") { setGigaHack(Object.fromEntries(GIGAHACK_CHEATS.map((id) => [id, false]))); paintAll(); return; }
+      row.style.color = accent();
+      setTimeout(() => { row.style.color = ""; }, 160);
+      actionHandler?.(e.action);
+    });
+    return row;
+  }
+  const row = baseRow(e, sub);
   const text = document.createElement("span");
   text.textContent = e.label;
-  text.style.flex = "1";
+  css(text, "flex:1;overflow:hidden;text-overflow:ellipsis");
   if (e.kind === "toggle") {
-    const dot = document.createElement("span");
-    dot.style.cssText = `width:10px;height:10px;border-radius:3px;flex:none;border:1px solid ${ACCENT}`;
-    const key = document.createElement("span");
-    key.style.cssText = "font-size:10px;opacity:.7;padding:0 4px;border-radius:3px;border:1px solid rgba(255,255,255,.25)";
-    const paint = () => {
+    const bar = css(document.createElement("span"), "position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:0 2px 2px 0");
+    const key = css(document.createElement("span"), "font-size:9px;opacity:.75;padding:0 3px;margin-left:4px;border-radius:3px;border:1px solid rgba(255,255,255,.3)");
+    repaint.push(() => {
       const on = gigaHack()[e.id] === true;
-      dot.style.background = on ? ACCENT : "transparent";
-      text.style.opacity = on ? "1" : ".6";
+      bar.style.background = on ? accent() : "transparent";
+      text.style.color = on ? accent() : "";
+      text.style.opacity = on ? "1" : ".78";
       row.setAttribute("aria-pressed", String(on));
       const bound = gigaHackLayout().binds[e.id];
-      key.textContent = binding === e.id ? "press a key" : bound ? keyName(bound) : "";
+      key.textContent = binding === e.id ? "key?" : bound ? keyName(bound) : "";
       key.style.display = key.textContent ? "inline" : "none";
-    };
-    repaint.push(paint);
+    });
     row.setAttribute("role", "button");
-    row.addEventListener("click", () => { setGigaHack({ [e.id]: !gigaHack()[e.id] }); paint(); });
+    row.addEventListener("click", () => { setGigaHack({ [e.id]: !gigaHack()[e.id] }); paintAll(); });
     row.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
       binding = binding === e.id ? undefined : e.id;
-      for (const p of repaint) p();
+      paintAll();
     });
-    row.append(dot, text, key);
-    paint();
+    row.append(bar, text, key);
+    if (options) {
+      // the arrow unfolds this hack's options
+      const arrow = css(document.createElement("span"), "width:16px;text-align:center;opacity:.7;font-size:10px");
+      const show = () => {
+        const open = unfolded.has(e.id);
+        arrow.textContent = open ? "▾" : "▸";
+        options.style.display = open ? "block" : "none";
+      };
+      arrow.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!unfolded.delete(e.id)) unfolded.add(e.id);
+        show();
+      });
+      row.appendChild(arrow);
+      show();
+    }
   } else if (e.kind === "slider") {
     row.style.cursor = "default";
-    const value = document.createElement("span");
-    value.style.cssText = "font-variant-numeric:tabular-nums;opacity:.8;min-width:34px;text-align:right";
+    row.style.height = `${ROW + 12}px`;
+    row.style.flexWrap = "wrap";
+    row.style.alignContent = "center";
+    const value = css(document.createElement("span"), "font-variant-numeric:tabular-nums;opacity:.85");
     const input = document.createElement("input");
     input.type = "range";
     input.min = String(e.min); input.max = String(e.max); input.step = String(e.step);
-    input.style.cssText = `width:84px;accent-color:${ACCENT}`;
+    css(input, "width:100%;height:10px;margin:1px 0 0");
     const paint = () => {
       const v = gigaHack()[e.id] as number;
       input.value = String(v);
-      value.textContent = v.toFixed(2);
+      input.style.accentColor = accent();
+      value.textContent = e.step >= 1 ? String(v) : v.toFixed(2);
     };
-    input.addEventListener("input", () => { setGigaHack({ [e.id]: Number(input.value) }); paint(); applyOpacity(); });
-    row.append(text, input, value);
-    paint();
+    repaint.push(paint);
+    input.addEventListener("input", () => { setGigaHack({ [e.id]: Number(input.value) }); paint(); applyTheme(); });
+    row.append(text, value, input);
   } else {
     row.style.cursor = "default";
-    const sel = document.createElement("select");
-    sel.style.cssText = "background:#1b2233;color:inherit;border:1px solid rgba(255,255,255,.2);border-radius:4px;font:inherit;padding:1px 3px";
+    const sel = css(document.createElement("select"),
+      "max-width:92px;background:#262626;color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:3px;font:inherit;font-size:11px;padding:0 2px");
     e.options.forEach((o, i) => {
       const opt = document.createElement("option");
       opt.value = String(i); opt.textContent = o;
       sel.appendChild(opt);
     });
     sel.value = String(gigaHack()[e.id]);
-    sel.addEventListener("change", () => setGigaHack({ [e.id]: Number(sel.value) }));
+    sel.addEventListener("change", () => { setGigaHack({ [e.id]: Number(sel.value) }); applyTheme(); paintAll(); });
     row.append(text, sel);
   }
   return row;
 }
 
-function applyOpacity() {
+function applyTheme() {
   if (!root) return;
   for (const w of root.querySelectorAll<HTMLElement>("[data-window]")) {
-    w.style.background = `rgba(14,18,28,${gigaHack().menuOpacity})`;
+    w.style.background = `rgba(24,24,24,${gigaHack().menuOpacity})`;
+    (w.firstElementChild as HTMLElement).style.background = accent();
   }
 }
 
 function build(): HTMLDivElement {
   repaint.length = 0;
-  const el = document.createElement("div");
-  el.id = "giga-hack";
-  el.style.cssText = "position:fixed;inset:0;z-index:50;display:none;pointer-events:none;"
-    + "font:13px/1.35 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;color:#e8ecf4";
-  const bar = document.createElement("div");
-  bar.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;"
-    + `padding:4px 8px 4px 14px;border-radius:7px;background:rgba(14,18,28,.92);border:1px solid ${ACCENT}59;pointer-events:auto`;
-  const title = document.createElement("span");
-  title.textContent = "Giga-Hack";
-  title.style.cssText = `font-weight:700;letter-spacing:.06em;color:${ACCENT}`;
-  const search = document.createElement("input");
-  search.type = "search";
-  search.placeholder = "Search";
-  search.style.cssText = "width:130px;padding:3px 7px;border-radius:5px;border:1px solid rgba(255,255,255,.2);"
-    + "background:#1b2233;color:inherit;font:inherit;outline:none";
-  bar.append(title, search);
-  el.appendChild(bar);
+  const el = css(document.createElement("div"), "position:fixed;inset:0;z-index:50;display:none;pointer-events:none;"
+    + "font:12px/1 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;color:#f1f1f1");
 
-  const windows: HTMLElement[] = [];
-  let col = 0, top = 48;
-  for (const w of GIGAHACK_WINDOWS) {
+  // the search box sits in a window of its own, first in the row
+  const windows: { title: string; body: HTMLElement; win: HTMLElement }[] = [];
+  const search = document.createElement("input");
+  const all = [{ title: "Giga-Hack", entries: [] as GigaHackEntry[] }, ...GIGAHACK_WINDOWS];
+  for (const w of all) {
     const win = document.createElement("div");
     win.dataset.window = w.title;
-    win.style.cssText = "position:absolute;min-width:212px;border-radius:7px;overflow:hidden;pointer-events:auto;"
-      + "border:1px solid rgba(255,255,255,.12);box-shadow:0 6px 22px rgba(0,0,0,.45)";
+    css(win, `position:absolute;width:${WIDTH}px;border-radius:5px;overflow:hidden;pointer-events:auto;`
+      + "box-shadow:0 4px 16px rgba(0,0,0,.5)");
     const saved = gigaHackLayout().pos[w.title];
-    const height = 34 + w.entries.length * 30;
-    if (top + height > innerHeight - 10 && top > 48) { col++; top = 48; }
-    win.style.left = `${saved ? saved.x : 12 + col * 224}px`;
-    win.style.top = `${saved ? saved.y : top}px`;
-    top += height + 10;
+    if (saved) { win.style.left = `${saved.x}px`; win.style.top = `${saved.y}px`; }
+
     const head = document.createElement("div");
     head.textContent = w.title;
-    head.style.cssText = `padding:6px 10px;font-weight:700;background:${ACCENT}24;color:${ACCENT};cursor:grab;user-select:none`;
-    // drag a window by its title; where it is left is remembered
+    css(head, `height:${ROW + 2}px;line-height:${ROW + 2}px;text-align:center;font-weight:700;color:#141414;`
+      + "cursor:grab;user-select:none;letter-spacing:.02em");
+    const body = document.createElement("div");
+    body.style.cssText = "max-height:calc(100vh - 60px);overflow-y:auto;scrollbar-width:thin;padding:2px 0 3px";
+    body.style.display = gigaHackLayout().closed[w.title] ? "none" : "block";
+    // the title drags the window; a click without a drag folds it
     head.addEventListener("pointerdown", (ev) => {
       const ox = ev.clientX - win.offsetLeft, oy = ev.clientY - win.offsetTop;
+      let moved = false;
       head.setPointerCapture(ev.pointerId);
       const move = (m: PointerEvent) => {
-        win.style.left = `${Math.max(0, Math.min(innerWidth - 60, m.clientX - ox))}px`;
-        win.style.top = `${Math.max(0, Math.min(innerHeight - 30, m.clientY - oy))}px`;
+        if (!moved && Math.abs(m.clientX - ev.clientX) + Math.abs(m.clientY - ev.clientY) < 4) return;
+        moved = true;
+        win.style.left = `${Math.max(0, Math.min(innerWidth - 40, m.clientX - ox))}px`;
+        win.style.top = `${Math.max(0, Math.min(innerHeight - ROW, m.clientY - oy))}px`;
       };
       const up = () => {
         head.removeEventListener("pointermove", move);
         head.removeEventListener("pointerup", up);
-        gigaHackLayout().pos[w.title] = { x: win.offsetLeft, y: win.offsetTop };
+        if (moved) gigaHackLayout().pos[w.title] = { x: win.offsetLeft, y: win.offsetTop };
+        else {
+          const closed = body.style.display !== "none";
+          body.style.display = closed ? "none" : "block";
+          if (closed) gigaHackLayout().closed[w.title] = true; else delete gigaHackLayout().closed[w.title];
+        }
         saveGigaHackLayout();
       };
       head.addEventListener("pointermove", move);
       head.addEventListener("pointerup", up);
     });
-    win.appendChild(head);
-    for (const e of w.entries) win.appendChild(entryRow(e));
-    windows.push(win);
+    win.append(head, body);
+
+    if (w.title === "Giga-Hack") {
+      search.type = "search";
+      search.placeholder = "Search";
+      css(search, "display:block;width:calc(100% - 12px);margin:5px 6px;padding:3px 6px;border-radius:3px;"
+        + "border:1px solid rgba(255,255,255,.18);background:#262626;color:inherit;font:inherit;outline:none;box-sizing:border-box");
+      const note = css(document.createElement("div"), "padding:2px 9px 6px;opacity:.5;font-size:10px;line-height:1.35;white-space:normal");
+      note.textContent = "Tab opens the menu. Right-click a hack to bind a key. Click a title to fold its window.";
+      body.append(search, note);
+    }
+    for (let i = 0; i < w.entries.length; i++) {
+      const e = w.entries[i];
+      // the entries marked `sub` after this one are its options
+      let n = i + 1;
+      while (n < w.entries.length && "sub" in w.entries[n] && (w.entries[n] as { sub?: boolean }).sub) n++;
+      const options = n > i + 1 ? css(document.createElement("div"), "background:rgba(255,255,255,.04)") : null;
+      body.appendChild(entryRow(e, false, options));
+      if (options) {
+        for (let k = i + 1; k < n; k++) options.appendChild(entryRow(w.entries[k], true, null));
+        body.appendChild(options);
+        i = n - 1;
+      }
+    }
+    windows.push({ title: w.title, body, win });
     el.appendChild(win);
   }
   search.addEventListener("input", () => {
     const q = search.value.trim().toLowerCase();
-    for (const win of windows) {
+    for (const { title, body, win } of windows) {
+      if (title === "Giga-Hack") continue;
       let any = false;
-      for (const row of win.querySelectorAll<HTMLElement>("[data-label]")) {
+      for (const row of body.querySelectorAll<HTMLElement>("[data-label]")) {
         const hit = !q || row.dataset.label!.includes(q);
         row.style.display = hit ? "flex" : "none";
         any ||= hit;
       }
+      // a match inside folded options shows them
+      for (const box of body.querySelectorAll<HTMLElement>(":scope > div:not([data-label])")) {
+        if (q) box.style.display = "block";
+      }
       win.style.display = any || !q ? "block" : "none";
     }
+    if (!q) rebuild();
   });
   // a click or a key in the menu is not one for the game underneath
-  for (const type of ["pointerdown", "pointerup", "pointermove", "click", "touchstart", "wheel"]) {
+  for (const type of ["pointerdown", "pointerup", "pointermove", "click", "touchstart", "wheel", "contextmenu"]) {
     el.addEventListener(type, (ev) => { if (ev.target !== el) ev.stopPropagation(); });
   }
   for (const type of ["keydown", "keyup"]) {
@@ -200,22 +251,43 @@ function build(): HTMLDivElement {
   return el;
 }
 
+/**
+ * Windows nobody has dragged sit in a row across the top; the ones that do not
+ * fit go under the shortest column. Needs the menu on screen, to measure it.
+ */
+function arrange() {
+  if (!root) return;
+  const columns = Math.max(1, Math.floor((innerWidth - GAP) / (WIDTH + GAP)));
+  const bottom: number[] = new Array(columns).fill(GAP);
+  for (const win of root.querySelectorAll<HTMLElement>("[data-window]")) {
+    if (gigaHackLayout().pos[win.dataset.window!]) continue;
+    let col = bottom.findIndex((b) => b === GAP);
+    if (col < 0) col = bottom.indexOf(Math.min(...bottom));
+    win.style.left = `${GAP + col * (WIDTH + GAP)}px`;
+    win.style.top = `${bottom[col]}px`;
+    bottom[col] += win.offsetHeight + GAP;
+  }
+}
+
 function rebuild() {
   const open = gigaHackOpen();
   root?.remove();
   root = build();
-  applyOpacity();
+  paintAll();
+  applyTheme();
   root.style.display = open ? "block" : "none";
+  if (open) arrange();
 }
 
 export function toggleGigaHack(show?: boolean) {
-  if (!root) { root = build(); applyOpacity(); }
-  const open = show ?? root.style.display === "none";
-  root.style.display = open ? "block" : "none";
-  if (!open) binding = undefined;
+  if (!root) rebuild();
+  const open = show ?? root!.style.display === "none";
+  root!.style.display = open ? "block" : "none";
+  if (open) { paintAll(); arrange(); }
+  else binding = undefined;
 }
 
-/** Tab opens and closes the menu on every screen; bound keys flip their toggles */
+/** Tab opens and closes the menu on every screen; bound keys flip their hacks */
 export function installGigaHack() {
   window.addEventListener("keydown", (e) => {
     if (e.repeat) return;
@@ -226,7 +298,7 @@ export function installGigaHack() {
       else delete gigaHackLayout().binds[binding];
       binding = undefined;
       saveGigaHackLayout();
-      for (const p of repaint) p();
+      paintAll();
       return;
     }
     if (e.code === "Tab") {
@@ -239,7 +311,7 @@ export function installGigaHack() {
     for (const [id, code] of Object.entries(gigaHackLayout().binds)) {
       if (code !== e.code) continue;
       setGigaHack({ [id]: !gigaHack()[id as GigaHackId] });
-      for (const p of repaint) p();
+      paintAll();
     }
   }, true);
 }

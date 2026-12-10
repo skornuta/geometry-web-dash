@@ -67,7 +67,7 @@ test("the menu's settings default sensibly, survive bad storage, and every entry
   }
   assert.equal(ids.size, Object.keys(GIGAHACK_DEFAULTS).length, "every setting has a menu entry");
   assert.deepEqual(parseGigaHackLayout('{"binds":{"noclip":"KeyN","nope":"KeyX"},"pos":{"Level":{"x":5,"y":6}}}'),
-    { binds: { noclip: "KeyN" }, pos: { Level: { x: 5, y: 6 } } });
+    { binds: { noclip: "KeyN" }, pos: { Level: { x: 5, y: 6 } }, closed: {} });
 });
 
 test("no cheat is on by default; a speedhack at 1x is not a cheat", () => {

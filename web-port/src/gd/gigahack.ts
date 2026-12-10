@@ -34,6 +34,7 @@ export const GIGAHACK_DEFAULTS = {
   showHitboxes: false,
   hitboxOnDeath: false,
   showTrajectory: false,
+  trajectoryLen: 180,
   // --- labels ---
   labels: false,
   labelCorner: 0,
@@ -57,8 +58,12 @@ export const GIGAHACK_DEFAULTS = {
   noShake: false,
   noMirror: false,
   hideAttempts: false,
+  hidePlayer: false,
+  noPulse: false,
+  noShaders: false,
   // --- interface ---
-  menuOpacity: 0.92,
+  menuOpacity: 0.94,
+  accent: 0,
 };
 
 export type GigaHackSettings = typeof GIGAHACK_DEFAULTS;
@@ -71,78 +76,95 @@ export type GigaHackEntry =
   | { kind: "button"; action: string; label: string; hint: string }
   | { kind: "note"; label: string };
 
-/** the menu's layout: windows of entries, as the menu draws them */
+/** the accent colours the menu can wear */
+export const GIGAHACK_ACCENTS: { name: string; color: string }[] = [
+  { name: "Rose", color: "#ff5c7a" },
+  { name: "Mint", color: "#5eead4" },
+  { name: "Sky", color: "#5aa9ff" },
+  { name: "Violet", color: "#a78bfa" },
+  { name: "Amber", color: "#fbbf24" },
+];
+
+/**
+ * The menu's layout: windows of entries, as the menu draws them. An entry
+ * marked `sub` is an option of the entry above it and stays folded under it.
+ */
 export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
   {
     title: "Level",
     entries: [
-      { kind: "toggle", id: "noclip", label: "Noclip", cheat: true, hint: "Nothing kills the player" },
-      { kind: "toggle", id: "noclipAccLimit", label: "Accuracy Limit", sub: true, hint: "With noclip on, die once the accuracy drops below the limit" },
+      { kind: "toggle", id: "noclip", label: "Noclip", cheat: true, hint: "Makes the player invincible" },
+      { kind: "toggle", id: "noclipAccLimit", label: "Accuracy Limit", sub: true, hint: "Die once the noclip accuracy drops below the limit" },
       { kind: "slider", id: "noclipAcc", label: "Min %", min: 0, max: 100, step: 0.5, sub: true, hint: "The lowest noclip accuracy allowed" },
-      { kind: "toggle", id: "noclipDeathLimit", label: "Death Limit", sub: true, hint: "With noclip on, die once more deaths than the limit were skipped" },
+      { kind: "toggle", id: "noclipDeathLimit", label: "Death Limit", sub: true, hint: "Die once more deaths than the limit were skipped" },
       { kind: "slider", id: "noclipMaxDeaths", label: "Max deaths", min: 0, max: 100, step: 1, sub: true, hint: "The most skipped deaths allowed" },
       { kind: "toggle", id: "jumpHack", label: "Jump Hack", cheat: true, hint: "A press jumps even in mid-air" },
-      { kind: "toggle", id: "instantRespawn", label: "Instant Respawn", hint: "Restart the moment you die, with no delay" },
-      { kind: "toggle", id: "respawnTime", label: "Respawn Time", hint: "Set how long a death lasts before the restart" },
+      { kind: "toggle", id: "autoClicker", label: "Auto Clicker", cheat: true, hint: "Applies inputs at exact intervals, in 60 Hz frames" },
+      { kind: "slider", id: "acHold", label: "Hold (frames)", min: 1, max: 60, step: 1, sub: true, hint: "Frames the button is held" },
+      { kind: "slider", id: "acRelease", label: "Release (frames)", min: 1, max: 60, step: 1, sub: true, hint: "Frames the button is up" },
+      { kind: "toggle", id: "autoKill", label: "Auto Kill", hint: "Kills the player at a percentage" },
+      { kind: "slider", id: "autoKillAt", label: "Kill %", min: 0, max: 100, step: 1, sub: true, hint: "Where Auto Kill strikes" },
+      { kind: "toggle", id: "frameStepper", label: "Frame Stepper", cheat: true, hint: "Freezes the level: . steps a frame forward, , steps one back" },
+      { kind: "toggle", id: "instantRespawn", label: "Instant Respawn", hint: "Restart the moment you die" },
+      { kind: "toggle", id: "respawnTime", label: "Respawn Time", hint: "Changes how long a death lasts before the restart" },
       { kind: "slider", id: "respawnSeconds", label: "Seconds", min: 0, max: 3, step: 0.05, sub: true, hint: "The respawn delay" },
-      { kind: "toggle", id: "autoClicker", label: "Auto Clicker", cheat: true, hint: "Press and release on a fixed rhythm, in 60 Hz frames" },
-      { kind: "slider", id: "acHold", label: "Hold", min: 1, max: 60, step: 1, sub: true, hint: "Frames the button is held" },
-      { kind: "slider", id: "acRelease", label: "Release", min: 1, max: 60, step: 1, sub: true, hint: "Frames the button is up" },
-      { kind: "toggle", id: "autoKill", label: "Auto Kill", hint: "Kill the player at a percentage" },
-      { kind: "slider", id: "autoKillAt", label: "Kill at %", min: 0, max: 100, step: 1, sub: true, hint: "Where Auto Kill strikes" },
-      { kind: "toggle", id: "frameStepper", label: "Frame Stepper", cheat: true, hint: "Freeze the level; the . key advances one frame (1/60 s)" },
+      { kind: "toggle", id: "showHitboxes", label: "Show Hitboxes", cheat: true, hint: "Visualises level hitboxes" },
+      { kind: "toggle", id: "hitboxOnDeath", label: "Show Hitboxes on Death", hint: "Visualises level hitboxes, only on death" },
+      { kind: "toggle", id: "showTrajectory", label: "Show Trajectory", cheat: true, hint: "Draws the predicted paths for holding (green) and releasing (red)" },
+      { kind: "slider", id: "trajectoryLen", label: "Iterations", min: 60, max: 480, step: 20, sub: true, hint: "How many physics steps ahead the paths run" },
+      { kind: "toggle", id: "smartStartPos", label: "Smart StartPos", hint: "Sets gamemode, speed, size and gravity for a StartPos from the portals before it" },
       { kind: "toggle", id: "startPosSwitcher", label: "StartPos Switcher", hint: "Q / E switch between a level's start positions" },
-      { kind: "toggle", id: "smartStartPos", label: "Smart StartPos", hint: "Start positions take gamemode, speed, size and gravity from the portals before them" },
-      { kind: "toggle", id: "quickCheckpoints", label: "Quick Checkpoints", hint: "Practice auto-checkpoints every 100 steps instead of 500 (the game's own option)" },
-    ],
-  },
-  {
-    title: "Global",
-    entries: [
-      { kind: "toggle", id: "speedhack", label: "Speedhack", cheat: true, hint: "Run the game faster or slower" },
-      { kind: "slider", id: "speed", label: "Speed", min: 0.1, max: 3, step: 0.05, sub: true, hint: "The speedhack's multiplier" },
-      { kind: "toggle", id: "speedhackAudio", label: "Speedhack Audio", sub: true, hint: "The music speeds up and slows down with the game" },
-      { kind: "toggle", id: "safeMode", label: "Safe Mode", hint: "Nothing is saved: no progress, attempts, jumps or coins" },
-      { kind: "toggle", id: "autoSafeMode", label: "Auto Safe Mode", hint: "Safe Mode switches itself on for any attempt a cheat was used in" },
-    ],
-  },
-  {
-    title: "Display",
-    entries: [
-      { kind: "toggle", id: "showHitboxes", label: "Show Hitboxes", cheat: true, hint: "Draw every collider over the level" },
-      { kind: "toggle", id: "hitboxOnDeath", label: "Hitboxes on Death", hint: "Draw the colliders only once you have died" },
-      { kind: "toggle", id: "showTrajectory", label: "Show Trajectory", cheat: true, hint: "Draw where the icon goes if you hold (green) or let go (red)" },
-    ],
-  },
-  {
-    title: "Labels",
-    entries: [
-      { kind: "toggle", id: "labels", label: "Show Labels", hint: "Status text in a corner of the screen" },
-      { kind: "select", id: "labelCorner", label: "Corner", options: ["Top left", "Top right", "Bottom left", "Bottom right"], sub: true, hint: "Where the labels sit" },
-      { kind: "toggle", id: "lblCheat", label: "Cheat Indicator", sub: true, hint: "Green while the attempt is legit, red once a cheat was used" },
-      { kind: "toggle", id: "lblFps", label: "FPS", sub: true, hint: "Frames drawn per second" },
-      { kind: "toggle", id: "lblCps", label: "CPS", sub: true, hint: "Clicks in the last second, and the most so far" },
-      { kind: "toggle", id: "lblAttempts", label: "Attempts", sub: true, hint: "This session's attempt number" },
-      { kind: "toggle", id: "lblBest", label: "Best Run", sub: true, hint: "The longest stretch survived this session" },
-      { kind: "toggle", id: "lblPercent", label: "Percentage", sub: true, hint: "Progress with two decimals" },
-      { kind: "toggle", id: "lblNoclip", label: "Noclip Accuracy", sub: true, hint: "With noclip on: the share of the attempt spent not inside a hazard, and the deaths skipped" },
-      { kind: "toggle", id: "lblClock", label: "Clock", sub: true, hint: "The time of day" },
-      { kind: "toggle", id: "lblSession", label: "Session Time", sub: true, hint: "How long this level has been open" },
-      { kind: "toggle", id: "lblPosition", label: "Position", sub: true, hint: "The icon's x and y" },
-      { kind: "toggle", id: "lblMode", label: "Gamemode & Speed", sub: true, hint: "The current gamemode, size, gravity and speed" },
-      { kind: "toggle", id: "lblJumps", label: "Jumps", sub: true, hint: "Jumps this session" },
-      { kind: "toggle", id: "lblTime", label: "Level Time", sub: true, hint: "Seconds into the attempt" },
-      { kind: "toggle", id: "lblFrame", label: "Frame Counter", sub: true, hint: "Physics steps into the attempt (240 a second)" },
-      { kind: "toggle", id: "lblVelocity", label: "Velocity", sub: true, hint: "The icon's vertical velocity" },
+      { kind: "toggle", id: "quickCheckpoints", label: "Quick Checkpoints", hint: "Practice auto-checkpoints every 100 steps instead of 500" },
     ],
   },
   {
     title: "Cosmetic",
     entries: [
-      { kind: "toggle", id: "noDeathEffect", label: "No Death Effect", hint: "No explosion or shockwave when you die" },
-      { kind: "toggle", id: "noShake", label: "No Shake", hint: "The screen never shakes" },
-      { kind: "toggle", id: "noMirror", label: "No Mirror", hint: "Mirror portals do not flip the screen" },
       { kind: "toggle", id: "hideAttempts", label: "Hide Attempts", hint: "No 'Attempt N' text in the level" },
+      { kind: "toggle", id: "hidePlayer", label: "Hide Player", hint: "Hides the player" },
+      { kind: "toggle", id: "noDeathEffect", label: "No Death Effect", hint: "No visual effects on death" },
+      { kind: "toggle", id: "noMirror", label: "No Mirror", hint: "Disables the mirror portal effect" },
+      { kind: "toggle", id: "noPulse", label: "No Pulse", hint: "Disables pulsing on objects" },
+      { kind: "toggle", id: "noShaders", label: "No Shaders", hint: "Disables in-level shaders" },
+      { kind: "toggle", id: "noShake", label: "No Shake", hint: "The screen never shakes" },
+    ],
+  },
+  {
+    title: "Status",
+    entries: [
+      { kind: "toggle", id: "labels", label: "Show Status", hint: "Status text in a corner of the screen, in the game's own font" },
+      { kind: "select", id: "labelCorner", label: "Position", options: ["Top-left", "Top-right", "Bottom-left", "Bottom-right"], sub: true, hint: "Where the status sits" },
+      { kind: "toggle", id: "lblCheat", label: "Cheat Indicator", hint: "Green while the attempt is legit, red once a cheat was used" },
+      { kind: "toggle", id: "lblFps", label: "FPS Counter", hint: "Frames drawn per second" },
+      { kind: "toggle", id: "lblCps", label: "CPS Counter", hint: "Clicks in the last second, and the most so far" },
+      { kind: "toggle", id: "lblBest", label: "Best Run", hint: "The longest stretch survived this session" },
+      { kind: "toggle", id: "lblNoclip", label: "Noclip Accuracy", hint: "With noclip on: accuracy and the deaths skipped" },
+      { kind: "toggle", id: "lblAttempts", label: "Attempts", hint: "This session's attempt number" },
+      { kind: "toggle", id: "lblJumps", label: "Jumps", hint: "Jumps this session" },
+      { kind: "toggle", id: "lblTime", label: "Level Time", hint: "Seconds into the attempt" },
+      { kind: "toggle", id: "lblPercent", label: "Percentage", hint: "Progress with two decimals" },
+      { kind: "toggle", id: "lblClock", label: "Clock", hint: "The time of day" },
+      { kind: "toggle", id: "lblFrame", label: "Frame Counter", hint: "Physics steps into the attempt (240 a second)" },
+      { kind: "toggle", id: "lblPosition", label: "Position", hint: "The icon's x and y" },
+      { kind: "toggle", id: "lblVelocity", label: "Velocity", hint: "The icon's vertical velocity" },
+      { kind: "toggle", id: "lblMode", label: "Gamemode", hint: "The current gamemode, size, gravity and speed" },
+      { kind: "toggle", id: "lblSession", label: "Session Time", hint: "How long this level has been open" },
+    ],
+  },
+  {
+    title: "Cheat Safety",
+    entries: [
+      { kind: "toggle", id: "autoSafeMode", label: "Auto Safe Mode", hint: "Triggers Safe Mode if cheats have been used in an attempt" },
+      { kind: "toggle", id: "safeMode", label: "Safe Mode", hint: "Disables progress and completion of levels" },
+      { kind: "button", action: "disableCheats", label: "Disable Cheats", hint: "Switch every cheat off" },
+    ],
+  },
+  {
+    title: "Speedhack",
+    entries: [
+      { kind: "toggle", id: "speedhack", label: "Enabled", cheat: true, hint: "Runs the game at a set multiplier" },
+      { kind: "slider", id: "speed", label: "Speed (x)", min: 0.1, max: 3, step: 0.05, hint: "The speedhack's multiplier" },
+      { kind: "toggle", id: "speedhackAudio", label: "Speedhack Audio", hint: "Matches audio speed to the Speedhack" },
     ],
   },
   {
@@ -150,28 +172,27 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
     entries: [
       { kind: "button", action: "replayRecord", label: "Record", hint: "Record your inputs from the next attempt on; press again to stop" },
       { kind: "button", action: "replayPlay", label: "Play", hint: "Restart and play the recorded inputs back; press again to stop" },
-      { kind: "button", action: "replayClear", label: "Clear", hint: "Throw the recording for this level away" },
-      { kind: "button", action: "replayExport", label: "Export (.json)", hint: "Download the recording as a file" },
-      { kind: "button", action: "replayImport", label: "Import (.json)", hint: "Load a recording exported from here" },
-      { kind: "note", label: "Recordings are kept per level." },
+      { kind: "button", action: "replayClear", label: "Clear & New", hint: "Throw the recording for this level away" },
+      { kind: "button", action: "replayExport", label: "Save Macro", hint: "Download the recording as a .json file" },
+      { kind: "button", action: "replayImport", label: "Open Macro", hint: "Load a recording saved from here" },
     ],
   },
   {
     title: "Utility",
     entries: [
-      { kind: "button", action: "screenshot", label: "Screenshot", hint: "Save the current frame as a PNG, without the menu" },
-      { kind: "button", action: "restart", label: "Restart Level", hint: "Start a new attempt now" },
-      { kind: "button", action: "togglePractice", label: "Practice Mode", hint: "Switch practice mode on or off" },
+      { kind: "button", action: "restart", label: "Restart Level", hint: "Restarts the current level" },
+      { kind: "button", action: "togglePractice", label: "Practice Mode", hint: "Toggles practice mode in the current level" },
       { kind: "button", action: "killPlayer", label: "Kill Player", hint: "Die right now" },
+      { kind: "button", action: "screenshot", label: "Screenshot", hint: "Takes a screenshot, without the menu" },
     ],
   },
   {
     title: "Interface",
     entries: [
-      { kind: "slider", id: "menuOpacity", label: "Menu Opacity", min: 0.4, max: 1, step: 0.02, hint: "How solid the menu's windows are" },
-      { kind: "button", action: "resetLayout", label: "Reset Layout", hint: "Put every window back where it started" },
-      { kind: "button", action: "clearBinds", label: "Clear Keybinds", hint: "Remove every key bound to a toggle" },
-      { kind: "note", label: "Right-click a toggle, then press a key to bind it. Tab opens the menu." },
+      { kind: "select", id: "accent", label: "Theme", options: GIGAHACK_ACCENTS.map((a) => a.name), hint: "The menu's accent colour" },
+      { kind: "slider", id: "menuOpacity", label: "Opacity", min: 0.4, max: 1, step: 0.02, hint: "How solid the menu's windows are" },
+      { kind: "button", action: "resetLayout", label: "Sort Interface", hint: "Put every window back in a row" },
+      { kind: "button", action: "clearBinds", label: "Remove Keybinds", hint: "Remove every key bound to a hack" },
     ],
   },
 ];
@@ -195,6 +216,8 @@ export function gameSpeed(s: GigaHackSettings): number {
 export interface GigaHackLayout {
   binds: Record<string, string>;
   pos: Record<string, { x: number; y: number }>;
+  /** windows folded down to their title */
+  closed: Record<string, boolean>;
 }
 
 const KEY = "giga-hack";
@@ -215,10 +238,13 @@ export function parseGigaHack(text: string | null): GigaHackSettings {
 }
 
 export function parseGigaHackLayout(text: string | null): GigaHackLayout {
-  const out: GigaHackLayout = { binds: {}, pos: {} };
+  const out: GigaHackLayout = { binds: {}, pos: {}, closed: {} };
   if (!text) return out;
   try {
-    const raw = JSON.parse(text) as { binds?: unknown; pos?: unknown };
+    const raw = JSON.parse(text) as { binds?: unknown; pos?: unknown; closed?: unknown };
+    if (raw.closed && typeof raw.closed === "object") {
+      for (const [k, v] of Object.entries(raw.closed)) if (v === true) out.closed[k] = true;
+    }
     if (raw.binds && typeof raw.binds === "object") {
       for (const [k, v] of Object.entries(raw.binds)) if (k in GIGAHACK_DEFAULTS && typeof v === "string") out.binds[k] = v;
     }

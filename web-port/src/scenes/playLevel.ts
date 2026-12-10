@@ -9,7 +9,7 @@ import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collis
 import { cheating, gameSpeed, gigaHack, Macro } from "../gd/gigahack.ts";
 import { setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -703,6 +703,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     bankJumps();
     resetSim(sim, startX, startSpeed, simStart());
     cheated = cheating(gigaHack());
+    frameBack.length = 0;
     debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
     if (macroMode === "record") macro.rewind(0);
     else { macro.seek(0); if (macroMode === "play") holding = false; }
@@ -979,6 +980,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   /** Giga-Hack Replay: the recording for this level, and what is being done with it */
   const macro = new Macro();
   let macroMode: "off" | "record" | "play" = "off";
+  /** Frame Stepper: the frames stepped through, so `,` can go back */
+  const frameBack: { snap: SimState; camY: number }[] = [];
   /** the Auto Clicker's own held state */
   let autoHeld = false;
   const stepGame = (camera = true) => {
@@ -1195,7 +1198,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // Giga-Hack Frame Stepper: `.` advances one 60 Hz frame (four physics steps)
     if (e.code === "Period" && gigaHack().frameStepper && !sim.dead && !sim.ended) {
       e.preventDefault();
+      frameBack.push({ snap: cloneSim(sim), camY });
+      if (frameBack.length > 600) frameBack.shift();
       for (let i = 0; i < 4 && !sim.dead; i++) stepGame();
+      return;
+    }
+    // ... and `,` takes one back
+    if (e.code === "Comma" && gigaHack().frameStepper && frameBack.length) {
+      e.preventDefault();
+      const f = frameBack.pop()!;
+      restoreSim(sim, f.snap);
+      camY = f.camY;
+      deadFor = 0;
       return;
     }
     // Q / E: previous / next start position, the real beginning included
@@ -1353,7 +1367,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * with the button held and one with it released, and their paths drawn as
    * dots — green for holding, red for letting go, a cross where a copy dies.
    */
-  const TRAJECTORY_STEPS = 180;
   const drawTrajectory = () => {
     if (!gigaHack().showTrajectory || sim.dead || sim.ended || completed) return;
     const noclip = debugFlags.noclip;
@@ -1362,7 +1375,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const c = cloneSim(sim);
       if (hold && !holding) simPress(c, world);
       const [r, g, b] = hold ? [0.3, 1, 0.45] : [1, 0.35, 0.3];
-      for (let i = 1; i <= TRAJECTORY_STEPS && !c.dead && !c.ended; i++) {
+      for (let i = 1, n = gigaHack().trajectoryLen; i <= n && !c.dead && !c.ended; i++) {
         simStep(c, world, STEP, hold);
         if (i % 3 === 0 || c.dead) {
           const d = c.dead ? 9 : 3;
@@ -1373,58 +1386,47 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     debugFlags.noclip = noclip;
   };
 
-  // --- Giga-Hack labels (DOM, so the text stays crisp) ---
-  const labels = document.createElement("div");
-  labels.style.cssText = "position:fixed;z-index:11;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;"
-    + "color:#fff;white-space:pre;pointer-events:none;text-shadow:0 1px 2px #000,0 0 4px #000;display:none";
-  document.body.appendChild(labels);
+  // --- Giga-Hack status labels: lines of text, drawn with the game's font like the Info Label ---
   const sessionStart = performance.now();
   let maxCps = 0;
-  const updateLabels = () => {
+  const statusLines = (): { text: string; r: number; g: number; b: number }[] => {
     const gh = gigaHack();
-    if (!gh.labels) { labels.style.display = "none"; return; }
-    const lines: string[] = [];
-    if (gh.lblCheat) lines.push(cheated ? "\u25CF cheated" : "\u25CF legit");
-    if (gh.lblFps) lines.push(`${Math.round(info.fps)} FPS`);
+    const lines: { text: string; r: number; g: number; b: number }[] = [];
+    if (!gh.labels) return lines;
+    const add = (text: string, r = 1, g = 1, b = 1) => lines.push({ text, r, g, b });
+    if (gh.lblCheat) { if (cheated) add("Cheating", 1, 0.25, 0.25); else add("Legit", 0.3, 1, 0.4); }
+    if (gh.lblFps) add(`FPS: ${Math.round(info.fps)}`);
     if (gh.lblCps) {
       const now = performance.now();
       const cps = info.clicks.filter((t) => now - t <= 1000).length;
       if (cps > maxCps) maxCps = cps;
-      lines.push(`${cps}/${maxCps} CPS`);
+      add(`${cps}/${maxCps} CPS`);
     }
-    if (gh.lblAttempts) lines.push(`Attempt ${attempts}`);
-    if (gh.lblBest) lines.push(`Best run ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
-    if (gh.lblPercent) lines.push(`${percentNow().toFixed(2)}%`);
+    if (gh.lblBest) add(`Best Run: ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
     if (gh.lblNoclip && debugFlags.noclip) {
       const acc = sim.steps > 0 ? 100 * (1 - debugFlags.noclipSteps / sim.steps) : 100;
-      lines.push(`Noclip ${acc.toFixed(2)}%  ${debugFlags.noclipDeaths} deaths`);
+      add(`Accuracy: ${acc.toFixed(2)}%`);
+      add(`Deaths: ${debugFlags.noclipDeaths}`);
     }
-    if (gh.lblClock) lines.push(new Date().toLocaleTimeString());
-    if (gh.lblSession) {
-      const t = Math.floor((performance.now() - sessionStart) / 1000);
-      lines.push(`Session ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
-    }
-    if (gh.lblPosition) lines.push(`x ${sim.player.x.toFixed(1)}  y ${sim.player.y.toFixed(1)}`);
+    if (gh.lblAttempts) add(`Attempt ${attempts}`);
+    if (gh.lblJumps) add(`Jumps: ${sessionJumps}`);
+    if (gh.lblTime) add(`Time: ${(sim.steps * STEP).toFixed(2)}`);
+    if (gh.lblPercent) add(`${percentNow().toFixed(2)}%`);
+    if (gh.lblClock) add(new Date().toLocaleTimeString());
+    if (gh.lblFrame) add(`Frame: ${sim.steps}`);
+    if (gh.lblPosition) add(`X: ${sim.player.x.toFixed(1)} Y: ${sim.player.y.toFixed(1)}`);
+    if (gh.lblVelocity) add(`Vel: ${sim.player.yVel.toFixed(1)}`);
     if (gh.lblMode) {
       const p = sim.player;
-      lines.push(`${p.mode}${p.mini ? " mini" : ""}${p.gravityFlipped ? " flipped" : ""}  ${(sim.run.speed / SPEEDS[1]).toFixed(2)}x`);
+      add(`${p.mode}${p.mini ? " mini" : ""}${p.gravityFlipped ? " flipped" : ""} ${(sim.run.speed / SPEEDS[1]).toFixed(2)}x`);
     }
-    if (gh.lblJumps) lines.push(`${sessionJumps} jumps`);
-    if (gh.lblTime) lines.push(`${(sim.steps * STEP).toFixed(2)} s`);
-    if (gh.lblFrame) lines.push(`Step ${sim.steps}`);
-    if (gh.lblVelocity) lines.push(`yVel ${sim.player.yVel.toFixed(1)}`);
-    if (gh.speedhack && gh.speed !== 1) lines.push(`Speedhack ${gh.speed.toFixed(2)}x`);
-    if (macroMode !== "off") lines.push(macroMode === "record" ? `REC ${macro.events.length}` : `PLAY ${macro.events.length}`);
-    if (safeMode()) lines.push("Safe mode");
-    labels.style.display = "block";
-    labels.style.color = "#fff";
-    labels.textContent = lines.join("\n");
-    const c = gh.labelCorner;
-    labels.style.left = c === 0 || c === 2 ? "10px" : "";
-    labels.style.right = c === 1 || c === 3 ? "10px" : "";
-    labels.style.top = c < 2 ? "34px" : "";
-    labels.style.bottom = c >= 2 ? "10px" : "";
-    labels.style.textAlign = c === 1 || c === 3 ? "right" : "left";
+    if (gh.lblSession) {
+      const t = Math.floor((performance.now() - sessionStart) / 1000);
+      add(`Session: ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+    }
+    if (gh.speedhack && gh.speed !== 1) add(`Speed: ${gh.speed.toFixed(2)}x`);
+    if (macroMode !== "off") add(macroMode === "record" ? "Recording" : "Playing", 1, 0.8, 0.3);
+    return lines;
   };
 
   // --- Giga-Hack buttons ---
@@ -1862,7 +1864,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // (`prePixelateShader` win 0x4860a0)
     const pixelOn = !!sh && !!rtc && (sh.pxX > 1 || sh.pxY > 1
       || rtc.tweens.some((w) => w.kind === "shader" && (w.field === "pxX" || w.field === "pxY")));
-    const shaderOn = !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0
+    const shaderOn = !gigaHack().noShaders && !!sh && (sh.gray > 0 || sh.sepia > 0 || sh.invert > 0 || sh.hue !== 0 || sh.cr > 0 || sh.lensStrength > 0 || sh.chromX !== 0 || sh.chromY !== 0 || glitchOn || sh.rbSize !== 0 || sh.bulge > 0 || sh.slStrength > 0 || sh.swStrength > 0
       || sh.glStrength > 0 || pixelOn || sh.splitCols !== 0 || sh.splitRows !== 0 || sh.mbX !== 0 || sh.mbY !== 0 || sh.piX !== 0 || sh.piY !== 0);
     // The shaders take only the layers in Shader Setup's range (`rt.shaderZ`):
     // the frame goes down in the game's layer order — 1 background, 3–7
@@ -2093,7 +2095,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         else audioFx.step(lt - audioFx.clock, practice);
       } else stepPulse(meterPulse, audio.musicPeak());
     }
-    scene.audioPulse = practice ? 0.5 : audioFx ? audioFx.value : meterPulse.p1;
+    scene.audioPulse = practice || gigaHack().noPulse ? 0.5 : audioFx ? audioFx.value : meterPulse.p1;
     // custom particle objects (2065) run on the render frame, like the other
     // object emitters, and hold still while paused
     if (!paused) scene.stepParticles(frame, vX - zvWObj / 2, vX + zvWObj / 2);
@@ -2177,7 +2179,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // which player's animation clock; the ending passes copies, so it says
       slot: 0 | 1 = player === sim.player ? 0 : 1,
     ) => {
-      if (!icons) return;
+      if (!icons || gigaHack().hidePlayer) return;
       const ia = iconAnim[slot];
       const vehicle = iconFrame(player.mode);
       const dashPose = !endSeq && player.dash ? dashArt[slot].loop : null;
@@ -2668,6 +2670,21 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
             camCentreY + viewH / 2 - 9.1 - i * 12.3, 0.15, 1, 1, 1, 0.55, -1);
         });
       }
+      // Giga-Hack status: the same font, size and spacing as the Info Label, in the
+      // chosen corner (under the Info Label when they share the top left)
+      {
+        const lines = statusLines();
+        const corner = gigaHack().labelCorner;
+        const right = corner === 1 || corner === 3, bottom = corner >= 2;
+        const skip = corner === 0 && st.showInfoLabel ? 3 : 0;
+        lines.forEach((l, i) => {
+          const y = bottom
+            ? camCentreY - viewH / 2 + 9.1 + (lines.length - 1 - i) * 12.3
+            : camCentreY + viewH / 2 - 9.1 - (i + skip) * 12.3;
+          font.draw(renderer, l.text, right ? camX + viewW / 2 - 3.4 : camX - viewW / 2 + 3.4, y,
+            0.15, l.r, l.g, l.b, 0.75, right ? 1 : -1);
+        });
+      }
       // Practice mode's two on-screen buttons, place and remove a checkpoint
       // (`docs/ui-parity/reference/native-hud-practice-*`: 73 x 48 and 46.5 x 48
       // units, centred 120.6 below the screen's middle at x -28.2 and +41.6, the
@@ -2911,7 +2928,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     renderer.flush();
     // tooling: the loop's own JS time (sim steps, scene build-up, draw calls)
     loopMs[loopI++ % loopMs.length] = performance.now() - now;
-    updateLabels();
     if (wantScreenshot) {
       // taken inside the frame, while the canvas still holds what was drawn
       wantScreenshot = false;
