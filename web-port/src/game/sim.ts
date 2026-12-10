@@ -295,7 +295,42 @@ function easeShipRotation(p: PlayerState, dx: number, dy: number, dt: number, sp
   p.shipRot = cur + d * t;
 }
 
-interface ForceBlock { x: number; y: number; hw: number; hh: number; force: number; id: number }
+interface ForceBlock {
+  x: number; y: number; hw: number; hh: number; force: number; id: number;
+  /**
+   * key 6 rotation (degrees) and the flip that reverses the push — key 4: Dash's
+   * block at (18975, 675) carries key 5 and still pushes the native run upward
+   */
+  rot: number; flipY: boolean;
+  /** keys 528 / 529: push away from the block's centre; scale between keys 526 and 527 by how deep the player is */
+  relative: boolean; range: boolean; min: number; max: number;
+  /** the Force Circle (3645) is hit as a circle of this radius; 0 for the block */
+  radius: number;
+}
+
+/**
+ * `ForceBlockGameObject::calculateForceToTarget` (win 0x4c1ec0), its vertical
+ * part — the only part a classic-mode player takes (`updateJump`, win
+ * 0x3892df; the sideways part moves platformer players only). The push points
+ * along the block's own up (rotated by key 6, reversed by a flip), or with key
+ * 528 from the block's centre to the player. With key 529 its size runs from
+ * key 526 to key 527 by depth: 1 − distance/radius when relative, otherwise
+ * half of (depth along the push + radius) / radius.
+ */
+function forceY(f: ForceBlock, px: number, py: number): number {
+  let ang: number;
+  if (f.relative) ang = Math.atan2(f.y - py, f.x - px) + (f.flipY ? 0 : Math.PI);
+  else ang = (90 - f.rot + (f.flipY ? 180 : 0)) * Math.PI / 180;
+  let force = f.force;
+  if (f.range) {
+    const r = f.radius || Math.max(f.hw, f.hh);
+    let t: number;
+    if (f.relative) { const d = Math.hypot(f.x - px, f.y - py); t = r > d ? 1 - d / r : 0; }
+    else t = ((Math.cos(ang) * (f.x - px) + Math.sin(ang) * (f.y - py)) + r) / r * 0.5;
+    force = f.min + (f.max - f.min) * Math.min(1, Math.max(0, t));
+  }
+  return Math.sin(ang) * force;
+}
 
 /**
  * 2.2's force block (2069, `ForceBlockGameObject`: key 149 `m_force`). While
@@ -309,11 +344,23 @@ interface ForceBlock { x: number; y: number; hw: number; hh: number; force: numb
 function forceBlocksOf(level: Level): ForceBlock[] {
   const out: ForceBlock[] = [];
   for (const o of level.objects) {
+    // The Force Circle (3645) shares the block's handling in the binary
+    // (`checkCollisions`, win 0x215aea), but it is NOT modelled: Dash's own
+    // circle at (2587, 145) sits in the path of a dashing ball, and the native
+    // input route dies there under every reading of its push tried (down, up,
+    // from the centre, with and without the range) — it only survives with no
+    // push at all. Until that is understood the circle pushes nothing.
     if (o.id !== 2069) continue;
     const scale = propFloat(o.props, P.SCALE, 1);
     const sx = o.props.has(128) ? propFloat(o.props, 128, 1) : scale;
     const sy = o.props.has(129) ? propFloat(o.props, 129, 1) : scale;
-    out.push({ x: o.x, y: o.y, hw: 15 * sx, hh: 15 * sy, force: propFloat(o.props, 149, 0), id: propInt(o.props, 530, 0) });
+    out.push({
+      x: o.x, y: o.y, hw: 15 * sx, hh: 15 * sy, force: propFloat(o.props, 149, 0), id: propInt(o.props, 530, 0),
+      rot: propFloat(o.props, 6, 0), flipY: propBool(o.props, 4),
+      relative: propBool(o.props, 528), range: propBool(o.props, 529),
+      min: propFloat(o.props, 526, 0), max: propFloat(o.props, 527, 0),
+      radius: 0,
+    });
   }
   return out;
 }
@@ -2115,9 +2162,15 @@ function stepCore(
     // (blocks sharing a force ID, key 530, push once: Dash's pair at x 21555)
     const seen = new Set<number>();
     for (const f of s.forces) {
-      if (Math.abs(wb.x - f.x) < wb.hw + f.hw && Math.abs(wb.y - f.y) < wb.hh + f.hh) {
+      let hit: boolean;
+      if (f.radius) {
+        // circle against the player's box: the nearest point of the box
+        const nx = Math.max(wb.x - wb.hw, Math.min(f.x, wb.x + wb.hw)), ny = Math.max(wb.y - wb.hh, Math.min(f.y, wb.y + wb.hh));
+        hit = Math.hypot(nx - f.x, ny - f.y) < f.radius;
+      } else hit = Math.abs(wb.x - f.x) < wb.hw + f.hw && Math.abs(wb.y - f.y) < wb.hh + f.hh;
+      if (hit) {
         if (f.id !== 0) { if (seen.has(f.id)) continue; seen.add(f.id); }
-        player.pendingForce = (player.pendingForce ?? 0) + f.force * 0.9 * 54 * 60 * dt;
+        player.pendingForce = (player.pendingForce ?? 0) + forceY(f, wb.x, wb.y) * 0.9 * 54 * 60 * dt;
       }
     }
   }
