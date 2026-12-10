@@ -1,0 +1,380 @@
+// Accounts and the leaderboard: the part of the relay that keeps data.
+//
+//   POST /account/register        { name, email, password }  -> { token, name }
+//   POST /account/login           { name, password }         -> { token, name }
+//   POST /account/logout          (Bearer token)
+//   GET  /account/me              (Bearer token)             -> { name }
+//   POST /account/reset/request   { name, email }            -> { ok } always
+//   POST /account/reset/confirm   { token, password }        -> { ok }
+//   POST /score                   (Bearer) { kind, id, events, steps } -> { percent, verified }
+//   GET  /leaderboard                                        -> { players: [...] }
+//   GET  /leaderboard/level?kind=main|online&id=<n>          -> { scores: [...] }
+//   GET  /admin/pending, POST /admin/verdict, POST /admin/ban, POST /admin/rename  (admin key)
+//
+// What is stored about a person: the name, a salted PBKDF2 hash of the
+// password, and a keyed hash of the e-mail address. The address itself is
+// never stored: a password reset asks for it again, and a mail is sent only if
+// it hashes to the stored value. Session and reset tokens are stored hashed.
+//
+// A score is never taken on the player's word. The page sends the run's
+// inputs; `deps.verify` replays them in the game's own simulation and the
+// percentage it reaches is what is stored. Where no verifier runs inside the
+// request (`deps.verify` absent), the run is kept as pending and an outside
+// verifier settles it through the admin endpoints; pending runs are not shown.
+//
+// `db` is Cloudflare D1's interface: prepare(sql).bind(...).first()/all()/run().
+
+import { nameKey, nameProblem } from "./names.js";
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL UNIQUE,
+  email_hash TEXT NOT NULL,
+  pass_hash TEXT NOT NULL,
+  pass_salt TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  banned INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resets (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scores (
+  user_id INTEGER NOT NULL,
+  level_key TEXT NOT NULL,
+  percent INTEGER NOT NULL,
+  verified INTEGER NOT NULL,
+  stars INTEGER NOT NULL DEFAULT 0,
+  rank INTEGER NOT NULL DEFAULT 0,
+  level_name TEXT NOT NULL DEFAULT '',
+  run TEXT,
+  updated INTEGER NOT NULL,
+  PRIMARY KEY (user_id, level_key)
+);
+CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
+`;
+
+const SESSION_MS = 90 * 24 * 3600 * 1000;
+const RESET_MS = 3600 * 1000;
+const PBKDF2_ROUNDS = 100000; // the most a Worker's WebCrypto allows
+/** per address, per ten minutes */
+const LIMITS = { register: 5, login: 20, reset: 6, score: 120 };
+const MAX_BODY = 600 * 1024;
+export const MAX_EVENTS = 40000;
+/** ten minutes of play at 240 steps a second */
+export const MAX_STEPS = 240 * 600;
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
+const sha256 = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+
+async function hashPassword(password, saltHex) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const salt = Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16)));
+  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ROUNDS }, key, 256));
+}
+async function emailHash(email, pepper) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(pepper), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, enc.encode(email.trim().toLowerCase())));
+}
+/** compares every character whatever the first difference is */
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const emailOk = (e) => typeof e === "string" && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const passwordProblem = (p) =>
+  typeof p !== "string" || p.length < 8 ? "Passwords are at least 8 characters" : p.length > 72 ? "Passwords are at most 72 characters" : null;
+
+class Refusal extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const refuse = (status, message) => { throw new Refusal(status, message); };
+
+function corsHeaders(request, allowed) {
+  const origin = request.headers.get("Origin");
+  const any = !allowed.length || allowed.includes("*");
+  return {
+    "Access-Control-Allow-Origin": any ? "*" : origin && allowed.includes(origin) ? origin : allowed[0],
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
+
+async function readJson(request) {
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) refuse(413, "That is too much data");
+  try {
+    const v = JSON.parse(raw);
+    if (v && typeof v === "object") return v;
+  } catch { /* fall through */ }
+  return refuse(400, "The request was not understood");
+}
+
+async function limit(db, action, request, now) {
+  const ip = request.headers.get("CF-Connecting-IP") ?? "local";
+  const key = `${action}:${ip}`, win = Math.floor(now / 600000);
+  const row = await db.prepare("SELECT win, count FROM limits WHERE key = ?").bind(key).first();
+  const count = row && row.win === win ? row.count + 1 : 1;
+  if (count > LIMITS[action]) refuse(429, "Too many tries. Wait a few minutes");
+  await db.prepare("INSERT INTO limits (key, win, count) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET win = excluded.win, count = excluded.count")
+    .bind(key, win, count).run();
+}
+
+async function newSession(db, userId, now) {
+  const token = randomHex(32);
+  await db.prepare("INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)").bind(await sha256(token), userId, now + SESSION_MS).run();
+  return token;
+}
+
+const bearer = (request) => {
+  const m = /^Bearer ([0-9a-f]{64})$/.exec(request.headers.get("Authorization") ?? "");
+  return m ? m[1] : null;
+};
+async function currentUser(db, request, now) {
+  const token = bearer(request);
+  if (!token) refuse(401, "Log in first");
+  const row = await db.prepare(
+    "SELECT u.id, u.name, u.banned, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+  ).bind(await sha256(token)).first();
+  if (!row || row.expires < now) refuse(401, "Log in again");
+  if (row.banned) refuse(403, "This account is banned");
+  return row;
+}
+
+function requireAdmin(request, env) {
+  const key = request.headers.get("X-Admin-Key") ?? "";
+  if (!env.ADMIN_KEY || !same(key, env.ADMIN_KEY)) refuse(403, "Not allowed");
+}
+
+/** hardest level beaten, as a word */
+export const RANK_NAMES = ["", "Auto", "Easy", "Normal", "Hard", "Hard", "Harder", "Harder", "Insane", "Insane",
+  "Easy Demon", "Medium Demon", "Hard Demon", "Insane Demon", "Extreme Demon"];
+
+const levelKey = (kind, id) => `${kind === "main" ? "m" : "o"}${id}`;
+
+/** keep the better of the stored score and this one */
+async function storeScore(db, userId, key, s, now) {
+  const old = await db.prepare("SELECT percent, verified FROM scores WHERE user_id = ? AND level_key = ?").bind(userId, key).first();
+  // a verified score is only replaced by a better verified one; a pending one by any better run
+  if (old && old.percent >= s.percent && (old.verified || !s.verified)) return;
+  if (old && old.verified && !s.verified) return;
+  await db.prepare(
+    `INSERT INTO scores (user_id, level_key, percent, verified, stars, rank, level_name, run, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, level_key) DO UPDATE SET percent = excluded.percent, verified = excluded.verified, stars = excluded.stars,
+       rank = excluded.rank, level_name = excluded.level_name, run = excluded.run, updated = excluded.updated`,
+  ).bind(userId, key, s.percent, s.verified ? 1 : 0, s.stars, s.rank, s.name, s.run ?? null, now).run();
+}
+
+function cleanEvents(events) {
+  if (!Array.isArray(events) || events.length > MAX_EVENTS) refuse(400, "That run cannot be read");
+  let last = 0;
+  return events.map((e) => {
+    const step = e?.step;
+    if (!Number.isInteger(step) || step < last || step > MAX_STEPS) refuse(400, "That run cannot be read");
+    last = step;
+    if (e.press === true) return { step, press: true };
+    if (typeof e.hold === "boolean") return { step, hold: e.hold };
+    return refuse(400, "That run cannot be read");
+  });
+}
+
+const routes = {
+  "POST /account/register": async ({ db, env, deps, request, now }) => {
+    const { name, email, password } = await readJson(request);
+    const bad = nameProblem(name) ?? passwordProblem(password) ?? (emailOk(email) ? null : "That e-mail address does not look right");
+    if (bad) refuse(400, bad);
+    // counted once the form is valid: a typo does not use up a try
+    await limit(db, "register", request, now);
+    const key = nameKey(name);
+    if (await db.prepare("SELECT 1 FROM users WHERE name_key = ?").bind(key).first()) refuse(409, "That name is taken");
+    const salt = randomHex(16);
+    const r = await db.prepare("INSERT INTO users (name, name_key, email_hash, pass_hash, pass_salt, created) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(name, key, await emailHash(email, env.PEPPER ?? ""), await hashPassword(password, salt), salt, now).run();
+    return { token: await newSession(db, r.meta.last_row_id, now), name };
+  },
+
+  "POST /account/login": async ({ db, request, now }) => {
+    await limit(db, "login", request, now);
+    const { name, password } = await readJson(request);
+    const row = typeof name === "string" && typeof password === "string" && password.length <= 72
+      ? await db.prepare("SELECT id, name, pass_hash, pass_salt, banned FROM users WHERE name_key = ?").bind(nameKey(name)).first() : null;
+    // the hash is worked out either way, so a missing name takes as long as a wrong password
+    const got = await hashPassword(typeof password === "string" ? password.slice(0, 72) : "", row?.pass_salt ?? "00".repeat(16));
+    if (!row || !same(got, row.pass_hash)) refuse(401, "Wrong name or password");
+    if (row.banned) refuse(403, "This account is banned");
+    return { token: await newSession(db, row.id, now), name: row.name };
+  },
+
+  "POST /account/logout": async ({ db, request }) => {
+    const token = bearer(request);
+    if (token) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
+    return { ok: true };
+  },
+
+  "GET /account/me": async ({ db, request, now }) => {
+    const u = await currentUser(db, request, now);
+    return { name: u.name };
+  },
+
+  "POST /account/reset/request": async ({ db, env, deps, request, now }) => {
+    await limit(db, "reset", request, now);
+    const { name, email } = await readJson(request);
+    // the answer is the same whether or not the account exists or the address matches
+    if (typeof name === "string" && emailOk(email)) {
+      const row = await db.prepare("SELECT id, name, email_hash FROM users WHERE name_key = ?").bind(nameKey(name)).first();
+      if (row && same(row.email_hash, await emailHash(email, env.PEPPER ?? ""))) {
+        const token = randomHex(32);
+        await db.prepare("DELETE FROM resets WHERE user_id = ?").bind(row.id).run();
+        await db.prepare("INSERT INTO resets (token_hash, user_id, expires) VALUES (?, ?, ?)").bind(await sha256(token), row.id, now + RESET_MS).run();
+        const site = (env.SITE_URL ?? "https://geometryweb.me").replace(/\/+$/, "");
+        await deps.sendEmail?.({
+          to: email.trim(),
+          subject: "Reset your password",
+          text: `Someone asked to reset the password of the account "${row.name}".\n\n`
+            + `Open this link within an hour to choose a new one:\n${site}/?reset=${token}\n\n`
+            + "If that was not you, ignore this message: nothing changes.",
+        });
+      }
+    }
+    return { ok: true };
+  },
+
+  "POST /account/reset/confirm": async ({ db, request, now }) => {
+    await limit(db, "reset", request, now);
+    const { token, password } = await readJson(request);
+    const bad = passwordProblem(password);
+    if (bad) refuse(400, bad);
+    const row = typeof token === "string" && /^[0-9a-f]{64}$/.test(token)
+      ? await db.prepare("SELECT user_id, expires FROM resets WHERE token_hash = ?").bind(await sha256(token)).first() : null;
+    if (!row || row.expires < now) refuse(400, "That reset link has expired");
+    const salt = randomHex(16);
+    await db.prepare("UPDATE users SET pass_hash = ?, pass_salt = ? WHERE id = ?").bind(await hashPassword(password, salt), salt, row.user_id).run();
+    // the link works once, and every device has to log in again
+    await db.prepare("DELETE FROM resets WHERE user_id = ?").bind(row.user_id).run();
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.user_id).run();
+    return { ok: true };
+  },
+
+  "POST /score": async ({ db, deps, request, now }) => {
+    const user = await currentUser(db, request, now);
+    await limit(db, "score", request, now);
+    const body = await readJson(request);
+    const kind = body.kind === "main" ? "main" : body.kind === "online" ? "online" : refuse(400, "That run cannot be read");
+    const id = body.id;
+    if (!Number.isInteger(id) || id < 1 || id > 2 ** 31) refuse(400, "That run cannot be read");
+    const steps = body.steps;
+    if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) refuse(400, "That run cannot be read");
+    const events = cleanEvents(body.events);
+    // the level's stars and difficulty come from the server's own copy, never from the page
+    const meta = await deps.levelMeta(kind, id);
+    if (!meta) refuse(404, "That level could not be found");
+    const key = levelKey(kind, id);
+    if (deps.verify) {
+      const result = await deps.verify(meta, events, steps);
+      const percent = Math.max(0, Math.min(100, Math.floor(result.percent)));
+      await storeScore(db, user.id, key, { percent, verified: true, stars: meta.stars, rank: meta.rank, name: meta.name }, now);
+      return { percent, verified: true };
+    }
+    const claimed = Math.max(0, Math.min(100, Math.floor(Number(body.percent) || 0)));
+    await storeScore(db, user.id, key, {
+      percent: claimed, verified: false, stars: meta.stars, rank: meta.rank, name: meta.name,
+      run: JSON.stringify({ kind, id, events, steps }),
+    }, now);
+    return { percent: claimed, verified: false };
+  },
+
+  "GET /leaderboard": async ({ db }) => {
+    // only completed, verified levels count; a banned account is not listed
+    const { results } = await db.prepare(
+      `SELECT u.name AS name, SUM(s.stars) AS stars, MAX(s.rank) AS rank, COUNT(*) AS completed,
+              SUM(CASE WHEN s.rank >= 10 THEN 1 ELSE 0 END) AS demons
+       FROM scores s JOIN users u ON u.id = s.user_id
+       WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0
+       GROUP BY u.id ORDER BY stars DESC, rank DESC, completed DESC, u.id ASC LIMIT 100`,
+    ).bind().all();
+    const players = [];
+    for (const r of results) {
+      const top = await db.prepare(
+        `SELECT s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
+         WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 ORDER BY s.rank DESC, s.stars DESC, s.updated ASC LIMIT 1`,
+      ).bind(r.name).first();
+      players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "" });
+    }
+    return { players };
+  },
+
+  "GET /leaderboard/level": async ({ db, url }) => {
+    const kind = url.searchParams.get("kind") === "main" ? "main" : "online";
+    const id = Number(url.searchParams.get("id"));
+    if (!Number.isInteger(id) || id < 1) refuse(400, "Which level?");
+    const { results } = await db.prepare(
+      `SELECT u.name AS name, s.percent AS percent FROM scores s JOIN users u ON u.id = s.user_id
+       WHERE s.level_key = ? AND s.verified = 1 AND u.banned = 0 ORDER BY s.percent DESC, s.updated ASC LIMIT 100`,
+    ).bind(levelKey(kind, id)).all();
+    return { scores: results };
+  },
+
+  // ---- for the site's owner and the outside verifier ----
+  "GET /admin/pending": async ({ db, env, request }) => {
+    requireAdmin(request, env);
+    const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE verified = 0 AND run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
+    return { runs: results.map((r) => ({ user: r.user_id, level: r.level_key, claimed: r.percent, run: JSON.parse(r.run) })) };
+  },
+  "POST /admin/verdict": async ({ db, env, request, now }) => {
+    requireAdmin(request, env);
+    const { user, level, percent } = await readJson(request);
+    // `percent` is what the replay reached; null throws the run away
+    if (percent === null || percent === undefined) await db.prepare("DELETE FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).run();
+    else await db.prepare("UPDATE scores SET percent = ?, verified = 1, run = NULL, updated = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
+      .bind(Math.max(0, Math.min(100, Math.floor(percent))), now, user, level).run();
+    return { ok: true };
+  },
+  "POST /admin/ban": async ({ db, env, request }) => {
+    requireAdmin(request, env);
+    const { name, banned } = await readJson(request);
+    const r = await db.prepare("UPDATE users SET banned = ? WHERE name_key = ?").bind(banned === false ? 0 : 1, nameKey(String(name))).run();
+    if (banned !== false) await db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE name_key = ?)").bind(nameKey(String(name))).run();
+    return { ok: true, changed: r.meta.changes };
+  },
+  "POST /admin/rename": async ({ db, env, request }) => {
+    requireAdmin(request, env);
+    const { name, to } = await readJson(request);
+    const bad = nameProblem(to);
+    if (bad) refuse(400, bad);
+    if (await db.prepare("SELECT 1 FROM users WHERE name_key = ?").bind(nameKey(to)).first()) refuse(409, "That name is taken");
+    const r = await db.prepare("UPDATE users SET name = ?, name_key = ? WHERE name_key = ?").bind(to, nameKey(to), nameKey(String(name))).run();
+    return { ok: true, changed: r.meta.changes };
+  },
+};
+
+/**
+ * Answer an account or leaderboard request, or return null when the path is
+ * not one of them (the relay's own routes are tried next).
+ * `deps`: { now?, sendEmail?, levelMeta, verify? }
+ */
+export async function handleAccounts(request, env, deps = {}) {
+  const url = new URL(request.url);
+  const known = Object.keys(routes).some((k) => k.endsWith(` ${url.pathname}`));
+  if (!known) return null;
+  const allowed = (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const headers = { ...corsHeaders(request, allowed), "Content-Type": "application/json", "Cache-Control": "no-store" };
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  const route = routes[`${request.method} ${url.pathname}`];
+  if (!route) return new Response(JSON.stringify({ error: "Not allowed" }), { status: 405, headers });
+  if (!env.DB) return new Response(JSON.stringify({ error: "Accounts are not set up on this server" }), { status: 503, headers });
+  try {
+    const body = await route({ db: env.DB, env, deps, request, url, now: deps.now?.() ?? Date.now() });
+    return new Response(JSON.stringify(body), { status: 200, headers });
+  } catch (e) {
+    if (e instanceof Refusal) return new Response(JSON.stringify({ error: e.message }), { status: e.status, headers });
+    console.error("accounts:", e);
+    return new Response(JSON.stringify({ error: "Something went wrong" }), { status: 500, headers });
+  }
+}

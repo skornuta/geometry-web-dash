@@ -1,0 +1,161 @@
+// Accounts and the leaderboard (proxy/accounts.js), against an in-memory SQLite
+// behind D1's interface.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+// @ts-expect-error plain JS module
+import { SCHEMA, handleAccounts } from "../proxy/accounts.js";
+
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(SCHEMA);
+  return {
+    prepare: (sql: string) => ({
+      bind: (...a: unknown[]) => {
+        const st = db.prepare(sql);
+        return {
+          first: async () => st.get(...(a as never[])) ?? null,
+          all: async () => ({ results: st.all(...(a as never[])) }),
+          run: async () => { const r = st.run(...(a as never[])); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } }; },
+        };
+      },
+    }),
+  };
+}
+
+type Deps = Record<string, unknown>;
+function server(deps: Deps = {}) {
+  const env = { DB: d1(), PEPPER: "pepper", ADMIN_KEY: "admin-key", SITE_URL: "https://example.test" };
+  const mails: { to: string; text: string }[] = [];
+  let clock = 1_000_000;
+  const all = {
+    now: () => clock,
+    sendEmail: async (m: { to: string; text: string }) => { mails.push(m); },
+    levelMeta: async (_k: string, id: number) => ({ stars: id === 2 ? 10 : 3, rank: id === 2 ? 12 : 3, name: `Level ${id}`, data: "" }),
+    ...deps,
+  };
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await handleAccounts(new Request(`https://relay.test${path}`, {
+      method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+    }), env, all);
+    return { status: res.status, body: await res.json() };
+  };
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+  return { call, auth, mails, advance: (ms: number) => { clock += ms; }, env };
+}
+const ACCOUNT = { name: "Dasher", email: "dasher@example.test", password: "correct horse" };
+
+test("register, log in on another device, and log out", async () => {
+  const s = server();
+  const reg = await s.call("POST", "/account/register", ACCOUNT);
+  assert.equal(reg.status, 200);
+  assert.equal((await s.call("GET", "/account/me", undefined, s.auth(reg.body.token))).body.name, "Dasher");
+  const login = await s.call("POST", "/account/login", { name: "dasher", password: ACCOUNT.password });
+  assert.equal(login.status, 200);
+  assert.notEqual(login.body.token, reg.body.token);
+  assert.equal((await s.call("POST", "/account/login", { name: "Dasher", password: "wrong password" })).status, 401);
+  assert.equal((await s.call("POST", "/account/login", { name: "Nobody", password: "wrong password" })).body.error, "Wrong name or password");
+  await s.call("POST", "/account/logout", undefined, s.auth(reg.body.token));
+  assert.equal((await s.call("GET", "/account/me", undefined, s.auth(reg.body.token))).status, 401);
+  assert.equal((await s.call("GET", "/account/me", undefined, s.auth(login.body.token))).status, 200);
+});
+
+test("nothing readable is stored: no password, no e-mail address, no token", async () => {
+  const s = server();
+  const reg = await s.call("POST", "/account/register", ACCOUNT);
+  const dump = JSON.stringify([
+    (await s.env.DB.prepare("SELECT * FROM users").bind().all()).results,
+    (await s.env.DB.prepare("SELECT * FROM sessions").bind().all()).results,
+  ]);
+  assert.ok(!dump.includes(ACCOUNT.password));
+  assert.ok(!dump.includes("dasher@example.test"));
+  assert.ok(!dump.includes(reg.body.token));
+});
+
+test("registration refuses bad names, weak passwords, bad addresses and look-alike duplicates", async () => {
+  const s = server();
+  assert.equal((await s.call("POST", "/account/register", { ...ACCOUNT, name: "ab" })).status, 400);
+  assert.equal((await s.call("POST", "/account/register", { ...ACCOUNT, name: "Admin" })).body.error, "That name is reserved");
+  assert.equal((await s.call("POST", "/account/register", { ...ACCOUNT, password: "short" })).status, 400);
+  assert.equal((await s.call("POST", "/account/register", { ...ACCOUNT, email: "not an address" })).status, 400);
+  assert.equal((await s.call("POST", "/account/register", ACCOUNT)).status, 200);
+  assert.equal((await s.call("POST", "/account/register", { ...ACCOUNT, name: "D4sh3r" })).body.error, "That name is taken");
+});
+
+test("password reset: mail only for the right address, the link works once and logs every device out", async () => {
+  const s = server();
+  const reg = await s.call("POST", "/account/register", ACCOUNT);
+  assert.equal(s.mails.length, 0, "registering sends nothing");
+  assert.deepEqual((await s.call("POST", "/account/reset/request", { name: "Dasher", email: "other@example.test" })).body, { ok: true });
+  assert.deepEqual((await s.call("POST", "/account/reset/request", { name: "Nobody", email: ACCOUNT.email })).body, { ok: true });
+  assert.equal(s.mails.length, 0);
+  await s.call("POST", "/account/reset/request", { name: "dasher", email: "Dasher@Example.test" });
+  assert.equal(s.mails.length, 1);
+  const token = /reset=([0-9a-f]{64})/.exec(s.mails[0].text)![1];
+  assert.equal((await s.call("POST", "/account/reset/confirm", { token, password: "a brand new one" })).status, 200);
+  assert.equal((await s.call("POST", "/account/reset/confirm", { token, password: "and another one" })).status, 400);
+  assert.equal((await s.call("GET", "/account/me", undefined, s.auth(reg.body.token))).status, 401);
+  assert.equal((await s.call("POST", "/account/login", { name: "Dasher", password: ACCOUNT.password })).status, 401);
+  assert.equal((await s.call("POST", "/account/login", { name: "Dasher", password: "a brand new one" })).status, 200);
+});
+
+test("a reset link expires after an hour", async () => {
+  const s = server();
+  await s.call("POST", "/account/register", ACCOUNT);
+  await s.call("POST", "/account/reset/request", { name: "Dasher", email: ACCOUNT.email });
+  const token = /reset=([0-9a-f]{64})/.exec(s.mails[0].text)![1];
+  s.advance(3600 * 1000 + 1);
+  assert.equal((await s.call("POST", "/account/reset/confirm", { token, password: "a brand new one" })).status, 400);
+});
+
+test("a score is what the replay reaches, not what the page says", async () => {
+  const s = server({ verify: async (_m: unknown, events: unknown[]) => ({ percent: events.length ? 100 : 37 }) });
+  const { token } = (await s.call("POST", "/account/register", ACCOUNT)).body;
+  const run = (id: number, events: unknown[]) => s.call("POST", "/score", { kind: "online", id, steps: 1000, percent: 100, events }, s.auth(token));
+  assert.deepEqual((await run(1, [])).body, { percent: 37, verified: true });
+  assert.equal((await s.call("GET", "/leaderboard")).body.players.length, 0, "an unfinished level is not on the board");
+  await run(1, [{ step: 5, press: true }]);
+  await run(2, [{ step: 5, hold: true }]);
+  await run(2, []); // a worse run later does not lower the score
+  const board = (await s.call("GET", "/leaderboard")).body.players;
+  assert.deepEqual(board, [{ name: "Dasher", stars: 13, completed: 2, demons: 1, hardest: "Level 2", hardestRank: "Hard Demon" }]);
+  assert.deepEqual((await s.call("GET", "/leaderboard/level?kind=online&id=2")).body.scores, [{ name: "Dasher", percent: 100 }]);
+  assert.equal((await s.call("POST", "/score", { kind: "online", id: 1, steps: 10, events: [] })).status, 401, "no account, no score");
+  assert.equal((await run(1, [{ step: 9 }])).status, 400, "an event that is neither a press nor a hold");
+  assert.equal((await run(1, [{ step: 9, press: true }, { step: 3, press: true }])).status, 400, "events out of order");
+});
+
+test("without a verifier in the request a run waits, unseen, for the outside verifier", async () => {
+  const s = server();
+  const { token } = (await s.call("POST", "/account/register", ACCOUNT)).body;
+  const sent = await s.call("POST", "/score", { kind: "main", id: 2, steps: 500, percent: 100, events: [{ step: 1, press: true }] }, s.auth(token));
+  assert.deepEqual(sent.body, { percent: 100, verified: false });
+  assert.equal((await s.call("GET", "/leaderboard")).body.players.length, 0);
+  assert.equal((await s.call("GET", "/admin/pending")).status, 403);
+  const admin = { "X-Admin-Key": "admin-key" };
+  const pending = (await s.call("GET", "/admin/pending", undefined, admin)).body.runs;
+  assert.equal(pending.length, 1);
+  assert.deepEqual(pending[0].run.events, [{ step: 1, press: true }]);
+  await s.call("POST", "/admin/verdict", { user: pending[0].user, level: pending[0].level, percent: 100 }, admin);
+  assert.equal((await s.call("GET", "/leaderboard")).body.players[0].stars, 10);
+  assert.equal((await s.call("GET", "/admin/pending", undefined, admin)).body.runs.length, 0);
+});
+
+test("a banned account is logged out, cannot log in and leaves the board", async () => {
+  const s = server({ verify: async () => ({ percent: 100 }) });
+  const { token } = (await s.call("POST", "/account/register", ACCOUNT)).body;
+  await s.call("POST", "/score", { kind: "online", id: 1, steps: 10, events: [] }, s.auth(token));
+  assert.equal((await s.call("GET", "/leaderboard")).body.players.length, 1);
+  await s.call("POST", "/admin/ban", { name: "Dasher" }, { "X-Admin-Key": "admin-key" });
+  assert.equal((await s.call("GET", "/leaderboard")).body.players.length, 0);
+  assert.equal((await s.call("GET", "/account/me", undefined, s.auth(token))).status, 401);
+  assert.equal((await s.call("POST", "/account/login", { name: "Dasher", password: ACCOUNT.password })).status, 403);
+});
+
+test("too many tries from one address are slowed down, and other paths fall through", async () => {
+  const s = server();
+  let last = 200;
+  for (let i = 0; i < 6; i++) last = (await s.call("POST", "/account/register", { ...ACCOUNT, name: `Player_${"abcdefg"[i]}` })).status;
+  assert.equal(last, 429);
+  assert.equal(await handleAccounts(new Request("https://relay.test/search?q=x"), s.env, {}), null);
+});
