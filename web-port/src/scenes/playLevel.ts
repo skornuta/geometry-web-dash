@@ -5,7 +5,7 @@ import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
-import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
+import { CollisionWorld, PLAYER_INNER_HALF } from "../game/collision.ts";
 import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
 import { gigaHackOpen, gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
@@ -2619,6 +2619,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         edge(-hw, 0, t, hh * 2);
         edge(hw, 0, t, hh * 2);
       };
+      const line = (x0: number, y0: number, x1: number, y1: number, r: number, gg: number, bb: number) =>
+        renderer.draw(white.tex, 2, 2, white.frame, (x0 + x1) / 2, (y0 + y1) / 2,
+          Math.hypot(x1 - x0, y1 - y0), 1.2, Math.atan2(y1 - y0, x1 - x0), r, gg, bb, 0.9);
       // saws collide as circles (`m_objectRadius`), so drawing their box would
       // misreport where they kill
       const circle = (x: number, y: number, rad: number,
@@ -2638,18 +2641,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // makes the overlay lie, and this overlay exists to be trusted
         if (sim.destroyed.has(c.index)) continue;
         if (c.slope) {
-          // draw the ridable surface itself, not just the bounding box
-          const steps = 8;
-          for (let i = 0; i < steps; i++) {
-            const x0 = c.x - c.hw + (2 * c.hw * i) / steps;
-            const x1 = c.x - c.hw + (2 * c.hw * (i + 1)) / steps;
-            const y0 = slopeSurfaceY(c, x0), y1 = slopeSurfaceY(c, x1);
-            renderer.draw(white.tex, 2, 2, white.frame,
-              (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, 1.6, 0, 0.2, 1, 1, 0.95);
-          }
-          // deliberately no bounding box for slopes: drawing one alongside the
-          // surface reads as "the hitbox is a box", which is exactly the thing
-          // the overlay exists to disprove
+          // a slope is a right triangle: its two legs along the box, and the
+          // hypotenuse the player rides between the other two corners
+          const ax = c.x + c.slope.cx * c.hw, ay = c.y + c.slope.cy * c.hh;
+          const bx = c.x - c.slope.cx * c.hw, by = ay;
+          const dx = ax, dy = c.y - c.slope.cy * c.hh;
+          line(ax, ay, bx, by, 0.2, 1, 0.3);
+          line(ax, ay, dx, dy, 0.2, 1, 0.3);
+          line(bx, by, dx, dy, 0.2, 1, 0.3);
         } else if (c.kind === "hazard") {
           if (c.radius !== undefined) circle(c.x, c.y, c.radius, 1, 0.2, 0.2);
           else if (c.obb) box(c.x, c.y, c.obb.hw, c.obb.hh, 1, 0.2, 0.2,
