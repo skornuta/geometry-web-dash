@@ -40,6 +40,7 @@ import { OBJECT_DEFS } from "../gd/objects.ts";
 import { onlineProgress, recordOnlineProgress } from "../gd/onlineProgress.ts";
 import { awardOrbs, mainLevelOrbs, onlineLevelOrbs } from "../gd/currency.ts";
 import { starsFor } from "../gd/levels.ts";
+import { RunRecorder, submitRun } from "../gd/account.ts";
 import { P, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
 import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign } from "../gd/physics.ts";
@@ -770,6 +771,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!startPos) applyPortalsBefore(sim, world, startX);
     else if (gigaHack().smartStartPos) applySmartStart(sim, world, startPos);
     checkpoints.clear();
+    runLog.reset();
     refreshCoinArt();
     resetFx();
     shake.reset();
@@ -1038,7 +1040,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       [ghostPose[0], sim.dual && !sim.dual.dead ? ghostPose[1] : null]);
   };
   const drainEffects = (dt: number) => advancePresentation(dt, sim.effects.splice(0));
+  /** this attempt's inputs, for the leaderboard's replay check (`gd/account.ts`) */
+  const runLog = new RunRecorder();
+  /**
+   * Send the attempt that just ended to the leaderboard. Only a clean,
+   * normal-mode run from the start of the level goes: any Giga-Hack cheat in
+   * the attempt (`cheated`), safe mode included, keeps it off the board.
+   */
+  const sendRun = (percent: number) => {
+    if (practice || cheated || safeMode() || !(scoredBase || onlineScored())) return;
+    void submitRun(custom?.onlineId ? "online" : "main", custom?.onlineId ?? levelNum, percent, runLog.events.slice(), sim.steps);
+  };
   const pressSim = () => {
+    runLog.press(sim.steps);
     if (macroMode === "record") macro.recordPress(sim.steps);
     simPress(sim, world);
     drainEffects(0);
@@ -1078,6 +1092,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       } else if (autoHeld) { autoHeld = false; holding = false; }
       if (macroMode === "record") macro.recordHold(sim.steps, holding);
     }
+    runLog.hold(sim.steps, holding);
     simStep(sim, world, STEP, holding, warnDual);
     if (!sim.dead && !sim.ended) {
       const gh = gigaHack();
@@ -1769,6 +1784,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // `destroyPlayer` -> `awardCurrencyForLevel`: the new stretch pays its orbs
         const orbs = awardOrbs(orbKey, orbBase, pct);
         if (!gh.noNewBest) newBest = { t: 0, percent: pct, orbs };
+        sendRun(pct);
       }
       if (macroMode === "play") { macroMode = "off"; holding = false; }
       // `playDeathEffect`, death effect 1: the sprite, the particles, two waves
@@ -1833,6 +1849,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           bankProgress();
           // a normal-mode completion pays the rest of the level's orbs
           if (!practice && (scoredBase || onlineScored()) && !safeMode()) awardOrbs(orbKey, orbBase, 100);
+          sendRun(100);
           // `recordCoin` refuses practice pickups itself; the guard keeps the
           // pending buffer from being written at all outside normal mode
           if ((!practice || (gigaHack().coinsInPractice && scoredBase)) && !safeMode()) {
