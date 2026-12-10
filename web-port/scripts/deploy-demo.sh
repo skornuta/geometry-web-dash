@@ -7,7 +7,7 @@ DEMO="${DEMO_DIR:-$(cd .. && cd .. && pwd)/geometry-web-dash-demo}"
 # relative base: the build works under any repo name, so forks need no changes
 GD_BASE=./ npm run build
 # replace everything but the repo's own files
-find "$DEMO" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md ! -name .nojekyll -exec rm -rf {} +
+find "$DEMO" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md ! -name .nojekyll ! -name CNAME -exec rm -rf {} +
 cp -R dist/. "$DEMO"/
 cd "$DEMO"
 for i in 1 2 3 4 5; do
