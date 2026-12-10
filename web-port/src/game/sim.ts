@@ -578,6 +578,26 @@ function speedPath(level: Level, speed0: number) {
   return { timeForPos, posForTime };
 }
 
+/**
+ * Smart StartPos — a mod-menu feature, NOT the game's behaviour. The start
+ * position's stored gamemode, size, speed, gravity, dual and mirror are ignored
+ * and worked out instead from the portals in front of it, as if the player had
+ * run through each of them: `smartStart` blanks the stored settings (the
+ * trigger history, target order and Reset Camera stay), and `applySmartStart`,
+ * called once the sim is built or reset, fires the portals behind the start.
+ */
+export function smartStart(sp: StartPos): StartPos {
+  const blank = readSettings(() => 0);
+  return { ...sp, settings: { ...blank, order: sp.settings.order, channel: sp.settings.channel, resetCamera: sp.settings.resetCamera } };
+}
+export function applySmartStart(s: SimState, world: CollisionWorld, sp: StartPos) {
+  applyPortalsBefore(s, world, sp.x);
+  s.player.y = sp.y;
+  s.player.yVel = 0;
+  s.player.onGround = false;
+  if (s.dual) { s.dual.player.yVel = 0; s.dual.player.onGround = false; }
+}
+
 /** `loadUpToPosition` runs at most an hour of level (win 0x235990), in 1/60 s steps (0x235999) */
 const LOAD_MAX_TIME = 3600;
 const LOAD_STEP = 1 / 60;

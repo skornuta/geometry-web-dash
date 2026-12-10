@@ -7,6 +7,7 @@ import { startMenu } from "./scenes/menu.ts";
 import { startGarage } from "./scenes/garage.ts";
 import { startOnlineLevels } from "./scenes/onlineLevels.ts";
 import { mountFullscreen } from "./fullscreen.ts";
+import { installGigaHack } from "./ui/gigaHackMenu.ts";
 import { loadCustomLevel, parseGmd, storeCustomLevel } from "./gd/gmd.ts";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -69,6 +70,7 @@ portrait.addEventListener("change", (e) => { if (e.matches) window.dispatchEvent
 mountFullscreen();
 
 // Drop a `.gmd` (a level exported from the game) anywhere to play it.
+installGigaHack();
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
   e.preventDefault();

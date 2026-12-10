@@ -6,8 +6,9 @@ import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
+import { gigaHack } from "../gd/gigahack.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, chosenStartPos, createSim, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, createSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -163,7 +164,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let startPos: StartPos | undefined = params.has("x") ? undefined : chosenStartPos(scene.level);
   /** the level was opened on a StartPos: test mode, so nothing is saved */
   const testMode = !!startPos;
-  const sim: SimState = createSim(startX0, startSpeed0, scene.level, startPos);
+  /** the start as the sim is given it: Giga-Hack's Smart StartPos blanks its stored settings */
+  const simStart = () => startPos && gigaHack().smartStartPos ? smartStart(startPos) : startPos;
+  const sim: SimState = createSim(startX0, startSpeed0, scene.level, simStart());
   const world = new CollisionWorld(
     scene.level, (id) => scene.frameSize(id),
     movableGroups(sim.triggers?.list ?? []));
@@ -171,6 +174,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // `?x=` skips every portal behind it, so fast-forward them or the player
   // arrives as a cube in (say) a wave corridor and dies for no visible reason
   if (!startPos) applyPortalsBefore(sim, world, startX0);
+  else if (gigaHack().smartStartPos) applySmartStart(sim, world, startPos);
   // debug: `?noclip=1` and `?y=<units>` (with `?x=`) put the player anywhere without dying
   debugFlags.noclip = params.get("noclip") === "1";
   if (params.has("y")) { sim.player.y = parseFloat(params.get("y")!); sim.player.onGround = false; }
@@ -690,11 +694,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const reset = () => {
     bankProgress();
     bankJumps();
-    resetSim(sim, startX, startSpeed, startPos);
+    resetSim(sim, startX, startSpeed, simStart());
     jumpsSeen = 0;
     endSeq = null;
     portalY = null;
     if (!startPos) applyPortalsBefore(sim, world, startX);
+    else if (gigaHack().smartStartPos) applySmartStart(sim, world, startPos);
     checkpoints.clear();
     refreshCoinArt();
     resetFx();
@@ -1135,7 +1140,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       return;
     }
     // Q / E: previous / next start position, the real beginning included
-    if ((e.code === "KeyQ" || e.code === "KeyE") && startList.length && !params.has("x")) {
+    if ((e.code === "KeyQ" || e.code === "KeyE") && startList.length && !params.has("x") && gigaHack().startPosSwitcher) {
       e.preventDefault();
       if (!e.repeat) switchStartPos(e.code === "KeyE" ? 1 : -1);
       return;
