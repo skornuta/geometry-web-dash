@@ -144,3 +144,16 @@ test("Click Between Frames: an input lands on the step that covers its time", ()
   assert.deepEqual(q.take(ends[3]), []);
   assert.deepEqual(q.take(20.9), [true]);
 });
+
+test("Smart StartPos anchors the flying band on the start position, not on the old portal", async () => {
+  // the ship portal is on the ground (y 45); the start position is far above it (y 765)
+  const high = "1,13,2,300,3,45;1,31,2,1500,3,765,kA2,0,kA4,0;";
+  const { s } = await start(high, true);
+  assert.equal(s.player.mode, "ship");
+  // a portal at y 765 would put the band's centre on the 30-unit grid near it,
+  // never down at the ground portal's 150
+  assert.ok(Math.abs(s.player.cameraYCenter - 765) <= 30, `centre ${s.player.cameraYCenter}`);
+  // and the same start position with the mode stored in its own settings agrees
+  const own = await start("1,31,2,1500,3,765,kA2,1,kA4,0;", false);
+  assert.equal(own.s.player.cameraYCenter, s.player.cameraYCenter);
+});

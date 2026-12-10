@@ -493,6 +493,23 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         player.gravityFlipped, player.cameraYCenter, camY, vh, player.freeMode, freeCam());
     camY += (target - camY) * STEP * followRate(!!player.freeMode, player.camEasing);
   };
+  /**
+   * A StartPos begins with the camera already where the follow would bring it:
+   * in a flying mode that is the band around the StartPos, not a view centred
+   * on the player that then drifts there.
+   */
+  const settleStartCam = () => {
+    if (!startPos || sim.dual || yStaticLive()) return;
+    const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
+    // the target can depend on where the camera already is, so let it come to rest
+    for (let i = 0; i < 8; i++) {
+      const target = cameraBottomTarget(player.mode, player.y,
+        player.gravityFlipped, player.cameraYCenter, camY, vh, player.freeMode, freeCam());
+      if (Math.abs(target - camY) < 0.01) break;
+      camY = target;
+    }
+  };
+  settleStartCam();
   /** World-space label: placed once at the start of each attempt. */
   let attemptLabel: { x: number; y: number } | undefined;
   /** the label is being placed for a checkpoint respawn, not a restart from the start */
@@ -736,6 +753,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     pending.clear();
     restartMusic();
     camY = startCamY();
+    settleStartCam();
     attemptLabel = undefined;
     practiceRespawn = false;
     retryLabel = true;
@@ -1033,7 +1051,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // practice checkpoints are counted and dropped per physics step (see checkpoints.ts)
     if (practice && !sim.ended) checkpoints.step(sim, camY);
     drainEffects(STEP);
-    if (camera) stepCameraY();
+    // the first step can re-anchor the band (the sim settles the mode's frame), so settle once more
+    if (camera && startPos && sim.steps === 1) settleStartCam();
+    else if (camera) stepCameraY();
     if (!sim.ended) runSteps++;
   };
 
