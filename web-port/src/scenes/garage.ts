@@ -26,26 +26,23 @@ import { MenuMusic } from "../engine/menuMusic.ts";
 import { resolveView } from "../gd/camera.ts";
 import { HD } from "../gd/sheets.ts";
 import {
-  GARAGE_TABS, gridScale, PLAYER_COLORS, iconFrames, playerColor, clampIcon,
-  playerGlow, tabCount, trailIconFrame, deathEffectIconFrame,
+  GARAGE_TABS, gridScale, PLAYER_COLORS, clampIcon,
+  tabCount, trailIconFrame, deathEffectIconFrame,
   type GarageTab, type IconMode,
 } from "../gd/icons.ts";
-import { particleColors } from "../gd/effects.ts";
 import { IconSheets } from "../gd/iconSheets.ts";
-import { BACK_LIMB_TINT, ROBOT_ANIM, SPIDER_ANIM } from "../gd/anim.ts";
 import { LEVELS } from "../gd/levels.ts";
 import * as save from "../gd/save.ts";
 import {
   UiSprites, drawNineSlice, drawUiSprite, fromGdUi, screenBounds,
-  type LooseTexture, type UiFrame,
+  type LooseTexture,
 } from "../ui/sprites.ts";
 import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
+import { drawPlayerIcon } from "../ui/playerIcon.ts";
 import { ASSET } from "../assetBase.ts";
 
 /* ---------------- GJGarageLayer::init, m1 0x2f34d8 ---------------- */
 
-/** a palette index as rgb bytes, clamped */
-const kitColor = (i: number) => PLAYER_COLORS[Math.max(0, Math.min(PLAYER_COLORS.length - 1, i | 0))];
 
 /** background stretch/overscan, as in LevelSelectLayer — init +164..300 */
 const BG_OVERSCAN = 10;
@@ -532,68 +529,12 @@ export async function startGarage(renderer: Renderer) {
       sc, 1, 1, 1, 1, align);
   };
 
-  /**
-   * Robot and spider are **seven skeletal parts**, not one sprite — the garage
-   * builds them through `GJRobotSprite` / `GJSpiderSprite`, which is why the
-   * previous grid showed nothing but heads. The pose is the game's own `idle`
-   * frame out of `objectDefinitions.plist` (generated into `anim.ts`), so it is
-   * animation evidence rather than the gameplay pose picked by convenience.
-   */
-  function drawLimbedIcon(
-    m: "robot" | "spider", idx: number, x: number, y: number, scale: number, a: number,
-    c1: { r: number; g: number; b: number }, c2: { r: number; g: number; b: number },
-    glow: ReturnType<typeof playerGlow> | null,
-  ): boolean {
-    const parts = (m === "robot" ? ROBOT_ANIM : SPIDER_ANIM).idle?.frames[0];
-    if (!parts) return false;
-    const dark = BACK_LIMB_TINT[m];
-    const placed = parts.map((part) => {
-      const put = (name: string | undefined, r: number, g: number, b: number) => {
-        if (!name || !sprites.has(name)) return;
-        drawUiSprite(renderer, sprites.require(name),
-          x + part.x * scale, y + part.y * scale,
-          { scale: scale * part.sx, rotation: (-part.r * Math.PI) / 180, r, g, b, a });
-      };
-      return { part, n: iconFrames(m, idx, part.l), put };
-    });
-    // one glow node behind the whole body (`GJRobotSprite::m_glowSprite`)
-    if (glow?.visible) for (const { n, put } of placed) put(n.glow, glow.r, glow.g, glow.b);
-    for (const { part, n, put } of placed) {
-      const t = part.b ? dark : 1;
-      put(n.main, c1.r * t, c1.g * t, c1.b * t);
-      put(n.detail, c2.r * t, c2.g * t, c2.b * t);
-      put(n.extra, t, t, t);
-    }
-    return true;
-  }
-
   /** the layered icon; `colors` overrides the player's own, as the grid does */
   function drawIcon(
     m: IconMode, idx: number, x: number, y: number, scale: number, a = 1,
     colors?: readonly [readonly [number, number, number], readonly [number, number, number]],
   ) {
-    const n = iconFrames(m, idx);
-    const c1 = colors
-      ? { r: colors[0][0] / 255, g: colors[0][1] / 255, b: colors[0][2] / 255 }
-      : playerColor(kit.col1);
-    const c2 = colors
-      ? { r: colors[1][0] / 255, g: colors[1][1] / 255, b: colors[1][2] / 255 }
-      : playerColor(kit.col2);
-    const put = (name: string | undefined, r: number, g: number, b: number) => {
-      if (!name || !sprites.has(name)) return;
-      const f: UiFrame = sprites.require(name);
-      drawUiSprite(renderer, f, x, y, { scale, r, g, b, a });
-    };
-    // the preview's glow is `SimplePlayer::updateColors`' — the same colour and
-    // rule as the player's (`playerGlow`); the grid's grey icons have none
-    const glow = colors ? null : playerGlow(kit.glow, kitColor(kit.col1),
-      particleColors(kitColor(kit.col1), kitColor(kit.col2)).b);
-    if ((m === "robot" || m === "spider") && drawLimbedIcon(m, idx, x, y, scale, a, c1, c2, glow)) return;
-    if (glow?.visible) put(n.glow, glow.r, glow.g, glow.b);
-    put(n.main, c1.r, c1.g, c1.b);
-    put(n.detail, c2.r, c2.g, c2.b);
-    put(n.extra, 1, 1, 1);
-    put(n.dome, 1, 1, 1);
+    drawPlayerIcon(renderer, sprites, m, idx, x, y, scale, colors ?? kit, a);
   }
 
   function layout(viewW: number, viewH: number) {

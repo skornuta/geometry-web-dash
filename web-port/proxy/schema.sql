@@ -27,5 +27,7 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
 -- what a profile shows that is not earned on the board: the player's icons
 CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT NULL, updated INTEGER NOT NULL);
+-- the account's backed-up save data (AccountLayer's Save and Load)
+CREATE TABLE IF NOT EXISTS cloud (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);

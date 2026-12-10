@@ -80,6 +80,8 @@ export interface OptionsDeps {
   setMenuMusic(): void;
   /** the back arrow and Escape */
   onClose(): void;
+  /** the "Account" button: the scene closes this and opens the Account screen */
+  onAccount?(): void;
 }
 
 /**
@@ -129,7 +131,8 @@ export class OptionsOverlay {
         // The out-of-scope buttons keep their artwork, their layout and their
         // press animation and simply have no destination — the plan's rule for
         // inventoried exceptions.
-        onActivate: b.id === "options" ? () => this.openMoreOptions() : undefined,
+        onActivate: b.id === "options" ? () => this.openMoreOptions()
+          : b.id === "account" && deps.onAccount ? () => deps.onAccount!() : undefined,
       }));
     }
     this.menus.push(this.buttons);

@@ -36,8 +36,10 @@ import * as save from "../gd/save.ts";
 import { downloadSaveFile, openSaveFilePicker } from "../gd/progressFile.ts";
 import { UiSprites, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
 import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
-import { onAccountChange, openAccountPanel } from "../ui/accountPanel.ts";
-import { session } from "../gd/account.ts";
+import { onAccountChange } from "../ui/accountPanel.ts";
+import { session, uploadIcons } from "../gd/account.ts";
+import { AccountScreens, loadAccountArt, type AccountArt } from "../ui/accountScreens.ts";
+import { drawText, limitScale } from "../ui/accountWidgets.ts";
 import { OPTIONS_FRAMES, OptionsOverlay, type OptionsTextures } from "../ui/optionsOverlay.ts";
 import { StatsLayer } from "../ui/statsLayer.ts";
 import { SLIDER_BAR, SLIDER_GROOVE, SLIDER_THUMB, SLIDER_THUMB_SEL } from "../ui/optionsMenu.ts";
@@ -122,6 +124,9 @@ const RESPAWN_X_MAX = -100;
 const RESET_X_MARGIN = 100;
 
 /** every frame MenuLayer draws, so a missing one fails loudly at load */
+/** game variable "0048": the profile button has been used, so its hint is gone */
+const PROFILE_SEEN = "gd-web-profile-seen";
+
 const MENU_FRAMES = [
   "GJ_logo_001.png",
   "GJ_playBtn_001.png",
@@ -132,6 +137,7 @@ const MENU_FRAMES = [
   "GJ_optionsBtn_001.png",
   "GJ_statsBtn_001.png",
   "GJ_profileButton_001.png",
+  "GJ_viewProfileTxt_001.png",
   "GJ_ngBtn_001.png",
   "robtoplogo_small.png",
   "gj_fbIcon_001.png",
@@ -276,6 +282,8 @@ export async function startMainMenu(renderer: Renderer) {
       setSfxVolume: (v) => audio.setSfxVolume(v),
       setMenuMusic: () => menuMusic.sync(),
       onClose: closeOptions,
+      // `OptionsLayer::onAccount`: the drop-down goes, then the Account screen comes
+      onAccount: () => { closeOptions(); void openScreens((sc) => sc.openAccount()); },
     });
     // `disableUI()`: the menu underneath stops taking touches while it is up
     host.dispose();
@@ -341,12 +349,42 @@ export async function startMainMenu(renderer: Renderer) {
   const moreGamesMenu = new UiMenu("moreGames");
   moreGamesMenu.add(item("moreGames", "GJ_moreGamesBtn_001.png", { spriteScale: 0.9 }));
 
-  // 5. the profile button, which opens the account window (the game's own
-  // account screens are not reproduced; see ui/accountPanel.ts)
+  // 5. the profile button (`MenuLayer::init` 334c4e..334e5a): only there while
+  // logged in (`updateUserProfileButton` sets it visible on accountID > 0); it
+  // opens the player's own ProfilePage. The account itself is reached through
+  // Options -> Account, as in the game.
   const profileMenu = new UiMenu("profile");
-  profileMenu.add(item("profile", "GJ_profileButton_001.png", { onActivate: () => openAccountPanel() }));
-  let accountName = session()?.name ?? "";
-  onAccountChange(() => { accountName = session()?.name ?? ""; });
+  const profileItem = item("profile", "GJ_profileButton_001.png", { onActivate: () => {
+    // game variable "0048": the "view profile" hint goes once the button has been used
+    try { localStorage.setItem(PROFILE_SEEN, "1"); } catch { /* storage off */ }
+    void openScreens((sc) => sc.openProfile(session()?.name ?? ""));
+  } });
+  let accountName = "";
+  const syncProfileButton = () => {
+    accountName = session()?.name ?? "";
+    profileMenu.items.length = 0;
+    if (accountName) profileMenu.add(profileItem);
+    if (accountName) void uploadIcons(save.icons());
+  };
+  syncProfileButton();
+  onAccountChange(syncProfileButton);
+
+  /** the account screens (ui/accountScreens.ts), loaded the first time one opens */
+  let screens: AccountScreens | null = null;
+  let screensArt: Promise<AccountArt> | null = null;
+  const openScreens = async (open: (sc: AccountScreens) => void) => {
+    if (overlay || stats) return;
+    screensArt ??= loadAccountArt(renderer, sprites, iconSheets);
+    const art = await screensArt;
+    if (!screens) {
+      screens = new AccountScreens(art, {
+        onChange: syncProfileButton,
+        onEmpty: () => { screens?.dispose(); screens = null; host = makeHost(); },
+      });
+      host.dispose();
+    }
+    open(screens);
+  };
 
   const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu];
 
@@ -421,6 +459,7 @@ export async function startMainMenu(renderer: Renderer) {
     if (overlay && overlay.handleKey(e.code)) { e.preventDefault(); return; }
     if (overlay) return;
     if (stats) { if (stats.handleKey(e.code)) e.preventDefault(); return; }
+    if (screens) { if (screens.key(e.code)) e.preventDefault(); return; }
     switch (e.code) {
       case "Enter": case "Space": e.preventDefault(); goPlay(); break;
       case "KeyI": e.preventDefault(); goGarage(); break;
@@ -450,7 +489,7 @@ export async function startMainMenu(renderer: Renderer) {
     const bottom = gd(viewW * 0.5, s.bottom + BOTTOM_MENU_Y);
     bottomMenu.setPosition(bottom.x, bottom.y);
 
-    // APPROXIMATION: (45, 105) from the bottom-left corner, measured off a capture of the game
+    // world (45, 105) (f @6231d0, @6232cc)
     const profilePos = gd(s.left + 45, s.bottom + 105);
     profileMenu.setPosition(profilePos.x, profilePos.y);
 
@@ -564,6 +603,8 @@ export async function startMainMenu(renderer: Renderer) {
     } else if (stats) {
       stats.update(dt);
       stats.layout(viewW, viewH);
+    } else if (screens) {
+      screens.update(dt);
     } else {
       host.update(dt);
     }
@@ -581,10 +622,19 @@ export async function startMainMenu(renderer: Renderer) {
     drawUiSprite(renderer, sprites.require("GJ_logo_001.png"), logo.x, logo.y);
 
     for (const menu of menus) menu.draw(renderer);
-    // the account's name over the profile button (APPROXIMATION: its place and size)
+    // the account's name: goldFont at world (47, 141), limitLabelWidth(70, 0.7);
+    // and "view profile" at (121, 104) until the button has been used once.
+    // The game also requires GameManager+0x397, not decoded. APPROXIMATION: it
+    // is taken to be set once the garage hint is gone, as the two would
+    // otherwise sit on top of each other.
     if (accountName) {
-      const ls = HD * 0.55;
-      goldFont.draw(renderer, accountName, profileMenu.x, profileMenu.y + 44 - goldFont.font.base * ls, ls, 1, 1, 1, 1, 0);
+      const sb = screenBounds(viewW, viewH);
+      const at = fromGdUi(sb.left + 47, sb.bottom + 141, viewW, viewH);
+      drawText(renderer, goldFont, accountName, at.x, at.y, limitScale(goldFont, accountName, 70, 0.7));
+      if (!localStorage.getItem(PROFILE_SEEN) && save.settings().seenGarage) {
+        const hint = fromGdUi(sb.left + 121, sb.bottom + 104, viewW, viewH);
+        drawUiSprite(renderer, sprites.require("GJ_viewProfileTxt_001.png"), hint.x, hint.y);
+      }
     }
 
     // the "you have not been to the garage yet" flag, gated exactly as the
@@ -598,6 +648,7 @@ export async function startMainMenu(renderer: Renderer) {
     // the drop-down sits over the whole menu, dim included
     overlay?.draw(viewW, viewH);
     stats?.draw(viewW, viewH);
+    screens?.draw(viewW, viewH);
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();

@@ -23,7 +23,9 @@ function keep(s: Session | null) {
 /** what the server said was wrong, in words meant for the player */
 export class AccountError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  /** the game's own error number for the case, when the server gave one */
+  code?: number;
+  constructor(message: string, status: number, code?: number) { super(message); this.status = status; this.code = code; }
 }
 
 async function api<T>(method: "GET" | "POST", path: string, body?: unknown, auth = false): Promise<T> {
@@ -37,19 +39,23 @@ async function api<T>(method: "GET" | "POST", path: string, body?: unknown, auth
   } catch {
     throw new AccountError("Could not reach the server", 0);
   }
-  const data = await res.json().catch(() => ({})) as { error?: string };
+  const data = await res.json().catch(() => ({})) as { error?: string; code?: number };
   if (!res.ok) {
     // a session the server no longer knows is forgotten here too
     if (res.status === 401 && auth) keep(null);
-    throw new AccountError(data.error ?? "Something went wrong", res.status);
+    throw new AccountError(data.error ?? "Something went wrong", res.status, data.code);
   }
   return data as T;
 }
 
-export async function register(name: string, email: string, password: string): Promise<Session> {
+/**
+ * Create the account. As in the game, registering does not log in: the player
+ * logs in afterwards with the name and password (`AccountRegisterLayer`).
+ */
+export async function register(name: string, email: string, password: string): Promise<void> {
   const s = await api<Session>("POST", "/account/register", { name, email, password });
-  keep(s);
-  return s;
+  // the server opened a session with the new account; it is closed again unused
+  await fetch(`${RELAY}/account/logout`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
 }
 export async function login(name: string, password: string): Promise<Session> {
   const s = await api<Session>("POST", "/account/login", { name, password });
@@ -60,6 +66,10 @@ export async function logout(): Promise<void> {
   await api("POST", "/account/logout", undefined, true).catch(() => {});
   keep(null);
 }
+/** the account's cloud copy of the save (`AccountLayer`'s Save and Load) */
+export const cloudSave = (data: string) => api<{ ok: true }>("POST", "/account/save", { data }, true);
+export const cloudLoad = () => api<{ data: string; updated: number }>("GET", "/account/save", undefined, true);
+
 export const requestReset = (name: string, email: string) => api<{ ok: true }>("POST", "/account/reset/request", { name, email });
 export const confirmReset = (token: string, password: string) => api<{ ok: true }>("POST", "/account/reset/confirm", { token, password });
 
@@ -67,6 +77,36 @@ export interface BoardPlayer { name: string; stars: number; completed: number; d
 export const leaderboard = () => api<{ players: BoardPlayer[] }>("GET", "/leaderboard");
 export const levelBoard = (kind: "main" | "online", id: number) =>
   api<{ scores: { name: string; percent: number }[] }>("GET", `/leaderboard/level?kind=${kind}&id=${id}`);
+
+/** what the profile page shows for a player (proxy/accounts.js `GET /profile`) */
+export interface Profile {
+  name: string;
+  /** place on the leaderboard; 0 without a completed level */
+  rank: number;
+  stars: number; moons: number; coins: number; userCoins: number; demons: number;
+  icons: (Record<"cube" | "ship" | "ball" | "ufo" | "wave" | "robot" | "spider" | "swing" | "jetpack" | "col1" | "col2", number> & { glow: boolean }) | null;
+}
+export const getProfile = (name: string) => api<Profile>("GET", `/profile?name=${encodeURIComponent(name)}`);
+
+const ICONS_SENT = "gd-web-icons-sent";
+/**
+ * Send the garage's choice to the account, so the profile page shows it on any
+ * device. Only when it changed since the last time it was sent.
+ */
+export async function uploadIcons(kit: { cube: number; ship: number; ball: number; ufo: number; wave: number; robot: number; spider: number; swing: number; jetpack: number; col1: number; col2: number; glow: boolean }): Promise<void> {
+  const s = session();
+  if (!s) return;
+  const body = {
+    cube: kit.cube, ship: kit.ship, ball: kit.ball, ufo: kit.ufo, wave: kit.wave, robot: kit.robot,
+    spider: kit.spider, swing: kit.swing, jetpack: kit.jetpack, col1: kit.col1, col2: kit.col2, glow: kit.glow,
+  };
+  const sig = `${s.name}:${JSON.stringify(body)}`;
+  try { if (localStorage.getItem(ICONS_SENT) === sig) return; } catch { /* storage off */ }
+  try {
+    await api("POST", "/profile/icons", body, true);
+    try { localStorage.setItem(ICONS_SENT, sig); } catch { /* storage off */ }
+  } catch { /* sent again next time */ }
+}
 
 /** one input of a run, on the 240 Hz step it was made (the server's `RunEvent`) */
 export interface RunEvent { step: number; press?: boolean; hold?: boolean }

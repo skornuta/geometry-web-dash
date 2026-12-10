@@ -288,9 +288,7 @@ export const BUTTON_MENU_Y = 80;
 export const OPTIONS_BUTTONS: readonly OptionsButton[] = [
   {
     id: "account", label: "Account", width: 130, dx: -79, dy: 0,
-    handler: "onAccount", supported: false,
-    note: "opens the online account layer; online is outside the locked scope, "
-      + "and showing any account state would be inventing it",
+    handler: "onAccount", supported: true,
   },
   {
     id: "howToPlay", label: "How To Play", width: 130, dx: 79, dy: 0,

@@ -86,10 +86,10 @@ test("the seven Settings buttons sit where customSetup puts them", () => {
     assert.equal(byId(id).width, 130);
   }
   assert.deepEqual([byId("rate").dx, byId("songs").dx, byId("help").dx], [-105, 0, 105]);
-  // only `Options` has a destination in this port; the rest are inventoried
-  // exceptions that still draw and still animate
-  assert.deepEqual(OPTIONS_BUTTONS.filter((b) => b.supported).map((b) => b.id), ["options"]);
-  for (const b of OPTIONS_BUTTONS) assert.ok(b.note, `${b.id} has a recorded reason`);
+  // only `Account` and `Options` have a destination in this port; the rest are
+  // inventoried exceptions that still draw and still animate
+  assert.deepEqual(OPTIONS_BUTTONS.filter((b) => b.supported).map((b) => b.id), ["account", "options"]);
+  for (const b of OPTIONS_BUTTONS) if (!b.supported) assert.ok(b.note, `${b.id} has a recorded reason`);
 });
 
 test("the volume rows and the menu-music toggle are where customSetup puts them", () => {

@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
 -- what a profile shows that is not earned on the board: the player's icons
 CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT NULL, updated INTEGER NOT NULL);
+-- the account's backed-up save data (AccountLayer's Save and Load)
+CREATE TABLE IF NOT EXISTS cloud (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);
 `;
@@ -66,7 +68,9 @@ const SESSION_MS = 90 * 24 * 3600 * 1000;
 const RESET_MS = 3600 * 1000;
 const PBKDF2_ROUNDS = 100000; // the most a Worker's WebCrypto allows
 /** per address, per ten minutes */
-const LIMITS = { register: 5, login: 20, reset: 6, score: 120 };
+const LIMITS = { register: 5, login: 20, reset: 6, score: 120, cloud: 20 };
+/** the most a cloud save may hold */
+const MAX_CLOUD = 512 * 1024;
 const MAX_BODY = 600 * 1024;
 export const MAX_EVENTS = 40000;
 /** ten minutes of play at 240 steps a second */
@@ -95,13 +99,19 @@ function same(a, b) {
 }
 
 const emailOk = (e) => typeof e === "string" && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+// the game's own rule: 6 to 20 characters (AccountRegisterLayer: "Minimum 6", field limit 20)
 const passwordProblem = (p) =>
-  typeof p !== "string" || p.length < 8 ? "Passwords are at least 8 characters" : p.length > 72 ? "Passwords are at most 72 characters" : null;
+  typeof p !== "string" || p.length < 6 ? "Passwords are at least 6 characters" : p.length > 20 ? "Passwords are at most 20 characters" : null;
 
 class Refusal extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
-const refuse = (status, message) => { throw new Refusal(status, message); };
+/**
+ * `code`, where there is one, is the game's own error number for the case, so
+ * the page can show the game's message for it (`AccountRegisterLayer::updateLabel`,
+ * `AccountLoginLayer::updateLabel`)
+ */
+const refuse = (status, message, code) => { throw new Refusal(status, message, code); };
 
 function corsHeaders(request, allowed) {
   const origin = request.headers.get("Origin");
@@ -201,12 +211,15 @@ function cleanEvents(events) {
 const routes = {
   "POST /account/register": async ({ db, env, deps, request, now }) => {
     const { name, email, password } = await readJson(request);
-    const bad = nameProblem(name) ?? passwordProblem(password) ?? (emailOk(email) ? null : "That e-mail address does not look right");
-    if (bad) refuse(400, bad);
+    const nameBad = nameProblem(name);
+    if (nameBad) refuse(400, nameBad, -4);
+    const passBad = passwordProblem(password);
+    if (passBad) refuse(400, passBad, -5);
+    if (!emailOk(email)) refuse(400, "That e-mail address does not look right", -6);
     // counted once the form is valid: a typo does not use up a try
     await limit(db, "register", request, now);
     const key = nameKey(name);
-    if (await db.prepare("SELECT 1 FROM users WHERE name_key = ?").bind(key).first()) refuse(409, "That name is taken");
+    if (await db.prepare("SELECT 1 FROM users WHERE name_key = ?").bind(key).first()) refuse(409, "That name is taken", -2);
     const salt = randomHex(16);
     const r = await db.prepare("INSERT INTO users (name, name_key, email_hash, pass_hash, pass_salt, created) VALUES (?, ?, ?, ?, ?, ?)")
       .bind(name, key, await emailHash(email, env.PEPPER ?? ""), await hashPassword(password, salt), salt, now).run();
@@ -220,8 +233,8 @@ const routes = {
       ? await db.prepare("SELECT id, name, pass_hash, pass_salt, banned FROM users WHERE name_key = ?").bind(nameKey(name)).first() : null;
     // the hash is worked out either way, so a missing name takes as long as a wrong password
     const got = await hashPassword(typeof password === "string" ? password.slice(0, 72) : "", row?.pass_salt ?? "00".repeat(16));
-    if (!row || !same(got, row.pass_hash)) refuse(401, "Wrong name or password");
-    if (row.banned) refuse(403, "This account is banned");
+    if (!row || !same(got, row.pass_hash)) refuse(401, "Wrong name or password", -1);
+    if (row.banned) refuse(403, "This account is banned", -12);
     return { token: await newSession(db, row.id, now), name: row.name };
   },
 
@@ -340,6 +353,23 @@ const routes = {
   },
 
   // ---- for the site's owner and the outside verifier ----
+  "POST /account/save": async ({ db, request, now }) => {
+    const user = await currentUser(db, request, now);
+    await limit(db, "cloud", request, now);
+    const { data } = await readJson(request);
+    if (typeof data !== "string" || data.length > MAX_CLOUD) refuse(400, "That save cannot be stored");
+    await db.prepare("INSERT INTO cloud (user_id, data, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated = excluded.updated")
+      .bind(user.id, data, now).run();
+    return { ok: true };
+  },
+  "GET /account/save": async ({ db, request, now }) => {
+    const user = await currentUser(db, request, now);
+    await limit(db, "cloud", request, now);
+    const row = await db.prepare("SELECT data, updated FROM cloud WHERE user_id = ?").bind(user.id).first();
+    if (!row) refuse(404, "Nothing has been saved yet");
+    return { data: row.data, updated: row.updated };
+  },
+
   "GET /profile": async ({ db, request }) => {
     const name = new URL(request.url).searchParams.get("name") ?? "";
     const u = await db.prepare("SELECT id, name FROM users WHERE name_key = ? AND banned = 0").bind(nameKey(name)).first();
@@ -438,7 +468,7 @@ export async function handleAccounts(request, env, deps = {}) {
     const body = await route({ db: env.DB, env, deps, request, url, now: deps.now?.() ?? Date.now() });
     return new Response(JSON.stringify(body), { status: 200, headers });
   } catch (e) {
-    if (e instanceof Refusal) return new Response(JSON.stringify({ error: e.message }), { status: e.status, headers });
+    if (e instanceof Refusal) return new Response(JSON.stringify(e.code === undefined ? { error: e.message } : { error: e.message, code: e.code }), { status: e.status, headers });
     console.error("accounts:", e);
     return new Response(JSON.stringify({ error: "Something went wrong" }), { status: 500, headers });
   }
