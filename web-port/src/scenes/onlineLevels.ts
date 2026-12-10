@@ -96,8 +96,16 @@ const OFFICIAL_ARTISTS = [
   "Waterflame", "DJ-Nate", "Waterflame", "DJ-Nate", "DJ-Nate", "Waterflame", "Waterflame", "DJ-Nate",
   "Waterflame", "F-777", "MDK", "MDK",
 ];
+/** `CreatorLayer`'s fifteen buttons, row by row from the top left */
+const CREATOR = [
+  "create", "saved", "highscore", "challenge", "versus",
+  "map", "daily", "weekly", "event", "gauntlets",
+  "featured", "lists", "paths", "mapPacks", "search",
+].map((n) => `GJ_${n}Btn_001.png`);
+
 const FRAMES = [
   ...Object.values(FACE), ...RATING_COIN.filter(Boolean), ...QUICK.map((q) => q.icon),
+  ...CREATOR, "GJ_deleteBtn_001.png", "GJ_lock_open_001.png", "secretDoorBtn_open_001.png",
   "GJ_arrow_01_001.png", "GJ_arrow_03_001.png", "GJ_playBtn2_001.png", "GJ_sideArt_001.png",
   "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
   "GJ_moonsIcon_001.png", "GJ_longBtn03_001.png", "GJ_longBtn04_001.png", "GJ_longBtn05_001.png",
@@ -141,12 +149,13 @@ const compact = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : `${n}`;
 const songOf = (l: OnlineLevel) => (l.songId ? l.songName : OFFICIAL_SONGS[l.officialSong] ?? "Stereo Madness");
 
-type View = "search" | "browse" | "info";
+type View = "creator" | "search" | "browse" | "info";
+
 interface Stored { view: View; req: SearchRequest; page: number; scroll: number; level: OnlineLevel | null; text: string; saved?: boolean }
 
 export async function startOnlineLevels(renderer: Renderer) {
   const fade = new SceneFade(renderer);
-  const sprites = await UiSprites.load(renderer, ["GJ_GameSheet03-hd"]);
+  const sprites = await UiSprites.load(renderer, ["GJ_GameSheet03-hd", "GJ_GameSheet04-hd"]);
   sprites.requireAll(FRAMES);
   const F = (name: string): UiFrame => sprites.require(name);
   const tex = (name: string) => loadLooseTexture(renderer, `${ASSET}${name}-hd.png`);
@@ -200,7 +209,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   };
 
   // ---- state ----
-  let view: View = "search";
+  let view: View = "creator";
   let req: SearchRequest = emptySearch();
   /** the search screen's own filter choices (a search copies them into `req`) */
   const filters = { diffs: new Set<number>(), lengths: new Set<number>(), star: false };
@@ -323,7 +332,8 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (fade.leaving) return;
     if (view === "info" && popup) setPopup(false);
     else if (view === "info") { status = ""; busy = false; request++; show("browse"); }
-    else if (view === "browse") { request++; busy = false; status = ""; show("search"); }
+    else if (view === "browse") { request++; busy = false; status = ""; show(savedMode ? "creator" : "search"); }
+    else if (view === "search") show("creator");
     else fade.go(() => { location.href = BASE; });
   };
 
@@ -381,18 +391,33 @@ export async function startOnlineLevels(renderer: Renderer) {
       return;
     }
     sprite("back", "GJ_arrow_01_001.png", L + 25, T - 22, goBack, { sizeMult: 1.6 });
-    if (view === "search") {
+    if (view === "creator") {
+      // APPROXIMATION: the grid's pitch and the corner buttons' places are
+      // measured off a capture of the game's CreatorLayer; the buttons are
+      // drawn at 0.8 as there
+      const open: Record<number, () => void> = {
+        1: startSaved,
+        10: () => startSearch(6, ""),
+        14: () => show("search"),
+      };
+      CREATOR.forEach((frame, i) => {
+        const x = ((i % 5) - 2) * 96, y = (1 - Math.floor(i / 5)) * 95 - 2;
+        // Versus and The Map are greyed out in the game (APPROXIMATION: the shade)
+        const dim = i === 4 || i === 5 ? 0.45 : 1;
+        menu.add(new MenuItem({
+          id: `creator-${i}`, frame: F(frame), x, y, spriteScale: 0.8, sizeMult: 1.2, onActivate: open[i] ?? (() => {}),
+          render: (r, px, py, sc) => drawUiSprite(r, F(frame), px, py, { scale: sc, r: dim, g: dim, b: dim }),
+        }));
+      });
+      sprite("vault", "GJ_lock_open_001.png", R - 18, T - 20, () => {}, { scale: 0.8 });
+      sprite("door", "secretDoorBtn_open_001.png", R - 20, -T + 22, () => {}, { scale: 0.8 });
+    } else if (view === "search") {
       // APPROXIMATION: the three bar buttons' spacing
       const bx = FIELD.x + FIELD.w / 2 + 4 + 19.75;
       sprite("find", "GJ_longBtn06_001.png", bx, Y(BAR.y), () => startSearch(0, field.value));
       sprite("user", "GJ_longBtn05_001.png", bx + 42.5, Y(BAR.y), () => startSearch(0, field.value));
       sprite("clear", "GJ_longBtn07_001.png", bx + 85, Y(BAR.y), () => { field.value = ""; persist(); });
       // the user button: the typed text as a creator's name is what a text search already matches
-      menu.add(new MenuItem({
-        id: "saved", content: { w: 70, h: 30 }, x: R - 45, y: T - 22,
-        onActivate: startSaved,
-        render: (_r, px, py, s) => textButton("Saved", px, py, 70, 30, 0.6, s),
-      }));
       for (const q of QUICK) {
         const wide = q.row === 0;
         const frame = wide ? "GJ_longBtn03_001.png" : "GJ_longBtn04_001.png";
@@ -441,13 +466,10 @@ export async function startOnlineLevels(renderer: Renderer) {
     } else {
       sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
       sprite("info", "GJ_infoBtn_001.png", R - 30.5, Y(190.5), () => setPopup(true));
-      if (level && savedIds.has(level.id)) {
-        menu.add(new MenuItem({
-          id: "delete", content: { w: 70, h: 30 }, x: R - 45, y: T - 22,
-          onActivate: () => { void removeSaved(); },
-          render: (_r, px, py, s) => textButton("Delete", px, py, 70, 30, 0.55, s),
-        }));
-      }
+      // the X at the top of the right-hand column deletes the saved copy.
+      // APPROXIMATION: its place is measured off a capture of the game (one
+      // 49.8-unit step above the info button); the game asks before deleting
+      if (level && savedIds.has(level.id)) sprite("delete", "GJ_deleteBtn_001.png", R - 30.5, Y(290), () => { void removeSaved(); });
     }
   };
 
@@ -501,7 +523,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       else if (e.code === "ArrowLeft") turnPage(-1);
       else if (e.code === "ArrowDown") scroll = Math.min(maxScroll(), scroll + CELL_H);
       else if (e.code === "ArrowUp") scroll = Math.max(0, scroll - CELL_H);
-    } else if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); void play(); }
+    } else if (view === "info" && (e.code === "Enter" || e.code === "Space")) { e.preventDefault(); void play(); }
   });
 
   // ---- the screens ----
@@ -685,11 +707,11 @@ export async function startOnlineLevels(renderer: Renderer) {
       page = s.page;
       level = s.level;
       savedMode = !!s.saved;
-      if (s.view !== "search") {
+      if (s.view === "browse" || s.view === "info") {
         const keep = s.scroll ?? 0;
         void load().then(() => { scroll = Math.min(maxScroll(), keep); });
       }
-      view = s.view === "info" && level ? "info" : s.view === "search" ? "search" : "browse";
+      view = s.view === "info" && level ? "info" : s.view === "search" || s.view === "creator" ? s.view : "browse";
     }
   } catch { /* unreadable state: start at the search screen */ }
   field.style.display = view === "search" ? "block" : "none";
@@ -711,7 +733,8 @@ export async function startOnlineLevels(renderer: Renderer) {
     renderer.begin();
     renderer.draw(gradient.tex, gradient.texW, gradient.texH, gradient.frame,
       0, 0, viewW + 10, viewH + 10, 0, BG[0], BG[1], BG[2], 1);
-    if (view === "search") drawSearch(viewW, viewH, now);
+    if (view === "creator") drawCorners(viewW, viewH);
+    else if (view === "search") drawSearch(viewW, viewH, now);
     else if (view === "browse") drawBrowse(viewW, viewH, scale);
     else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
     for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
