@@ -25,6 +25,8 @@ export interface RunResult {
   completed: boolean;
   /** steps actually simulated */
   steps: number;
+  /** coins picked up, counted only for a completion (the game keeps them only then) */
+  coins: number;
 }
 
 /**
@@ -48,5 +50,5 @@ export function replayRun(level: Level, world: CollisionWorld, events: readonly 
     if (!s.dead) best = Math.max(best, progressPercent(s.player.x, length, s.steps, timestamp));
   }
   const completed = s.ended && !s.dead;
-  return { percent: completed ? 100 : Math.min(99, Math.max(0, Math.floor(best))), completed, steps: s.steps };
+  return { percent: completed ? 100 : Math.min(99, Math.max(0, Math.floor(best))), completed, steps: s.steps, coins: completed ? s.run.coins : 0 };
 }

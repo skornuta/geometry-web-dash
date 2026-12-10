@@ -19,10 +19,13 @@ CREATE TABLE IF NOT EXISTS scores (
   stars INTEGER NOT NULL DEFAULT 0,
   rank INTEGER NOT NULL DEFAULT 0,
   level_name TEXT NOT NULL DEFAULT '',
+  coins INTEGER NOT NULL DEFAULT 0,
   run TEXT,
   updated INTEGER NOT NULL,
   PRIMARY KEY (user_id, level_key)
 );
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
+-- what a profile shows that is not earned on the board: the player's icons
+CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);

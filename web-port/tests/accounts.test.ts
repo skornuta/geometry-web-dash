@@ -189,3 +189,49 @@ test("a relay that cannot reach the level server still keeps an online run, and 
   assert.equal(board.data.players[0].hardest, "Hard One");
   assert.equal(board.data.players[0].demons, 1);
 });
+
+test("a profile shows verified stars, demons, coins split into secret and user coins, the board place and the icons", async () => {
+  const { handleAccounts, SCHEMA } = await import("../proxy/accounts.js");
+  const { DatabaseSync } = await import("node:sqlite");
+  const sql = new DatabaseSync(":memory:");
+  sql.exec(SCHEMA);
+  const db = { prepare: (q: string) => ({ bind: (...a: unknown[]) => ({
+    run: async () => { const r = sql.prepare(q).run(...a as never[]); return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } }; },
+    first: async () => sql.prepare(q).get(...a as never[]) ?? null,
+    all: async () => ({ results: sql.prepare(q).all(...a as never[]) }),
+  }) }) };
+  const env = { DB: db, PEPPER: "p", ADMIN_KEY: "k", SITE_URL: "https://x.test", ALLOWED_ORIGINS: "*" };
+  const metas: Record<string, { stars: number; rank: number; name: string }> = {
+    m1: { stars: 1, rank: 2, name: "Stereo Madness" }, o9: { stars: 10, rank: 12, name: "Hard One" },
+  };
+  let coinsNext = 0;
+  const deps = {
+    levelMeta: async (kind: string, id: number) => ({ kind, id, data: "", coinsCount: true, ...metas[`${kind[0]}${id}`] }),
+    verify: async (_m: unknown, _e: unknown, steps: number) => ({ percent: steps >= 100 ? 100 : 50, completed: steps >= 100, steps, coins: coinsNext }),
+  };
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const res = await handleAccounts(new Request(`https://r.test${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env, deps);
+    return { status: res!.status, data: await res!.json() };
+  };
+  const a = await call("POST", "/account/register", { name: "Alpha", email: "a@x.test", password: "longpassword" });
+  const b = await call("POST", "/account/register", { name: "Bravo", email: "b@x.test", password: "longpassword" });
+  const A = { Authorization: `Bearer ${a.data.token}` }, B = { Authorization: `Bearer ${b.data.token}` };
+  coinsNext = 2;
+  await call("POST", "/score", { kind: "main", id: 1, steps: 100, percent: 100, events: [] }, A);
+  coinsNext = 3; // a second completion with more coins adds them
+  await call("POST", "/score", { kind: "main", id: 1, steps: 100, percent: 100, events: [] }, A);
+  coinsNext = 1;
+  await call("POST", "/score", { kind: "online", id: 9, steps: 100, percent: 100, events: [] }, B);
+  const pa = await call("GET", "/profile?name=alpha");
+  assert.deepEqual(pa.data, { name: "Alpha", rank: 2, stars: 1, moons: 0, coins: 3, userCoins: 0, demons: 0, icons: null });
+  const pb = await call("GET", "/profile?name=Bravo");
+  assert.equal(pb.data.rank, 1);
+  assert.equal(pb.data.userCoins, 1);
+  assert.equal(pb.data.demons, 1);
+  const kit = { cube: 5, ship: 2, ball: 1, ufo: 1, wave: 3, robot: 1, spider: 1, swing: 1, jetpack: 1, col1: 4, col2: 12, glow: true };
+  assert.equal((await call("POST", "/profile/icons", kit, A)).status, 200);
+  assert.deepEqual((await call("GET", "/profile?name=Alpha")).data.icons, kit);
+  assert.equal((await call("POST", "/profile/icons", { ...kit, cube: "x" }, A)).status, 400);
+  assert.equal((await call("POST", "/profile/icons", kit)).status, 401);
+  assert.equal((await call("GET", "/profile?name=nobody")).status, 404);
+});

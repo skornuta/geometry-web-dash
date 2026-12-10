@@ -18,6 +18,11 @@ export interface LevelMeta {
   rank: number;
   /** the level string, still encoded */
   data: string;
+  /**
+   * do its coins count: a main level's secret coins always; an online level's
+   * user coins only once the server has verified them (key 38)
+   */
+  coinsCount: boolean;
 }
 
 /** the server's demon difficulty (key 43) in order of difficulty */
@@ -34,7 +39,7 @@ export function metaFromDownload(text: string, id: number): LevelMeta | null {
   const stars = Math.max(0, parseInt(m.get("18") ?? "0", 10) || 0);
   const demon = m.get("17") === "1";
   const rank = stars <= 0 ? 0 : demon ? DEMON_RANK[parseInt(m.get("43") ?? "0", 10) || 0] ?? 12 : Math.min(9, stars);
-  return { kind: "online", id, name: (m.get("2") ?? "").slice(0, 40), stars, rank, data };
+  return { kind: "online", id, name: (m.get("2") ?? "").slice(0, 40), stars, rank, data, coinsCount: m.get("38") === "1" };
 }
 
 export interface GlueOptions {
@@ -64,7 +69,7 @@ export function makeGlue(o: GlueOptions) {
       // a main level's face is its own, not a function of its stars (Stereo Madness: Easy, 1 star);
       // the three main demons carry the plain Demon face
       const face: Record<string, number> = { easy: 2, normal: 3, hard: 5, harder: 7, insane: 9, demon: 10 };
-      return { kind, id, name: info.name, stars, rank: face[info.difficulty] ?? Math.min(9, stars), data: data.trim() };
+      return { kind, id, name: info.name, stars, rank: face[info.difficulty] ?? Math.min(9, stars), data: data.trim(), coinsCount: true };
     }
     return metaFromDownload(await o.fetchLevelText(id), id);
   };
@@ -73,7 +78,8 @@ export function makeGlue(o: GlueOptions) {
     const level = await decodeLevelString(meta.data);
     if (meta.kind === "main") level.mainLevelId = meta.id;
     const world = new CollisionWorld(level, o.frameSize, movableGroups(buildTriggers(level)));
-    return replayRun(level, world, events, steps, meta.kind === "main" ? meta.id : 0);
+    const r = replayRun(level, world, events, steps, meta.kind === "main" ? meta.id : 0);
+    return meta.coinsCount ? r : { ...r, coins: 0 };
   };
 
   return { levelMeta, verify };

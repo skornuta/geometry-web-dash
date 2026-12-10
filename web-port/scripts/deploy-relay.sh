@@ -18,6 +18,10 @@ if grep -q REPLACE_WITH_THE_ID wrangler.toml; then
   sed -i.bak "s/REPLACE_WITH_THE_ID_WRANGLER_PRINTS/$ID/" wrangler.toml && rm -f wrangler.toml.bak
 fi
 $W d1 execute geometry-web-dash --remote --yes --file=schema.sql >/dev/null
+# changes to tables made before they had them; one that is already applied fails, which is fine
+node -e "import('./accounts.js').then(m => console.log(m.MIGRATIONS.join('\\n')))" | while read -r M; do
+  $W d1 execute geometry-web-dash --remote --yes --command "$M" >/dev/null 2>&1 || true
+done
 echo "Tables are in place."
 
 (cd .. && node scripts/gen-frame-sizes.mjs)

@@ -38,7 +38,7 @@ test("an attempt played live and its recording replayed end in the same place", 
   }
   const live = play(clicks);
   assert.equal(live.s.ended && !live.s.dead, true, "the live run completes");
-  assert.deepEqual(replayRun(level, world, live.log.events, live.s.steps), { percent: 100, completed: true, steps: live.s.steps });
+  assert.deepEqual(replayRun(level, world, live.log.events, live.s.steps), { percent: 100, completed: true, steps: live.s.steps, coins: 0 });
   // and a failed attempt replays to the same step it died on
   const failed = play(clicks.slice(0, 2));
   const replayed = replayRun(level, world, failed.log.events, 240 * 60);

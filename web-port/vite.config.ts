@@ -9,13 +9,14 @@ import { fetchLevelText, handle } from "./proxy/relay.js";
 async function devAccounts() {
   const { DatabaseSync } = await import("node:sqlite");
   // @ts-expect-error plain JS module shared with the Cloudflare Worker
-  const { SCHEMA, handleAccounts } = await import("./proxy/accounts.js");
+  const { SCHEMA, MIGRATIONS, handleAccounts } = await import("./proxy/accounts.js");
   const { makeGlue } = await import("./proxy/glue.ts");
   // @ts-expect-error plain JS module
   const { frameSize } = await import("./scripts/headless.mjs");
   const { readFile } = await import("node:fs/promises");
   const db = new DatabaseSync(".dev-accounts.sqlite");
   db.exec(SCHEMA);
+  for (const m of MIGRATIONS) { try { db.exec(m); } catch { /* already applied */ } }
   const DB = {
     prepare: (sql: string) => ({
       bind: (...a: unknown[]) => {

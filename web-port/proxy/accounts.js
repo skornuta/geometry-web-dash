@@ -47,14 +47,20 @@ CREATE TABLE IF NOT EXISTS scores (
   stars INTEGER NOT NULL DEFAULT 0,
   rank INTEGER NOT NULL DEFAULT 0,
   level_name TEXT NOT NULL DEFAULT '',
+  coins INTEGER NOT NULL DEFAULT 0,
   run TEXT,
   updated INTEGER NOT NULL,
   PRIMARY KEY (user_id, level_key)
 );
 CREATE TABLE IF NOT EXISTS limits (key TEXT PRIMARY KEY, win INTEGER NOT NULL, count INTEGER NOT NULL);
+-- what a profile shows that is not earned on the board: the player's icons
+CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);
 `;
+
+/** changes to a database made before the table above had them; each may fail once it is applied */
+export const MIGRATIONS = ["ALTER TABLE scores ADD COLUMN coins INTEGER NOT NULL DEFAULT 0"];
 
 const SESSION_MS = 90 * 24 * 3600 * 1000;
 const RESET_MS = 3600 * 1000;
@@ -163,15 +169,20 @@ const levelKey = (kind, id) => `${kind === "main" ? "m" : "o"}${id}`;
 
 /** keep the better of the stored score and this one */
 async function storeScore(db, userId, key, s, now) {
-  const old = await db.prepare("SELECT percent, verified FROM scores WHERE user_id = ? AND level_key = ?").bind(userId, key).first();
+  const old = await db.prepare("SELECT percent, verified, coins FROM scores WHERE user_id = ? AND level_key = ?").bind(userId, key).first();
+  // a later verified completion can add coins without beating the percentage
+  if (old && old.verified && s.verified && (s.coins ?? 0) > old.coins) {
+    await db.prepare("UPDATE scores SET coins = ? WHERE user_id = ? AND level_key = ?").bind(s.coins, userId, key).run();
+  }
   // a verified score is only replaced by a better verified one; a pending one by any better run
   if (old && old.percent >= s.percent && (old.verified || !s.verified)) return;
   if (old && old.verified && !s.verified) return;
+  const coins = Math.max(s.coins ?? 0, old?.verified ? old.coins : 0);
   await db.prepare(
-    `INSERT INTO scores (user_id, level_key, percent, verified, stars, rank, level_name, run, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO scores (user_id, level_key, percent, verified, stars, rank, level_name, coins, run, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, level_key) DO UPDATE SET percent = excluded.percent, verified = excluded.verified, stars = excluded.stars,
-       rank = excluded.rank, level_name = excluded.level_name, run = excluded.run, updated = excluded.updated`,
-  ).bind(userId, key, s.percent, s.verified ? 1 : 0, s.stars, s.rank, s.name, s.run ?? null, now).run();
+       rank = excluded.rank, level_name = excluded.level_name, coins = excluded.coins, run = excluded.run, updated = excluded.updated`,
+  ).bind(userId, key, s.percent, s.verified ? 1 : 0, s.stars, s.rank, s.name, coins, s.run ?? null, now).run();
 }
 
 function cleanEvents(events) {
@@ -282,10 +293,11 @@ const routes = {
     else meta = await deps.levelMeta(kind, id).catch(() => null) ?? { stars: 0, rank: 0, name: "" };
     if (!meta) refuse(404, "That level could not be found");
     const key = levelKey(kind, id);
-    if (deps.verify) {
-      const result = await deps.verify(meta, events, steps);
+    // a checker that cannot be reached leaves the run waiting, not lost
+    const result = deps.verify ? await deps.verify(meta, events, steps).catch(() => null) : null;
+    if (result) {
       const percent = Math.max(0, Math.min(100, Math.floor(result.percent)));
-      await storeScore(db, user.id, key, { percent, verified: true, stars: meta.stars, rank: meta.rank, name: meta.name }, now);
+      await storeScore(db, user.id, key, { percent, verified: true, stars: meta.stars, rank: meta.rank, name: meta.name, coins: result.coins ?? 0 }, now);
       return { percent, verified: true };
     }
     const claimed = Math.max(0, Math.min(100, Math.floor(Number(body.percent) || 0)));
@@ -328,6 +340,46 @@ const routes = {
   },
 
   // ---- for the site's owner and the outside verifier ----
+  "GET /profile": async ({ db, request }) => {
+    const name = new URL(request.url).searchParams.get("name") ?? "";
+    const u = await db.prepare("SELECT id, name FROM users WHERE name_key = ? AND banned = 0").bind(nameKey(name)).first();
+    if (!u) refuse(404, "That player could not be found");
+    const t = await db.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN percent = 100 THEN stars END), 0) AS stars,
+              COALESCE(SUM(CASE WHEN percent = 100 AND rank >= 10 THEN 1 END), 0) AS demons,
+              COALESCE(SUM(CASE WHEN level_key LIKE 'm%' THEN coins END), 0) AS coins,
+              COALESCE(SUM(CASE WHEN level_key LIKE 'o%' THEN coins END), 0) AS userCoins
+       FROM scores WHERE user_id = ? AND verified = 1`,
+    ).bind(u.id).first();
+    // the board's own order (GET /leaderboard); no place without a completed level
+    const place = await db.prepare(
+      `SELECT pos FROM (
+         SELECT s.user_id AS id, ROW_NUMBER() OVER (ORDER BY SUM(s.stars) DESC, MAX(s.rank) DESC, COUNT(*) DESC, s.user_id ASC) AS pos
+         FROM scores s JOIN users u ON u.id = s.user_id
+         WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0 GROUP BY s.user_id
+       ) WHERE id = ?`,
+    ).bind(u.id).first();
+    const p = await db.prepare("SELECT icons FROM profiles WHERE user_id = ?").bind(u.id).first();
+    let icons = null;
+    try { icons = p ? JSON.parse(p.icons) : null; } catch { icons = null; }
+    return { name: u.name, rank: place?.pos ?? 0, stars: t.stars, moons: 0, coins: t.coins, userCoins: t.userCoins, demons: t.demons, icons };
+  },
+  "POST /profile/icons": async ({ db, request, now }) => {
+    const user = await currentUser(db, request, now);
+    const body = await readJson(request);
+    // only small whole numbers and a flag: what the garage can choose
+    const out = {};
+    for (const k of ["cube", "ship", "ball", "ufo", "wave", "robot", "spider", "swing", "jetpack", "col1", "col2"]) {
+      const v = body?.[k];
+      if (!Number.isInteger(v) || v < 0 || v > 999) refuse(400, "Those icons cannot be read");
+      out[k] = v;
+    }
+    out.glow = body.glow === true;
+    await db.prepare("INSERT INTO profiles (user_id, icons, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET icons = excluded.icons, updated = excluded.updated")
+      .bind(user.id, JSON.stringify(out), now).run();
+    return { ok: true };
+  },
+
   "GET /admin/pending": async ({ db, env, request }) => {
     requireAdmin(request, env);
     const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE verified = 0 AND run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
@@ -335,7 +387,8 @@ const routes = {
   },
   "POST /admin/verdict": async ({ db, env, request, now }) => {
     requireAdmin(request, env);
-    const { user, level, percent, meta } = await readJson(request);
+    const { user, level, percent, meta, coins } = await readJson(request);
+    const kept = await db.prepare("SELECT coins FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).first();
     // the verifier's own reading of the level, for a run stored without one
     if (meta && percent !== null && percent !== undefined) {
       await db.prepare("UPDATE scores SET stars = ?, rank = ?, level_name = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
@@ -344,8 +397,8 @@ const routes = {
     }
     // `percent` is what the replay reached; null throws the run away
     if (percent === null || percent === undefined) await db.prepare("DELETE FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).run();
-    else await db.prepare("UPDATE scores SET percent = ?, verified = 1, run = NULL, updated = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
-      .bind(Math.max(0, Math.min(100, Math.floor(percent))), now, user, level).run();
+    else if (kept) await db.prepare("UPDATE scores SET percent = ?, coins = ?, verified = 1, run = NULL, updated = ? WHERE user_id = ? AND level_key = ? AND verified = 0")
+      .bind(Math.max(0, Math.min(100, Math.floor(percent))), Math.max(0, Math.min(3, Math.floor(Number(coins) || 0))), now, user, level).run();
     return { ok: true };
   },
   "POST /admin/ban": async ({ db, env, request }) => {

@@ -13,3 +13,4 @@ proxy/frame-sizes.json
 .dev-accounts.sqlite*
 # the relay address and admin key (scripts/deploy-relay.sh)
 .relay.env
+.helper-build/

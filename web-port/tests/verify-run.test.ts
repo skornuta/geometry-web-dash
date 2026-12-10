@@ -52,7 +52,7 @@ test("a level's stars and difficulty are read from the level server's own answer
   const { metaFromDownload } = await import("../proxy/glue.ts");
   const answer = (pairs: Record<number, string>) => Object.entries(pairs).map(([k, v]) => `${k}:${v}`).join(":") + "#hash#hash";
   assert.deepEqual(metaFromDownload(answer({ 1: "7", 2: "Some Level", 4: "H4sIAAAA", 18: "10", 17: "1", 43: "6" }), 7),
-    { kind: "online", id: 7, name: "Some Level", stars: 10, rank: 14, data: "H4sIAAAA" });
+    { kind: "online", id: 7, name: "Some Level", stars: 10, rank: 14, data: "H4sIAAAA", coinsCount: false });
   assert.equal(metaFromDownload(answer({ 2: "x", 4: "d", 18: "10", 17: "1", 43: "3" }), 1)!.rank, 10);
   assert.equal(metaFromDownload(answer({ 2: "x", 4: "d", 18: "6" }), 1)!.rank, 6);
   assert.equal(metaFromDownload(answer({ 2: "x", 4: "d" }), 1)!.rank, 0, "unrated");
