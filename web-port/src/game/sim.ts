@@ -2352,9 +2352,18 @@ export function simStep(
   // (`EndPortalObject::triggerObject` +20..36 checks `m_isDead`).
   // A 2.2 End trigger (3600) ends the level on the step the player passes it
   // — after the move, as the real run locks at x 21853.89 (Dash f21714).
-  const endPassed = s.triggers !== undefined && !s.player.sideways && (s.triggers.rt.endHit
-    || s.triggers.list.some((t) => t.id === 3600 && t.channel === s.triggers!.rt.channel
-      && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x)));
+  // The End trigger (3600) ends the level only by being activated — passed,
+  // touched or spawned like any other trigger (`EndTriggerGameObject::triggerObject`
+  // win 0x4bccd0 -> `PlayLayer::activatePlatformerEndTrigger` 0x3ac2d0). The
+  // game checks which triggers were passed after the player has moved
+  // (`checkSpawnObjects`, win 0x23861f, after `PlayerObject::update`), so an
+  // x-activated one ends the level on this step: Dash locks at f21714. One
+  // that is touch- or spawn-triggered, or whose group is off, does nothing
+  // when merely walked past.
+  const endPassed = s.triggers !== undefined && (s.triggers.rt.endHit
+    || (!s.player.sideways && s.triggers.list.some((t) => t.id === 3600 && t.channel === s.triggers!.rt.channel
+      && !t.touch && !t.spawnTriggered && !t.groups.some((g) => !groupState(s.triggers!.rt, g).enabled)
+      && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x))));
   if (!s.dead && (s.player.x >= endTriggerX(s.levelLength) || endPassed)) {
     s.ended = true;
     if (endPassed && s.player.x < endTriggerX(s.levelLength)) s.endByTrigger = true;

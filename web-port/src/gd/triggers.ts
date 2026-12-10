@@ -2035,12 +2035,23 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     rt.timeWarp = propFloat(t.props, P.TIME_WARP, 1);
     return;
   }
-  // 2.2's End trigger: passing it ends the level where it stands (Dash
-  // (21853, 2707): the real player locks at x 21853.89, 2230 short of the
-  // level's last object). APPROXIMATION: its options (keys like "no effects",
-  // "instant") are not read; the scene plays the usual ending.
-  // (1931 reaches the same `activateEndTrigger`, win branch 0x4a6f13)
-  if (t.id === 3600 || t.id === 1931) { rt.endHit = true; return; }
+  // 2.2's End trigger (3600): activating it ends the level where it stands
+  // (Dash (21853, 2707): the real player locks at x 21853.89, 2230 short of
+  // the level's last object). `PlayLayer::activatePlatformerEndTrigger` (win
+  // 0x3ac2d0): nothing once the level has ended (`[0x3570]`, 0x3ac2f4);
+  // otherwise group 51 is spawned first (0x3ac308-0x3ac33b), then the level is
+  // marked complete. APPROXIMATION: the end position (the trigger, or group
+  // 71's object, 0x3ac370) and keys 460 / 461 / 487 are not read; the scene
+  // plays the usual ending at the player.
+  if (t.id === 3600) {
+    if (rt.endHit) return;
+    const g = propInt(t.props, P.TARGET_GROUP_ID, 0);
+    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, uid: t.index });
+    rt.endHit = true;
+    return;
+  }
+  // (1931 reaches `activateEndTrigger`, win branch 0x4a6f13)
+  if (t.id === 1931) { rt.endHit = true; return; }
   // Ghost trail on (32) / off (33): `EffectGameObject::triggerObject` m1
   // 0x172da4 +1680 / +320 -> `PlayLayer::toggleGhostEffect(1 / 0)` m1 0xabc14
   // (`gd/ghostTrail.ts`). The object's own keys are not read.
