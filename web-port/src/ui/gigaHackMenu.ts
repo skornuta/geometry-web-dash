@@ -23,7 +23,7 @@ const repaint: (() => void)[] = [];
 
 /** the scene on screen handles the menu's buttons (record, screenshot, ...) */
 export function setGigaHackActionHandler(fn: ((action: string) => void) | undefined) { actionHandler = fn; }
-export function gigaHackOpen(): boolean { return !!root && root.style.display !== "none"; }
+export function gigaHackOpen(): boolean { return !!root && root.style.display !== "none" && closing === undefined; }
 
 const accent = () => GIGAHACK_ACCENTS[gigaHack().accent]?.color ?? GIGAHACK_ACCENTS[0].color;
 const keyName = (code: string) => code.replace(/^Key|^Digit/, "").replace(/^Arrow/, "");
@@ -292,12 +292,52 @@ function rebuild() {
   if (open) arrange();
 }
 
+let closing: ReturnType<typeof setTimeout> | undefined;
+/**
+ * The menu's entrance: every window rises from below the screen and settles in
+ * place, one a moment after the other from left to right. Leaving is a quick
+ * drop and fade.
+ */
+function animate(open: boolean) {
+  if (!root) return;
+  const wins = [...root.querySelectorAll<HTMLElement>("[data-window]")]
+    .sort((a, b) => a.offsetLeft - b.offsetLeft || a.offsetTop - b.offsetTop);
+  const ms = gigaHack().menuAnimation;
+  wins.forEach((w, i) => {
+    if (ms <= 0) { w.style.transition = ""; w.style.transform = ""; w.style.opacity = "1"; return; }
+    if (open) {
+      w.style.transition = "none";
+      w.style.transform = `translateY(${innerHeight - w.offsetTop}px)`;
+      w.style.opacity = "0";
+      void w.offsetHeight;
+      w.style.transition = `transform ${ms}ms cubic-bezier(.16,1,.3,1) ${i * 28}ms, opacity ${ms * 0.6}ms ease-out ${i * 28}ms`;
+      w.style.transform = "";
+      w.style.opacity = "1";
+    } else {
+      w.style.transition = `transform ${ms * 0.5}ms ease-in, opacity ${ms * 0.5}ms ease-in`;
+      w.style.transform = "translateY(40px)";
+      w.style.opacity = "0";
+    }
+  });
+}
+
 export function toggleGigaHack(show?: boolean) {
   if (!root) rebuild();
-  const open = show ?? root!.style.display === "none";
-  root!.style.display = open ? "block" : "none";
-  if (open) { paintAll(); arrange(); }
-  else binding = undefined;
+  const open = show ?? (root!.style.display === "none" || closing !== undefined);
+  clearTimeout(closing);
+  closing = undefined;
+  if (open) {
+    root!.style.display = "block";
+    paintAll();
+    arrange();
+    animate(true);
+  } else {
+    binding = undefined;
+    const ms = gigaHack().menuAnimation;
+    if (ms <= 0) { root!.style.display = "none"; return; }
+    animate(false);
+    closing = setTimeout(() => { closing = undefined; root!.style.display = "none"; }, ms * 0.5);
+  }
 }
 
 /** Tab opens and closes the menu on every screen; bound keys flip their hacks */

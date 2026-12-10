@@ -73,6 +73,10 @@ export const GIGAHACK_DEFAULTS = {
   hidePlayer: false,
   noPulse: false,
   noShaders: false,
+  noTrail: false,
+  noWaveTrail: false,
+  hitboxTrail: false,
+  hitboxTrailLen: 240,
   noCircle: false,
   noParticles: false,
   noGhostTrail: false,
@@ -85,6 +89,7 @@ export const GIGAHACK_DEFAULTS = {
   percentDecimals: 2,
   // --- interface ---
   menuOpacity: 0.94,
+  menuAnimation: 250,
   accent: 0,
 };
 
@@ -133,6 +138,8 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "respawnTime", label: "Respawn Time", hint: "Changes how long a death lasts before the restart" },
       { kind: "slider", id: "respawnSeconds", label: "Seconds", min: 0, max: 3, step: 0.05, sub: true, hint: "The respawn delay" },
       { kind: "toggle", id: "showHitboxes", label: "Show Hitboxes", cheat: true, hint: "Visualises level hitboxes" },
+      { kind: "toggle", id: "hitboxTrail", label: "Show Hitboxes Trail", hint: "Leaves the player's hitbox behind along its path, while hitboxes are shown" },
+      { kind: "slider", id: "hitboxTrailLen", label: "Length", min: 30, max: 960, step: 30, sub: true, hint: "How many physics steps of trail are kept" },
       { kind: "toggle", id: "hitboxOnDeath", label: "Show Hitboxes on Death", hint: "Visualises level hitboxes, only on death" },
       { kind: "toggle", id: "showTrajectory", label: "Show Trajectory", cheat: true, hint: "Draws the predicted paths for holding (green) and releasing (red)" },
       { kind: "slider", id: "trajectoryLen", label: "Iterations", min: 60, max: 480, step: 20, sub: true, hint: "How many physics steps ahead the paths run" },
@@ -162,6 +169,8 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "noParticles", label: "No Particles", hint: "Disables the particle system" },
       { kind: "toggle", id: "noPulse", label: "No Pulse", hint: "Disables pulsing on objects" },
       { kind: "toggle", id: "noShaders", label: "No Shaders", hint: "Disables in-level shaders" },
+      { kind: "toggle", id: "noTrail", label: "No Trail", hint: "Disables the player's trail" },
+      { kind: "toggle", id: "noWaveTrail", label: "No Wave Trail", hint: "Disables the wave's trail" },
       { kind: "toggle", id: "noShake", label: "No Shake", hint: "The screen never shakes" },
       { kind: "toggle", id: "totalAttempts", label: "Show Total Attempts", hint: "Shows total attempt count in-level instead of the session count" },
     ],
@@ -236,6 +245,7 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
     title: "Interface",
     entries: [
       { kind: "select", id: "accent", label: "Theme", options: GIGAHACK_ACCENTS.map((a) => a.name), hint: "The menu's accent colour" },
+      { kind: "slider", id: "menuAnimation", label: "Animations (ms)", min: 0, max: 600, step: 25, hint: "How long the menu takes to slide in; 0 turns it off" },
       { kind: "slider", id: "menuOpacity", label: "Opacity", min: 0.4, max: 1, step: 0.02, hint: "How solid the menu's windows are" },
       { kind: "button", action: "resetLayout", label: "Sort Interface", hint: "Put every window back in a row" },
       { kind: "button", action: "clearBinds", label: "Remove Keybinds", hint: "Remove every key bound to a hack" },

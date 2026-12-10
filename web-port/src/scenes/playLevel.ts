@@ -710,6 +710,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     resetSim(sim, startX, startSpeed, simStart());
     cheated = cheating(gigaHack());
     frameBack.length = 0;
+    hitboxTrail.length = 0;
     inputQueue.clear();
     debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
     if (macroMode === "record") macro.rewind(0);
@@ -987,6 +988,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   /** Giga-Hack Replay: the recording for this level, and what is being done with it */
   const macro = new Macro();
   let macroMode: "off" | "record" | "play" = "off";
+  /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
+  const hitboxTrail: { x: number; y: number; half: number }[] = [];
   /** Frame Stepper: the frames stepped through, so `,` can go back */
   const frameBack: { snap: SimState; camY: number }[] = [];
   /** the Auto Clicker's own held state */
@@ -1342,7 +1345,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * APPROXIMATION: additive — `updateStreakBlend` was not decoded.
    */
   const drawStreak = (st: MotionStreak, col: readonly [number, number, number]) => {
-    if (st.count < 2) return;
+    if (st.count < 2 || gigaHack().noTrail) return;
     let px0 = 0, py0 = 0, px1 = 0, py1 = 0, pa = 0, pv = 0;
     const t = fxTex.streak;
     st.forEachPair((q, i) => {
@@ -1363,7 +1366,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
   /** `HardStreak`: the wave trail, a wide pass and a narrow core (see `WaveTrail`) */
   const drawWaveTrail = (w: WaveTrail) => {
-    if (!w.active) return;
+    if (!w.active || gigaHack().noWaveTrail) return;
     w.clearBehind(player.x - resolveView(renderer.canvas.width, renderer.canvas.height).viewW);
     const c = w.color;
     for (const [half, a, r, g, b] of [
@@ -1597,6 +1600,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       acc = advanceFixedSteps(acc, frame, () => {
         if (inputQueue.length) drainInputs(stepWall); else stepClock += stepWall;
         stepGame();
+        if (gh.hitboxTrail) {
+          hitboxTrail.push({ x: player.x, y: player.y, half: half0 * (player.mini ? MINI_SCALE : 1) });
+          while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
+        } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }
         return !sim.dead;
@@ -2606,6 +2613,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // one is what a solid block kills you with (a block you only touch with
       // the white box pushes you up instead).
       const ph = half0 * (player.mini ? MINI_SCALE : 1);
+      // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
+      if (gigaHack().hitboxTrail) {
+        for (let i = 0; i < hitboxTrail.length; i += 4) {
+          const h = hitboxTrail[i];
+          renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, h.half * 2, h.half * 2, 0, 1, 1, 1,
+            0.05 + 0.12 * (i / hitboxTrail.length));
+        }
+      }
       box(player.x, player.y, ph, ph, 1, 1, 1);
       const ih = PLAYER_INNER_HALF * (player.mini ? MINI_SCALE : 1);
       box(player.x, player.y, ih, ih, 1, 0.3, 1);
