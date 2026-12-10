@@ -1038,22 +1038,32 @@ function groupMembers(level: Level, group: number): GroupPoint[] {
 }
 
 /**
- * Where a linked teleport portal (2902) sends the player: the first object in
- * `group`, at its current place. `GJBaseGameLayer::getPortalTarget` (m1
+ * Where a linked teleport portal (2902) or Teleport trigger (3022) sends the
+ * player: an object in `group`, at its current place — the first, or with
+ * `pick` one at random as the game does on the teleport itself. `GJBaseGameLayer::getPortalTarget` (m1
  * 0xfa084) looks the exit up by the portal's key 51.
  */
 export function groupAnchor(
-  level: Level, rt: TriggerRuntime | undefined, group: number,
+  level: Level, rt: TriggerRuntime | undefined, group: number, pick = false,
 ): { x: number; y: number } | null {
   if (!(group > 0)) return null;
   let byGroup = anchorCache.get(level);
   if (!byGroup) anchorCache.set(level, byGroup = new Map());
-  let first = byGroup.get(group);
-  if (first === undefined) byGroup.set(group, first = groupMembers(level, group)[0] ?? null);
-  return first ? centreOfPoints([first], rt) : null;
+  let all = byGroup.get(group);
+  if (all === undefined) byGroup.set(group, all = groupMembers(level, group));
+  if (!all.length) return null;
+  // `teleportPlayer` (win 0x20fe8a) takes one of the group's objects at
+  // random: `(int)(count * rand() / 32767)`, with a roll of exactly 1 read
+  // as 0. A group of one never rolls.
+  let i = 0;
+  if (pick && rt && all.length > 1) {
+    const r = rand01(rt);
+    i = r === 1 ? 0 : Math.trunc(all.length * r);
+  }
+  return centreOfPoints([all[i]], rt);
 }
-/** a level's first member per group — the sim asks every step under a static camera */
-const anchorCache = new WeakMap<Level, Map<number, GroupPoint | null>>();
+/** a level's members per group — the sim asks every step under a static camera */
+const anchorCache = new WeakMap<Level, Map<number, GroupPoint[]>>();
 
 /**
  * The centre of a set of group members, with each member moved to where its

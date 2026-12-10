@@ -1095,6 +1095,10 @@ function stepOne(
     if (now < -7 && before > -7) gameEvent(rt, 77, 0, who);
     if (now < -14 && before > -14) gameEvent(rt, 78, 0, who);
   }
+  // "hit head" 6 (`collidedWithObjectInternal`, win 0x392f0f): a block met
+  // from below while still rising. APPROXIMATION: read off the result — a
+  // rising player left in the air with its speed stopped dead.
+  if (vel * (flipped ? -1 : 1) > 0 && player.yVel === 0 && !player.onGround) gameEvent(rt, 6, 0, who);
   // gravity inverted 10 / restored 11 (`flipGravity`, win 0x39a224)
   if (player.gravityFlipped !== flipped) gameEvent(rt, player.gravityFlipped ? 10 : 11, 0, who);
   // dash start 23 / stop 24 (win 0x396176 / 0x396cfc)
@@ -1149,7 +1153,7 @@ function stepOneCore(
   }
   if (rt?.teleports.length && s.triggers) {
     for (const props of rt.teleports) {
-      const anchor = groupAnchor(s.triggers.level, rt, propInt(props, P.TARGET_GROUP_ID, -1));
+      const anchor = groupAnchor(s.triggers.level, rt, propInt(props, P.TARGET_GROUP_ID, -1), true);
       if (!anchor) continue;
       // (world coordinates: the step has not entered the player's frame yet)
       applyPortal(2902, props, player, s.run, undefined, anchor);
@@ -2134,7 +2138,7 @@ function stepCore(
     s.usedPortals.add(it.index);
     const before = player.y;
     const anchor = it.id === 2902 && s.triggers
-      ? groupAnchor(s.triggers.level, s.triggers.rt, propInt(it.props, P.TARGET_GROUP_ID, -1))
+      ? groupAnchor(s.triggers.level, s.triggers.rt, propInt(it.props, P.TARGET_GROUP_ID, -1), true)
       : null;
     // the step runs in the player's frame (src/game/frame.ts)
     const exit = anchor && toLocal(player, anchor.x, anchor.y);
