@@ -328,6 +328,8 @@ export class LevelScene {
   private curObj = -1;
   /** Objects removed this attempt (breakable blocks and collected coins). */
   destroyed?: Set<number>;
+  /** removed objects still playing their pickup: lifted, scaled and faded on the way out */
+  pickupFx?: Map<number, { dy: number; scale: number; alpha: number }>;
   /** mod menu Show Layout: when set, only these objects (the ones that collide or act) are drawn */
   layoutOnly?: Set<number> | null;
   /**
@@ -1572,8 +1574,10 @@ export class LevelScene {
           : (own.ch >= 0 ? this.liveRgba(own.ch, own).blend : own.blend) === "additive";
         if (additive !== (pass === 0)) continue;
       }
-      // Removed objects (including collected coins) no longer draw.
-      if (this.destroyed?.has(it.obj)) continue;
+      // Removed objects (including collected coins) no longer draw, apart
+      // from a collectible that is still playing its pickup
+      const pf = this.pickupFx?.get(it.obj);
+      if (!pf && this.destroyed?.has(it.obj)) continue;
       if (this.layoutOnly && !this.layoutOnly.has(it.obj)) continue;
       // UI objects (3613) draw in their own pass, at their place on screen
       const up = uiPos?.get(it.obj);
@@ -1598,6 +1602,7 @@ export class LevelScene {
         }
         if (hidden || alpha <= 0.001) continue;
       }
+      if (pf) { dy += pf.dy; alpha *= pf.alpha; gsx *= pf.scale; gsy *= pf.scale; }
       // A sprite that is only *moved* (no rotate/scale trigger, no animation,
       // spin, beast pose or music pulse of its own) sits at `it.x + dx`, which
       // is exactly what the cull further down tests — so test it here, before

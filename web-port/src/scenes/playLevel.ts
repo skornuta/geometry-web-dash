@@ -37,7 +37,9 @@ import {
 } from "../gd/newBest.ts";
 import { circleWaveAt, LEVEL_TIMESTAMP, progressPercent, type CircleWaveSpec } from "../gd/levelEnd.ts";
 import { OBJECT_DEFS } from "../gd/objects.ts";
-import { recordOnlineProgress } from "../gd/onlineProgress.ts";
+import { onlineProgress, recordOnlineProgress } from "../gd/onlineProgress.ts";
+import { awardOrbs, mainLevelOrbs, onlineLevelOrbs } from "../gd/currency.ts";
+import { starsFor } from "../gd/levels.ts";
 import { P, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
 import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign } from "../gd/physics.ts";
@@ -389,6 +391,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let cheated = cheating(gigaHack());
   /** Giga-Hack Safe Mode: nothing is saved (always, or for a cheated attempt) */
   const safeMode = () => gigaHack().safeMode || (gigaHack().autoSafeMode && cheated);
+  /** a downloaded level played from its start counts too, in its own progress store */
+  const onlineScored = () => !!custom?.onlineId && startX0 === 0 && !testMode && !startPos && !params.has("manual");
+  /** the best percentages on record for the level being played */
+  const bestStats = (): { normal: number; practice: number } =>
+    custom?.onlineId ? onlineProgress(custom.onlineId) : save.levelStats(levelNum);
+  /** mana orbs: what the level is worth, and the key its payments are kept under */
+  const orbBase = custom ? (custom.onlineId ? onlineLevelOrbs(custom.stars ?? 0) : 0) : mainLevelOrbs(levelNum, starsFor(levelNum));
+  const orbKey = custom?.onlineId ? `o${custom.onlineId}` : `m${levelNum}`;
   /**
    * The attempt number on screen and on the results is **this session's**:
    * `PlayLayer + 0x2f1c`, zeroed by `PlayLayer::init` and `fullReset`, bumped
@@ -536,7 +546,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const pending = new PendingCoins();
   let deathPlayed = false;
   /** the "New Best" popup (`PlayLayer::showNewBest`): seconds since it appeared */
-  let newBest: { t: number; percent: number } | null = null;
+  let newBest: { t: number; percent: number; orbs: number } | null = null;
   /** practice mode is toggled from the pause menu, or started with `?practice=1` */
   let practice = params.get("practice") === "1";
   /** green-diamond checkpoints; only live while `practice` is on */
@@ -566,6 +576,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const waves: { spec: CircleWaveSpec; x: number; y: number; t: number;
     color: readonly [number, number, number]; alpha: number; kind?: "coin" | "orb" }[] = [];
   const coinPickups: CoinPickup[] = [];
+  /**
+   * Collectibles on their way out. APPROXIMATION: the game plays the item's
+   * pickup from `GameObject::playDestroyObjectAnim` (win 0x1aa4a0), which is
+   * not decoded beyond its 0.3 s length (@622aa0); here the item lifts, grows
+   * a little and fades over that time.
+   */
+  const itemPickups = new Map<number, number>();
+  const ITEM_PICKUP_TIME = 0.3;
+  scene.pickupFx = new Map();
   const dashArt: [DashArtState, DashArtState] = [createDashArt(), createDashArt()];
   const dashPlayers: [DashArtPlayer | null, DashArtPlayer | null] = [{ ...player }, null];
   const effectEvents = { coin: 0, collect: 0, orb: [0, 0], dash: [0, 0] };
@@ -595,6 +614,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     scene.resetParticles();
     waves.length = 0;
     coinPickups.length = 0;
+    itemPickups.clear(); scene.pickupFx?.clear();
     sim.effects.length = 0;
     if (sim.dual) sim.dual.effects.length = 0;
     for (const slot of [0, 1] as const) {
@@ -915,6 +935,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * aging of live gameplay effects. Existing particles outlive death/end.
    */
   const advancePresentation = (dt: number, events: readonly SimEffect[] = []) => {
+    for (const [obj, age] of itemPickups) {
+      const t = age + dt;
+      if (t >= ITEM_PICKUP_TIME) { itemPickups.delete(obj); scene.pickupFx?.delete(obj); continue; }
+      itemPickups.set(obj, t);
+      const k = t / ITEM_PICKUP_TIME;
+      scene.pickupFx?.set(obj, { dy: 20 * k, scale: 1 + 0.3 * k, alpha: 1 - k });
+    }
     for (let i = coinPickups.length - 1; i >= 0; i--) {
       const next = stepCoinPickup(coinPickups[i], dt);
       if (next) coinPickups[i] = next;
@@ -971,6 +998,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         const coinSfx = gameplaySfx("coin");
         if (coinSfx) void audio.playSfx(coinSfx);
         if (fxLib) oneShots.add(oneShot(fxLib, "coinPickupEffect", e.x, e.y));
+        if (e.kind === "collect") { itemPickups.set(e.obj, 0); scene.pickupFx?.set(e.obj, { dy: 0, scale: 1, alpha: 1 }); }
         if (e.kind === "coin") {
           const object = scene.level.objects[e.obj];
           coinPickups.push(createCoinPickup({ x: e.x, y: e.y,
@@ -1734,10 +1762,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       deathPlayed = true;
       // `destroyPlayer`: a normal-mode death above the saved best shows the popup.
       // The save is only written at the next reset, so it still holds the old best.
-      if ((scoredBase && !safeMode()) && shouldShowNewBest({
-        percent: percentNow(), savedBest: save.levelStats(levelNum).normal, practice,
+      if (((scoredBase || onlineScored()) && !safeMode()) && shouldShowNewBest({
+        percent: percentNow(), savedBest: bestStats().normal, practice,
       })) {
-        if (!gh.noNewBest) newBest = { t: 0, percent: deathPercent(percentNow()) };
+        const pct = deathPercent(percentNow());
+        // `destroyPlayer` -> `awardCurrencyForLevel`: the new stretch pays its orbs
+        const orbs = awardOrbs(orbKey, orbBase, pct);
+        if (!gh.noNewBest) newBest = { t: 0, percent: pct, orbs };
       }
       if (macroMode === "play") { macroMode = "off"; holding = false; }
       // `playDeathEffect`, death effect 1: the sprite, the particles, two waves
@@ -1800,6 +1831,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           // fades it out only for a level whose settings ask (kA16, unset in
           // all 22), so the song plays on under the results.
           bankProgress();
+          // a normal-mode completion pays the rest of the level's orbs
+          if (!practice && (scoredBase || onlineScored()) && !safeMode()) awardOrbs(orbKey, orbBase, 100);
           // `recordCoin` refuses practice pickups itself; the guard keeps the
           // pending buffer from being written at all outside normal mode
           if ((!practice || (gigaHack().coinsInPractice && scoredBase)) && !safeMode()) {
@@ -2928,6 +2961,17 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         const ls = HD * NEW_BEST_LABEL_SCALE * k;
         font.draw(renderer, newBestLabel(newBest.percent), camX,
           cy + NEW_BEST_LABEL_Y * k - font.font.base * ls, ls, 1, 1, 1, 1, 0);
+        // the orbs this best paid (`showNewBest`'s `orbs` argument).
+        // APPROXIMATION: the row's place and size under the percentage
+        if (newBest.orbs > 0) {
+          const os = ls * 0.7, oy = cy + (NEW_BEST_LABEL_Y - 34) * k - font.font.base * os;
+          const text = `+${newBest.orbs}`;
+          font.draw(renderer, text, camX - 8 * k, oy, os, 1, 1, 1, 1, 0);
+          if (hudSheet?.has("currencyOrbIcon_001.png")) {
+            drawUiSprite(renderer, hudSheet.require("currencyOrbIcon_001.png"),
+              camX - 8 * k + font.measure(text) * os / 2 + 10 * k, oy + font.font.base * os / 2 + 6 * k, { scale: k * 0.8 });
+          }
+        }
       }
     }
 
@@ -2947,7 +2991,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         nameScale, 1, 1, 1, 1, 0);
 
       // both progress bars, normal above practice, as setupProgressBars builds them
-      const st = save.levelStats(levelNum);
+      const st = bestStats();
       drawPauseBar({
         renderer, font, bar: pauseTex.bar, cx: camX, cy: camCentreY + L.barNormalY,
         percent: st.normal, color: [0, 255, 0], label: `${Math.floor(st.normal)}%`,

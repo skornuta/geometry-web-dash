@@ -28,6 +28,7 @@ import { SceneFade } from "../engine/transition.ts";
 import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
+import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
@@ -89,8 +90,6 @@ const FACE_LONG: Partial<Record<string, string>> = {
   "demon-medium": "difficulty_08_btn2_001.png", "demon-insane": "difficulty_09_btn2_001.png",
   "demon-extreme": "difficulty_10_btn2_001.png",
 };
-/** mana orbs a rated level is worth, by stars */
-const ORBS = [0, 0, 50, 75, 125, 175, 225, 275, 350, 425, 500];
 const OFFICIAL_ARTISTS = [
   "ForeverBound", "DJVI", "Step", "DJVI", "DJVI", "DJVI", "Waterflame", "Waterflame", "DJVI", "DJVI",
   "Waterflame", "DJ-Nate", "Waterflame", "DJ-Nate", "DJ-Nate", "Waterflame", "Waterflame", "DJ-Nate",
@@ -319,7 +318,7 @@ export async function startOnlineLevels(renderer: Renderer) {
         if (!kept) throw e;
         custom = kept.custom;
       }
-      storeCustomLevel({ ...custom, name: level.name });
+      storeCustomLevel({ ...custom, name: level.name, stars: level.stars });
       persist();
       fade.go(() => { location.href = "?custom=1"; });
     } catch (e) {
@@ -647,13 +646,13 @@ export async function startOnlineLevels(renderer: Renderer) {
     }
 
     const prog = onlineProgress(l.id);
-    const orbs = ORBS[Math.min(10, l.stars)] ?? 0;
+    const orbBase = onlineLevelOrbs(l.stars), orbs = orbsAt(orbBase, 100);
     const rows: [string, string][] = [
       ["GJ_downloadsIcon_001.png", `${l.downloads}`],
       ["GJ_likesIcon_001.png", `${l.likes}`],
       ["GJ_timeIcon_001.png", LENGTH_NAMES[l.length]],
     ];
-    if (orbs) rows.push(["currencyOrbIcon_001.png", `${Math.floor(orbs * prog.normal / 100)}/${orbs}`]);
+    if (orbs) rows.push(["currencyOrbIcon_001.png", `${orbsAt(orbBase, prog.normal)}/${orbs}`]);
     rows.forEach(([icon, text], i) => {
       const y = Y(249 - i * 28.2);
       drawUiSprite(renderer, F(icon), 92, y);

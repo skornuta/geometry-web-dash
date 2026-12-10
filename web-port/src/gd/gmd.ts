@@ -21,6 +21,8 @@ export interface CustomLevel {
   songUrl?: string;
   /** the server's level id, for a level downloaded from it */
   onlineId?: number;
+  /** an online level's stars (0 unrated), which set its mana orbs */
+  stars?: number;
 }
 
 export function parseGmd(xml: string): CustomLevel {
