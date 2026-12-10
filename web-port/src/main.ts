@@ -8,6 +8,7 @@ import { startGarage } from "./scenes/garage.ts";
 import { startOnlineLevels } from "./scenes/onlineLevels.ts";
 import { mountFullscreen } from "./fullscreen.ts";
 import { installGigaHack } from "./ui/gigaHackMenu.ts";
+import { openResetFromUrl } from "./ui/accountPanel.ts";
 import { loadCustomLevel, parseGmd, storeCustomLevel } from "./gd/gmd.ts";
 
 const canvas = document.getElementById("game") as HTMLCanvasElement;
@@ -71,6 +72,8 @@ mountFullscreen();
 
 // Drop a `.gmd` (a level exported from the game) anywhere to play it.
 installGigaHack();
+// a password reset link from the account e-mail
+openResetFromUrl();
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
   e.preventDefault();

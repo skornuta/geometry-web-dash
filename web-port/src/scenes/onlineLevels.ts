@@ -29,6 +29,7 @@ import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
 import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
+import { openLeaderboard } from "../ui/accountPanel.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
@@ -379,8 +380,8 @@ export async function startOnlineLevels(renderer: Renderer) {
       render: (r, px, py, s) => drawUiSprite(r, F(frame), px, py, { scale: s, flipX: opts.flipX }),
     }));
   const creatorX = (i: number) => ((i % 5) - 2) * 96, creatorY = (i: number) => (1 - Math.floor(i / 5)) * 95 - 2;
-  /** the creator buttons that open something: Saved, Featured, Search */
-  const CREATOR_LIVE = new Set([1, 10, 14]);
+  /** the creator buttons that open something: Saved, Scores, Featured, Search */
+  const CREATOR_LIVE = new Set([1, 2, 10, 14]);
   const drawCreator = (viewW: number, viewH: number) => {
     drawCorners(viewW, viewH);
     const dim = { scale: 0.8, r: 0.45, g: 0.45, b: 0.45 }; // APPROXIMATION: the shade
@@ -408,6 +409,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       // drawn at 0.8 as there
       const open: Record<number, () => void> = {
         1: startSaved,
+        2: () => { void openLeaderboard(); },
         10: () => startSearch(6, ""),
         14: () => show("search"),
       };

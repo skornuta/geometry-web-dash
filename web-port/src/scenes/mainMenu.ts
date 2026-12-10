@@ -36,6 +36,8 @@ import * as save from "../gd/save.ts";
 import { downloadSaveFile, openSaveFilePicker } from "../gd/progressFile.ts";
 import { UiSprites, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
 import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
+import { onAccountChange, openAccountPanel } from "../ui/accountPanel.ts";
+import { session } from "../gd/account.ts";
 import { OPTIONS_FRAMES, OptionsOverlay, type OptionsTextures } from "../ui/optionsOverlay.ts";
 import { StatsLayer } from "../ui/statsLayer.ts";
 import { SLIDER_BAR, SLIDER_GROOVE, SLIDER_THUMB, SLIDER_THUMB_SEL } from "../ui/optionsMenu.ts";
@@ -129,6 +131,7 @@ const MENU_FRAMES = [
   "GJ_achBtn_001.png",
   "GJ_optionsBtn_001.png",
   "GJ_statsBtn_001.png",
+  "GJ_profileButton_001.png",
   "GJ_ngBtn_001.png",
   "robtoplogo_small.png",
   "gj_fbIcon_001.png",
@@ -338,7 +341,14 @@ export async function startMainMenu(renderer: Renderer) {
   const moreGamesMenu = new UiMenu("moreGames");
   moreGamesMenu.add(item("moreGames", "GJ_moreGamesBtn_001.png", { spriteScale: 0.9 }));
 
-  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu];
+  // 5. the profile button, which opens the account window (the game's own
+  // account screens are not reproduced; see ui/accountPanel.ts)
+  const profileMenu = new UiMenu("profile");
+  profileMenu.add(item("profile", "GJ_profileButton_001.png", { onActivate: () => openAccountPanel() }));
+  let accountName = session()?.name ?? "";
+  onAccountChange(() => { accountName = session()?.name ?? ""; });
+
+  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu];
 
   /* ---------------- background state ---------------- */
 
@@ -439,6 +449,10 @@ export async function startMainMenu(renderer: Renderer) {
 
     const bottom = gd(viewW * 0.5, s.bottom + BOTTOM_MENU_Y);
     bottomMenu.setPosition(bottom.x, bottom.y);
+
+    // APPROXIMATION: (45, 105) from the bottom-left corner, measured off a capture of the game
+    const profilePos = gd(s.left + 45, s.bottom + 105);
+    profileMenu.setPosition(profilePos.x, profilePos.y);
 
     const socialPos = gd(s.left + SOCIAL_MENU_X, s.bottom + SOCIAL_MENU_Y);
     socialMenu.setPosition(socialPos.x, socialPos.y);
@@ -567,6 +581,11 @@ export async function startMainMenu(renderer: Renderer) {
     drawUiSprite(renderer, sprites.require("GJ_logo_001.png"), logo.x, logo.y);
 
     for (const menu of menus) menu.draw(renderer);
+    // the account's name over the profile button (APPROXIMATION: its place and size)
+    if (accountName) {
+      const ls = HD * 0.55;
+      goldFont.draw(renderer, accountName, profileMenu.x, profileMenu.y + 44 - goldFont.font.base * ls, ls, 1, 1, 1, 1, 0);
+    }
 
     // the "you have not been to the garage yet" flag, gated exactly as the
     // original gates it on GameManager+0x377
