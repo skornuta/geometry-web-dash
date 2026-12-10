@@ -513,6 +513,7 @@ export class LevelScene {
         return r.text();
       });
     s.level = await decodeLevelString(text);
+    if (customData === undefined) s.level.mainLevelId = levelNum;
 
     // only load the atlases this level actually references
     const needed = new Set<SheetName>();

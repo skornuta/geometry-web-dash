@@ -36,6 +36,7 @@ export function frameSize(id) {
 /** decode level `n` and build its collision world */
 export async function loadWorld(n) {
   const level = await decodeLevelString(readFileSync(join(assets, "levels", `${n}.txt`), "utf8"));
+  level.mainLevelId = Number(n);
   const world = new CollisionWorld(level, frameSize, movableGroups(buildTriggers(level)));
   const maxX = level.objects.reduce((m, o) => Math.max(m, o.x), 0);
   return { level, world, maxX };

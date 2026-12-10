@@ -873,9 +873,33 @@ export interface TriggerRuntime {
   /** spawn-trigger activations still counting down */
   pending: {
     at: number; group: number; src?: number[]; delayed?: boolean; remap?: ReadonlyMap<number, number>;
+    /** the spawning trigger's index, part of the loop guard's key under 2.2 changes */
+    uid?: number;
     /** an ordered spawn's members go one by one: fire just this trigger (`group` is its source) */
     only?: Trigger; ordered?: boolean;
   }[];
+  /**
+   * Spawn-triggered triggers (key 62) without multi-trigger (key 87) that a
+   * spawn has already activated, by index: `GJBaseGameLayer::spawnObject` (win
+   * 0x21b06a-0x21b081) skips one whose `hasBeenActivated` (`[0x5b4] ||
+   * [0x5b5]`, set by `triggerActivated` 0x4a8790) is true.
+   */
+  activated: Set<number>;
+  /**
+   * `m_spawnTuples` (win 0x21ac0a-0x21ad4d): the (group, trigger, remap) keys
+   * spawned this step. A second spawn under the same key is dropped, which is
+   * what stops an instant spawn loop; cleared once a step (0x237fb3).
+   */
+  spawnGuard: Set<string>;
+  /** groups a Stop trigger named while the due spawns of this step are being run */
+  stopped?: number[];
+  /**
+   * The level runs with 2.2 changes (`[0x887]`, win 0x23b2e8-0x23b324): header
+   * kA40, or a main level that is a platformer or is level 22.
+   */
+  uid22: boolean;
+  /** the trigger list and player position of the running update — not snapshot state */
+  ctx?: { list: Trigger[]; x: number; y: number; base?: number; uid22: boolean };
   /** seconds since the attempt began, for spawn delays */
   time: number;
   /**
@@ -1131,7 +1155,7 @@ function stepTimers(rt: TriggerRuntime, dt: number) {
       if (tm.stop && ((tm.target > from && to >= tm.target) || (from > tm.target && tm.target >= to))) {
         to = tm.target;
         tm.active = false;
-        if (tm.group > 0) rt.pending.push({ at: rt.time, group: tm.group });
+        if (tm.group > 0) spawnNow(rt, { group: tm.group });
       }
       tm.t = to;
     }
@@ -1139,7 +1163,7 @@ function stepTimers(rt: TriggerRuntime, dt: number) {
       const e = rt.timeEvents[i];
       if (e.id !== id) continue;
       if ((e.at > e.last && tm.t >= e.at && tm.mod > 0) || (e.last > e.at && e.at >= tm.t && tm.mod < 0)) {
-        if (e.group > 0) rt.pending.push({ at: rt.time, group: e.group });
+        if (e.group > 0) spawnNow(rt, { group: e.group });
         if (!e.multi) { rt.timeEvents.splice(i--, 1); continue; }
       }
       e.last = Math.fround(tm.t);
@@ -1337,9 +1361,15 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
   return s;
 }
 
+function has22Changes(level: Level): boolean {
+  const h = level.rawHeader ?? "";
+  if (/(?:^|,)kA40,1(?:,|$)/.test(h)) return true;
+  return level.mainLevelId !== undefined && (level.mainLevelId === 22 || /(?:^|,)kA22,1(?:,|$)/.test(h));
+}
+
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
-    colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
+    colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], activated: new Set(), spawnGuard: new Set(), uid22: has22Changes(level), time: 0,
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
@@ -1356,6 +1386,8 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.groups.clear();
   rt.tweens.length = 0;
   rt.pending.length = 0;
+  rt.activated.clear();
+  rt.spawnGuard.clear();
   rt.next = 0;
   rt.channel = 0;
   rt.dir = 4;
@@ -1440,6 +1472,10 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   }
   rt.pending.length = 0;
   for (const p of snap.pending) rt.pending.push({ ...p });
+  rt.activated.clear();
+  for (const i of snap.activated) rt.activated.add(i);
+  rt.spawnGuard.clear();
+  for (const k of snap.spawnGuard) rt.spawnGuard.add(k);
   rt.next = snap.next;
   rt.channel = snap.channel;
   rt.dir = snap.dir;
@@ -1532,6 +1568,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     tweens: rt.tweens.map((w) => (w.kind === "color"
       ? { ...w, from: { ...w.from }, to: { ...w.to } } : w.kind === "followY" ? { ...w, hist: w.hist.slice() } : { ...w })),
     pending: rt.pending.map((p) => ({ ...p })),
+    activated: new Set(rt.activated), spawnGuard: new Set(rt.spawnGuard), uid22: rt.uid22,
     pulses: rt.pulses.map((p) => ({ ...p })),
     pulseIndex: new Map(),
     groupPulseIndex: new Map(),
@@ -1817,7 +1854,7 @@ function easing(t: Trigger): Eased {
 function toggleGroupTriggered(rt: TriggerRuntime, group: number, activate: boolean) {
   if (group <= 0) return;
   groupState(rt, group).enabled = activate;
-  if (activate) rt.pending.push({ at: rt.time, group });
+  if (activate) spawnNow(rt, { group });
 }
 
 /**
@@ -1905,7 +1942,7 @@ export function fireOnDeath(rt: TriggerRuntime) {
 export function activateCustomRing(rt: TriggerRuntime, props: Map<number, string>) {
   const group = propInt(props, P.TARGET_GROUP_ID, -1);
   if (group < 0) return;
-  if (propBool(props, P.RING_SPAWN_ONLY)) rt.pending.push({ at: rt.time, group });
+  if (propBool(props, P.RING_SPAWN_ONLY)) spawnNow(rt, { group });
   else toggleGroupTriggered(rt, group, propBool(props, P.ACTIVATE_GROUP));
 }
 
@@ -1937,6 +1974,7 @@ export function handleBlockCollision(
 function stopTriggerGroup(rt: TriggerRuntime, group: number) {
   rt.tweens = rt.tweens.filter((w) => !w.src?.includes(group));
   rt.pending = rt.pending.filter((p) => !p.src?.includes(group));
+  rt.stopped?.push(group);
 }
 
 function lockModifier(props: Map<number, string>, key: number): number {
@@ -2069,7 +2107,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     // **State block**: touching it spawns group 51 (`triggerObject` branch
     // win 0x4a7d83) and registers it; the "off" half is in `fireTouchTriggers`
     const g = propInt(t.props, 51, 0);
-    if (g > 0) rt.pending.push({ at: rt.time, group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
     return;
   }
   if (t.id === 2066) {
@@ -2159,7 +2197,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         case 5: ok = Math.abs(a - b) > tol; break; // !=
       }
       const group = propInt(t.props, ok ? 51 : 71, 0);
-      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
       return;
     }
     case 3641: {
@@ -2233,7 +2271,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         if (!hit && p1 && p2) hit = rt.collidingPairs.has(pairKey(PLAYER2_BLOCK, b));
       }
       const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
-      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
       return;
     }
     case 3016: {
@@ -2524,7 +2562,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         st.idx = idx;
         group = chancePick(list, idx);
       }
-      if (group > 0) rt.pending.push({ at: rt.time, group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
       return;
     }
     case 1814: { // follow player Y (`EffectGameObject` keys 90 speed, 91 delay, 92 offset, 105 max speed)
@@ -3009,19 +3047,98 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       return;
     }
     case 1268: { // spawn: activate the target group's spawn-triggered triggers
+      // `SpawnTriggerGameObject::triggerObject` (win 0x4b91f0). The delay is key
+      // 63, with key 556's variation `(rand * 2 - 1) * variation` added and the
+      // sum floored at 0 (0x4b9231-0x4b9279); what the spawn that reached this
+      // trigger overshot its own delay by comes off it (`[0x778]`, 0x4b92b2).
+      // Nothing left to wait: the group is spawned on the spot (0x4b92be ->
+      // `spawnGroup`), otherwise it joins the queue (`0x261cb0`).
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
-      if (group < 0) return;
-      const delay = propFloat(t.props, P.SPAWN_DELAY, 0);
-      rt.pending.push({
-        at: rt.time + delay, group,
-        src: t.groups.length ? t.groups : undefined,
-        delayed: delay > 0 || undefined,
+      if (group <= 0) return;
+      let delay = propFloat(t.props, P.SPAWN_DELAY, 0);
+      const variation = propFloat(t.props, 556, 0);
+      if (variation !== 0) delay = Math.max(0, delay + (rand01(rt) * 2 - 1) * variation);
+      const base = rt.ctx?.base ?? rt.time;
+      const item = {
+        group, src: t.groups.length ? t.groups : undefined, uid: t.index,
         remap: spawnRemap(t.props),
         ordered: propBool(t.props, P.SPAWN_ORDERED) || undefined,
-      });
+      };
+      if (base + delay <= rt.time && rt.ctx) spawnNow(rt, item);
+      else rt.pending.push({ ...item, at: base + delay, delayed: delay > 0 || undefined });
       return;
     }
   }
+}
+
+type SpawnItem = Omit<TriggerRuntime["pending"][number], "at">;
+
+/** the spawn-triggered triggers of each group, in list order */
+const spawnMembers = new WeakMap<Trigger[], Map<number, Trigger[]>>();
+function membersOf(list: Trigger[], group: number): Trigger[] {
+  let m = spawnMembers.get(list);
+  if (!m) {
+    m = new Map();
+    for (const t of list) {
+      if (!t.spawnTriggered) continue;
+      for (const g of t.groups) { const a = m.get(g); if (a) a.push(t); else m.set(g, [t]); }
+    }
+    spawnMembers.set(list, m);
+  }
+  return m.get(group) ?? [];
+}
+
+/**
+ * One spawn-triggered trigger reached by a spawn (`GJBaseGameLayer::spawnObject`,
+ * win 0x21b030): not while one of its groups is off (`[0x28e]`, 0x21b05d), and
+ * only once unless it is a multi trigger (0x21b06a-0x21b081).
+ */
+function spawnOne(rt: TriggerRuntime, t: Trigger, remap: ReadonlyMap<number, number> | undefined, x: number, y: number) {
+  if (inDisabledGroup(rt, t)) return;
+  if (!t.multi) {
+    if (rt.activated.has(t.index)) return;
+    rt.activated.add(t.index);
+  }
+  fire(rt, remap ? remapped(t, remap) : t, x, y);
+}
+
+/**
+ * `GJBaseGameLayer::spawnGroup` (win 0x21ab80), run where it is called. A
+ * group that is toggled off spawns nothing (the enabled bitset, 0x21abe5), and
+ * neither does a (group, trigger, remap) key already spawned this step.
+ * Outside an update (no trigger list at hand) the spawn waits for the next one.
+ */
+function spawnNow(rt: TriggerRuntime, item: SpawnItem) {
+  const ctx = rt.ctx;
+  if (!ctx) { rt.pending.push({ ...item, at: rt.time }); return; }
+  const { group, remap, ordered, src, only } = item;
+  if (only) { spawnOne(rt, only, remap, ctx.x, ctx.y); return; }
+  if (group <= 0 || !groupState(rt, group).enabled) return;
+  // the key: the group, the spawning trigger (only with the level's 2.2
+  // changes, `[0x887]`), and minus the remap's last entry
+  let last = 0;
+  if (remap) for (const v of remap.values()) last = v;
+  const key = `${group}:${ctx.uid22 ? item.uid ?? -1 : -1}:${last}`;
+  if (rt.spawnGuard.has(key)) return;
+  rt.spawnGuard.add(key);
+  const members = membersOf(ctx.list, group);
+  if (ordered) {
+    // **Spawn Ordered** (key 441, `spawnObjectsInOrder` 0x21ae00): the
+    // group's triggers in x order — the first now, each later one
+    // (x − first x) / 311.58 s after it (the constant is the 1x speed in
+    // units a second, whatever the level's speed). Dash x 13305: the toggle
+    // orb's sepia flash and the trigger 150 units on that ends it, 0.48 s
+    // apart in the 2.2 playthrough (45 %); fired together, the end cancelled it.
+    const sorted = [...members].sort((a, b) => a.x - b.x);
+    const x0 = sorted.length ? sorted[0].x : 0, base = ctx.base ?? rt.time;
+    for (const t of sorted) {
+      const wait = (t.x - x0) / 311.58;
+      if (wait > 0) rt.pending.push({ at: base + wait, group, src, delayed: true, remap, only: t });
+      else spawnOne(rt, t, remap, ctx.x, ctx.y);
+    }
+    return;
+  }
+  for (const t of members) spawnOne(rt, t, remap, ctx.x, ctx.y);
 }
 
 /**
@@ -3104,7 +3221,7 @@ export function fireTouchTriggers(
     // 71, and is dropped from the layer's list (the loop at win 0x238880)
     if (t.id === 3640) {
       const g = propInt(t.props, 71, 0);
-      if (g > 0) rt.pending.push({ at: rt.time, group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props) });
+      if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
     }
   }
 }
@@ -3215,6 +3332,8 @@ export function updateTriggers(
   teleported = false,
 ) {
   rt.time += dt;
+  rt.spawnGuard.clear();
+  const ctx: NonNullable<TriggerRuntime["ctx"]> = rt.ctx = { list: triggers, x: playerX, y: playerY, uid22: rt.uid22 };
   stepTimers(rt, dt);
   // the chromatic glitch's own clock (`preChromaticGlitchShader` m1 0x34ff24, kept under 1000)
   if (rt.shader.cgOn && rt.shader.cgSpeed !== 0) rt.shader.cgTime = (rt.shader.cgTime + dt * rt.shader.cgSpeed) % 1000;
@@ -3247,40 +3366,32 @@ export function updateTriggers(
 
   firePassed(rt, triggers, playerX, playerY);
 
-  // spawn-trigger payloads that have come due
-  for (let i = rt.pending.length - 1; i >= 0; i--) {
-    if (rt.pending[i].at > rt.time) continue;
-    const { group, delayed, remap, only, ordered, src } = rt.pending[i];
-    rt.pending.splice(i, 1);
-    const before = rt.tweens.length;
-    if (only) {
-      fire(rt, remap ? remapped(only, remap) : only, playerX, playerY);
-    } else if (ordered) {
-      // **Spawn Ordered** (key 441, `spawnObjectsInOrder` m1 0x104c54): the
-      // group's triggers in x order — the first now, each later one
-      // (x − first x) / 311.58 s after it (the constant is the 1x speed in
-      // units a second, whatever the level's speed). Dash x 13305: the toggle
-      // orb's sepia flash and the trigger 150 units on that ends it, 0.48 s
-      // apart in the 2.2 playthrough (45 %); fired together, the end cancelled it.
-      const members = triggers.filter((t) => t.spawnTriggered && t.groups.includes(group))
-        .sort((a, b) => a.x - b.x);
-      const x0 = members.length ? members[0].x : 0;
-      for (const t of members) {
-        const wait = (t.x - x0) / 311.58;
-        if (wait > 0) rt.pending.push({ at: rt.time + wait, group, src, delayed: true, remap, only: t });
-        else fire(rt, remap ? remapped(t, remap) : t, playerX, playerY);
-      }
-    } else {
-      for (const t of triggers) {
-        if (t.spawnTriggered && t.groups.includes(group)) fire(rt, remap ? remapped(t, remap) : t, playerX, playerY);
-      }
+  // Spawns that have come due, oldest first, and only those queued before this
+  // pass (`GJEffectManager::updateSpawnTriggers`, win 0x261da0: the count is
+  // taken at entry, 0x261dcd-0x261df6, and the loop runs forward).
+  if (rt.pending.length) {
+    const due: TriggerRuntime["pending"] = [], wait: TriggerRuntime["pending"] = [];
+    for (const p of rt.pending) (p.at > rt.time ? wait : due).push(p);
+    rt.pending = wait;
+    rt.stopped = [];
+    for (const p of due) {
+      // a stop trigger fired by an earlier one may have dropped this one
+      if (p.src && rt.stopped?.some((g) => p.src!.includes(g))) continue;
+      const before = rt.tweens.length;
+      // what it overshot its delay by is handed on (`elapsed − duration`,
+      // 0x261e5a): a spawn trigger it reaches counts its own delay from the
+      // moment this one was due, not from this step
+      ctx.base = p.delayed ? p.at : undefined;
+      spawnNow(rt, p);
+      ctx.base = undefined;
+      // **A spawn that waited out a delay starts its actions at once**, unlike
+      // everything else (see the `started` note below): Dash f3062, group 233's
+      // descent — spawned 0.211 s after its rise — moves on the very frame it is
+      // due in the native run, while the rise (a zero-delay spawn from a touch
+      // trigger) moves a step late, like every position-triggered move.
+      if (p.delayed) for (let k = before; k < rt.tweens.length; k++) rt.tweens[k].started = true;
     }
-    // **A spawn that waited out a delay starts its actions at once**, unlike
-    // everything else (see the `started` note below): Dash f3062, group 233's
-    // descent — spawned 0.211 s after its rise — moves on the very frame it is
-    // due in the native run, while the rise (a zero-delay spawn from a touch
-    // trigger) moves a step late, like every position-triggered move.
-    if (delayed) for (let k = before; k < rt.tweens.length; k++) rt.tweens[k].started = true;
+    rt.stopped = undefined;
   }
 
   for (let i = rt.tweens.length - 1; i >= 0; i--) {
@@ -3411,7 +3522,7 @@ export function gameEvent(rt: TriggerRuntime, event: number, material = 0, playe
   if (rt.eventFired.get(key) !== rt.advTick) {
     rt.eventFired.set(key, rt.advTick);
     for (const l of rt.eventListeners.get(key) ?? []) {
-      if (l.group > 0) rt.pending.push({ at: rt.time, group: l.group, src: l.src });
+      if (l.group > 0) spawnNow(rt, { group: l.group, src: l.src });
     }
   }
   if (player !== 0) gameEvent(rt, event, material, 0);

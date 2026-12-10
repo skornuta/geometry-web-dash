@@ -165,12 +165,17 @@ test("the toggle orb toggles or, with key 504, spawns its target group", async (
   assert.equal(groupState(rt, 5).enabled, false, "no key 56 means deactivate");
   activateCustomRing(rt, new Map([[51, "5"], [56, "1"]]));
   assert.equal(groupState(rt, 5).enabled, true);
-  // key 504: spawn only, the group's enabled state is untouched
+  // key 504: spawn only, the group's enabled state is untouched — and a group
+  // that is off spawns nothing (`spawnGroup`, win 0x21abe5)
   groupState(rt, 7).enabled = false;
   activateCustomRing(rt, new Map([[51, "7"], [504, "1"]]));
   assert.equal(groupState(rt, 7).enabled, false);
   updateTriggers(rt, list, 0, 1 / 240);
-  assert.equal(groupState(rt, 9).dy, 45, "the spawn still ran the group's triggers");
+  assert.equal(groupState(rt, 9).dy, 0, "a disabled group is not spawned");
+  groupState(rt, 7).enabled = true;
+  activateCustomRing(rt, new Map([[51, "7"], [504, "1"]]));
+  updateTriggers(rt, list, 0, 1 / 240);
+  assert.equal(groupState(rt, 9).dy, 45, "enabled, the spawn runs the group's triggers");
 });
 
 test("a touch trigger fires on overlap, not by being passed", async () => {

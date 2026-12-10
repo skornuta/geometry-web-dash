@@ -40,6 +40,8 @@ export interface Level {
   bgStyle: number;
   /** ground art, `kA7`: the `NN` of `groundSquare_NN_001`, 0 read as 01 */
   groundStyle: number;
+  /** the main level's number when it is one of the game's own (set by the loader), else undefined */
+  mainLevelId?: number;
   /** middle-ground art, `kA25`: the `NN` of `fg_NN_001`; 0 is none (`m_middleGroundIndex`) */
   mgStyle: number;
 }
