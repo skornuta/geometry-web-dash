@@ -74,8 +74,9 @@ test("key 101 = 1 keeps x only", async () => {
   assert.equal(g.dy, 0);
 });
 
-test("a group of several objects centres on its bounding box, not its mean", async () => {
-  // three objects at x 0, 0 and 300: the mean is 100, the bbox centre is 150
+test("a target group of several objects with no parent is no object: the move is zero", async () => {
+  // `triggerMoveCommand` win 0x21ec7f-0x21ed32 through the lookup at 0x224520:
+  // a group stands for its parent or its only member, never a centre of several
   const lvl = await parseLevelString(
     "kS38,|;1,901,2,300,3,100,51,10,71,12,395,11,100,1,101,1;"
     + "1,1,2,900,3,100,57,10.11;"
@@ -83,7 +84,7 @@ test("a group of several objects centres on its bounding box, not its mean", asy
   const list = buildTriggers(lvl);
   const rt = createRuntime(lvl);
   updateTriggers(rt, list, 400, 0.1);
-  assert.equal(groupState(rt, 10).dx, 150 - 900);
+  assert.equal(groupState(rt, 10).dx, 0);
 });
 
 test("a collectible counts one, toggles its group or scores points — each only by its own flag", async () => {

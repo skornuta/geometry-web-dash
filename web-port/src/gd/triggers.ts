@@ -101,6 +101,9 @@ export interface Trigger {
    */
   moveTo?: GroupPoint[];
   moveFrom?: GroupPoint[];
+  /** each group's one object for that mode: its parent, or its only member (win 0x224520) */
+  moveToLead?: GroupPoint;
+  moveFromLead?: GroupPoint;
   /**
    * A Follow trigger's (1347) leader: the followed group's parent object (key
    * 274), or its only object. `processFollowActions` (win 0x230580) follows
@@ -1265,9 +1268,17 @@ export function buildTriggers(level: Level): Trigger[] {
     }
     let moveTo: GroupPoint[] | undefined;
     let moveFrom: GroupPoint[] | undefined;
+    let moveToLead: GroupPoint | undefined, moveFromLead: GroupPoint | undefined;
     if (o.id === 901 && propBool(o.props, P.MOVE_USE_TARGET)) {
-      moveTo = membersOf(propInt(o.props, P.SECONDARY_GROUP_ID, -1));
-      moveFrom = membersOf(propInt(o.props, P.MOVE_TARGET_CENTER, -1));
+      const to = propInt(o.props, P.SECONDARY_GROUP_ID, -1);
+      // the point that is moved there is key 395's group, or the moved group
+      // itself when there is none (win 0x21ec67-0x21ec79)
+      const centre = propInt(o.props, P.MOVE_TARGET_CENTER, 0);
+      const from = centre > 0 ? centre : propInt(o.props, P.TARGET_GROUP_ID, -1);
+      moveTo = membersOf(to);
+      moveFrom = membersOf(from);
+      moveToLead = followLeader(level, to);
+      moveFromLead = followLeader(level, from);
     }
     // the object rect a touch trigger is hit against: the editor sprite is one
     // 30x30 block, scaled by key 32 and (2.2) the per-axis keys 128/129
@@ -1283,7 +1294,7 @@ export function buildTriggers(level: Level): Trigger[] {
       spawnTriggered: propBool(o.props, P.SPAWN_TRIGGERED),
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
-      centre, moveTo, moveFrom,
+      centre, moveTo, moveFrom, moveToLead, moveFromLead,
       followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
       advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
       adv: o.id === 3016 || o.id === 3660 ? advMembers(level, propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
@@ -2716,19 +2727,31 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const s = groupState(rt, group);
       let dx = propFloat(t.props, P.MOVE_OFFSET_X, 0);
       let dy = propFloat(t.props, P.MOVE_OFFSET_Y, 0);
-      // "Move to target" (key 100): instead of an offset, put key 395's group
-      // centre on key 71's. Both groups may already have been moved, so the
-      // offset is the *live* difference at the moment the trigger fires.
+      // "Move to target" (key 100): instead of an offset, the move is what
+      // takes one object onto another (`triggerMoveCommand`, win 0x21ec51-0x21ed43).
+      // Each group stands for a single object — its parent, or its only member;
+      // with 2.2 changes on, a group of several with no parent gives a random
+      // member (`0x224590`), without them it gives none. The target is player 1
+      // with key 138, else key 71's object. Both are read where they are now.
+      // No object on either side is no offset (the same object on both is none anyway).
       if (propBool(t.props, P.MOVE_USE_TARGET)) {
-        // Without key 395 there is no point to measure from, and what the
-        // original does then is not decoded — no move trigger in the 22 levels
-        // omits it, so the port leaves such a trigger inert rather than guess.
-        if (!t.moveTo || !t.moveFrom) return;
-        const to = centreOfPoints(t.moveTo, rt);
-        const from = centreOfPoints(t.moveFrom, rt);
-        if (!to || !from) return;
-        dx = to.x - from.x;
-        dy = to.y - from.y;
+        const one = (lead: GroupPoint | undefined, all: GroupPoint[] | undefined): GroupPoint | undefined => {
+          if (lead || !rt.uid22 || !all?.length) return lead;
+          const r = rand01(rt);
+          return all[Math.trunc(all.length * (r === 1 ? 0 : r))];
+        };
+        const fromObj = one(t.moveFromLead, t.moveFrom);
+        // APPROXIMATION: key 200 is player 2 while dual (0x21ecca); the runtime
+        // has only player 1's position, so both flags read player 1.
+        const toPlayer = propBool(t.props, 138) || propBool(t.props, 200);
+        const toObj = toPlayer ? undefined : one(t.moveToLead, t.moveTo);
+        const from = fromObj && pointNow(fromObj, rt);
+        const to = toPlayer ? { x: playerX, y: playerY } : toObj && pointNow(toObj, rt);
+        dx = 0; dy = 0;
+        if (from && to) {
+          dx = to.x - from.x;
+          dy = to.y - from.y;
+        }
         // key 101 (`m_moveTargetMode`): 1 keeps x only, 2 keeps y only
         const mode = propInt(t.props, P.MOVE_TARGET_MODE, 0);
         if (mode === 1) dy = 0;
