@@ -10,8 +10,7 @@ import { ParticleSystem } from "../src/engine/particles.ts";
 import {
   PlayerEffects, Shake, DEATH_SHAKE, EFFECT_PLISTS, particleColors, strongColor,
   type EffectLibrary, type EffectName, type PlayerView,
-  emitterAnchor,
-} from "../src/gd/effects.ts";
+  emitterAnchor, CameraShake } from "../src/gd/effects.ts";
 import type { Gamemode } from "../src/gd/gamemodes.ts";
 import { readFileSync } from "node:fs";
 import { parsePlist } from "../src/engine/plist.ts";
@@ -265,4 +264,30 @@ test("the UFO's flame is its sprite's (0, −7) plus (0, −3); the swing's is (
 test("ground modes keep the default (−12·size, −4), mirrored with gravity", () => {
   assert.deepEqual(emitterAnchor("cube", 1, 1, 1.23), { x: -12, y: -4 });
   assert.deepEqual(emitterAnchor("robot", 0.6, -1, 0), { x: -12 * 0.6, y: 4 });
+});
+
+test("CameraShake: a fresh random offset of up to the strength, on each interval (win 0x23e117)", () => {
+  const seq = [1, 0, 0.5, 0.75, 0.25, 0.25];
+  let i = 0;
+  const rand = () => seq[i++ % seq.length];
+  const c = new CameraShake();
+  // inactive: no offset, and no random number drawn
+  c.update(false, 10, 0, 0, rand);
+  assert.deepEqual([c.x, c.y, i], [0, 0, 0]);
+  // interval 0: redrawn on every call, each axis strength * (rand * 2 - 1)
+  c.update(true, 10, 0, 1, rand);
+  assert.deepEqual([c.x, c.y], [10, -10]);
+  c.update(true, 10, 0, 1.01, rand);
+  assert.deepEqual([c.x, c.y], [0, 5]);
+  // with an interval the offset is held until more than that long has passed
+  c.update(true, 10, 0.5, 1.4, rand);
+  assert.deepEqual([c.x, c.y], [0, 5]);
+  c.update(true, 10, 0.5, 1.6, rand);
+  assert.deepEqual([c.x, c.y], [-5, -5]);
+  // the strength does not decay while the shake runs
+  c.update(true, 10, 0.5, 2.2, rand);
+  assert.deepEqual([c.x, c.y], [10, -10]);
+  // and it is gone the moment the shake is over
+  c.update(false, 10, 0.5, 2.3, rand);
+  assert.deepEqual([c.x, c.y], [0, 0]);
 });

@@ -156,13 +156,42 @@ test("the shake trigger arms strength for its duration, then clears", () => {
   assert.equal(rt.shake.strength, 0);
 });
 
-test("a zero-duration shake still lasts long enough to be sampled", () => {
-  const level = fakeLevel([{ id: 1520, x: 0, props: { 75: "4" } }]);
+test("a shake needs a duration and a strength above zero (win 0x4a6916)", () => {
+  for (const props of [{ 75: "4" }, { 75: "4", 10: "0" }, { 10: "1" }, { 75: "-2", 10: "1" }]) {
+    const level = fakeLevel([{ id: 1520, x: 0, props }]);
+    const rt = createRuntime(level);
+    updateTriggers(rt, buildTriggers(level), 0, 1 / 60);
+    assert.equal(rt.shake.remaining, 0, JSON.stringify(props));
+    assert.equal(rt.shake.strength, 0, JSON.stringify(props));
+  }
+});
+
+test("shakeCamera caps the strength at 100 and keeps the interval (win 0x23bc50)", () => {
+  const level = fakeLevel([{ id: 1520, x: 0, props: { 75: "250", 10: "1", 84: "0.25" } }]);
   const rt = createRuntime(level);
   updateTriggers(rt, buildTriggers(level), 0, 1 / 60);
-  assert.equal(rt.shake.strength, 4);
-  assert.ok(rt.shake.remaining > 1 / 60,
-    "a shake that expires before the next frame can read it is invisible");
+  assert.equal(rt.shake.strength, 100);
+  assert.equal(rt.shake.interval, 0.25);
+});
+
+test("Time Warp is clamped to 0.1..2 (win 0x3ab9a0)", () => {
+  for (const [raw, want] of [["0.2", Math.fround(0.2)], ["5", 2], ["0", 0.1], ["-3", 0.1], ["1", 1]] as const) {
+    const level = fakeLevel([{ id: 1935, x: 0, props: { 120: raw } }]);
+    const rt = createRuntime(level);
+    updateTriggers(rt, buildTriggers(level), 0, 1 / 60);
+    assert.ok(Math.abs(rt.timeWarp - want) < 1e-6, `${raw} -> ${rt.timeWarp}`);
+  }
+});
+
+test("Gravity 2066: absent is 0.1, and the value is clamped to 0.1..2 or -2..-0.1 (win 0x4aa616)", () => {
+  for (const [props, want] of [[{}, 0.1], [{ 148: "0.5" }, 0.5], [{ 148: "9" }, 2], [{ 148: "0.01" }, 0.1],
+    [{ 148: "-0.01" }, -0.1], [{ 148: "-7" }, -2], [{ 148: "-1" }, -1]] as const) {
+    const level = fakeLevel([{ id: 2066, x: 0, props }]);
+    const rt = createRuntime(level);
+    updateTriggers(rt, buildTriggers(level), 0, 1 / 60);
+    assert.equal(rt.gravityMods.length, 1);
+    assert.ok(Math.abs(rt.gravityMods[0].v - want) < 1e-6, `${JSON.stringify(props)} -> ${rt.gravityMods[0].v}`);
+  }
 });
 
 test("a shake in flight survives clone/restore and is cleared by reset", () => {

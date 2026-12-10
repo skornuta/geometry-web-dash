@@ -743,6 +743,37 @@ export class Shake {
 }
 
 /**
+ * `GJBaseGameLayer::shakeCamera`'s camera offset, as `updateCamera` works it
+ * out (win 0x23e117-0x23e222). While a shake is running the offset is redrawn
+ * from scratch whenever more than `interval` seconds have passed since the last
+ * draw (every frame when the interval is 0): each axis is
+ * `strength * (rand() / 32767 * 2 - 1)`. Nothing decays; when the shake's time
+ * runs out the offset is simply no longer added.
+ */
+export class CameraShake {
+  x = 0;
+  y = 0;
+  private last = -1;
+
+  /** `shakeCamera` zeroes the offset and the time of the last draw */
+  start() { this.x = this.y = 0; this.last = 0; }
+
+  /**
+   * @param active  the shake's remaining time is above zero
+   * @param now     the level's clock, seconds
+   * @param rand    0..1, the game's `rand() / RAND_MAX`
+   */
+  update(active: boolean, strength: number, interval: number, now: number, rand: () => number = Math.random) {
+    if (!active) { this.x = this.y = 0; return; }
+    if (this.last < 0 || interval <= 0 || Math.fround(now - this.last) > interval) {
+      this.last = now;
+      this.x = strength * (rand() * 2 - 1);
+      this.y = strength * (rand() * 2 - 1);
+    }
+  }
+}
+
+/**
  * TUNED: how hard dying shakes the screen, in world units. `playDeathEffect`'s
  * classic branch calls no `shakeCamera`; where the original's death shake
  * comes from (`PlayLayer::destroyPlayer`?) was not traced — on the Phase 3 list.

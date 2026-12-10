@@ -28,6 +28,7 @@ import {
   DEATH_WAVES, DEATH_FRAME_DELAY, DEATH_FRAME_DELAY_VAR, DEATH_SCALE, DEATH_SCALE_VAR,
   DEATH_ROTATION_VAR, DEATH_LAST_FRAME, GLITTER_MODES, glitterEmitter, objectEmitter, oneShot, orbWaveColor, orbWaveFrom,
   ORB_WAVE_TO, ORB_WAVE_DURATION, speedEffectFor, Shake, DEATH_SHAKE, type WaveTrail,
+  CameraShake,
 } from "../gd/effects.ts";
 import {
   NEW_BEST_FRAME, NEW_BEST_LABEL_SCALE, NEW_BEST_LABEL_Y, NEW_BEST_Y,
@@ -996,6 +997,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   /** Show Triggers: the level's trigger objects */
   const triggerObjs = scene.level.objects.filter((o) => isTrigger(o.id));
   let uncompleteAt = 0;
+  /** the game's own camera shake (triggers, the level-complete effect) */
+  const camShake = new CameraShake();
+  let shakeClock = 0;
   let confirming = { pick: "", at: 0 };
   /** Frame Stepper: the frames stepped through, so `,` can go back */
   const frameBack: { snap: SimState; camY: number }[] = [];
@@ -1683,14 +1687,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
 
       // `showCompleteEffect`'s `shakeCamera(1.755, 3, 0)`, held like a trigger's
-      if (endSeq?.shaking() && !gh.noEndShake) shake.add(COMPLETE_SHAKE_STRENGTH);
-      // a shake trigger (1520) in flight drives the same camera shake as a death
+      // and a shake trigger (1520) in flight: both are the game's `shakeCamera`
       const rtShake = sim.triggers?.rt.shake;
-      if (rtShake && rtShake.remaining > 0 && rtShake.strength > 0) {
-        shake.add(rtShake.strength);
-      }
+      shakeClock += frame;
+      if (endSeq?.shaking() && !gh.noEndShake) camShake.update(true, COMPLETE_SHAKE_STRENGTH, 0, shakeClock);
+      else camShake.update(!!rtShake && rtShake.remaining > 0, rtShake?.strength ?? 0, rtShake?.interval ?? 0, shakeClock);
       shake.update(frame);
-      if (gh.noShake) shake.reset();
+      if (gh.noShake) { shake.reset(); camShake.update(false, 0, 0, shakeClock); }
       if (explode) explode.t += frame;
     }
 
@@ -1964,7 +1967,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     lastView = { x: sX, y: sY };
     const vX = sX + offX, vY = sY + offY;
     drawnView = { x: vX, y: vY };
-    renderer.camera = { x: vX + shake.x, y: vY + shake.y, scale: scale * zoom,
+    renderer.camera = { x: vX + shake.x + camShake.x, y: vY + shake.y + camShake.y, scale: scale * zoom,
       mirrorX: run.mirrored, flipScale: 1 - 2 * flipK, rotation: angle };
     // the screen shaders (2919–2923) post-process the world, not the HUD
     const sh = rtc?.shader;
@@ -3177,7 +3180,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // headless check can prove trigger 1520 actually moves the camera
         // rather than only passing its unit test
         shake: shake.strength,
-        shakeOffset: { x: shake.x, y: shake.y },
+        shakeOffset: { x: shake.x + camShake.x, y: shake.y + camShake.y },
         triggerShake: sim.triggers?.rt.shake.remaining ?? 0,
       };
     },

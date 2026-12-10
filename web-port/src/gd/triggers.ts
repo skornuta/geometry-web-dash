@@ -918,7 +918,7 @@ export interface TriggerRuntime {
    * key-75 value; the scene turns it into a camera offset. Zero when nothing is
    * shaking.
    */
-  shake: { strength: number; remaining: number };
+  shake: { strength: number; remaining: number; interval: number };
   /** pulse triggers still running, oldest first */
   pulses: Pulse[];
   /**
@@ -1394,7 +1394,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], activated: new Set(), spawnGuard: new Set(), uid22: has22Changes(level), time: 0,
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
-    shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
+    shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
@@ -1448,6 +1448,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.time = 0;
   rt.shake.strength = 0;
   rt.shake.remaining = 0;
+  rt.shake.interval = 0;
   rt.pulses.length = 0;
   rt.pulseIndex.clear();
   rt.groupPulseIndex.clear();
@@ -1543,6 +1544,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.seq = new Map([...snap.seq].map(([k, v]) => [k, { ...v }]));
   rt.time = snap.time;
   rt.shake.strength = snap.shake.strength;
+  rt.shake.interval = snap.shake.interval;
   rt.shake.remaining = snap.shake.remaining;
   rt.pulses.length = 0;
   for (const p of snap.pulses) rt.pulses.push({ ...p });
@@ -2054,7 +2056,9 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   // Key 171 changes the active channel to key 173's; key 172 ("channel only")
   // does that without turning anything.
   if (t.id === 1935) {
-    rt.timeWarp = propFloat(t.props, P.TIME_WARP, 1);
+    // `PlayLayer::updateTimeWarp` (win 0x3ab9a0) clamps the value to 0.1..2
+    // (0x622a10, 0x622e58) before storing it
+    rt.timeWarp = Math.min(2, Math.max(0.1, propFloat(t.props, P.TIME_WARP, 1)));
     return;
   }
   // 2.2's End trigger (3600): activating it ends the level where it stands
@@ -2170,7 +2174,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     return;
   }
   if (t.id === 2066) {
-    const v = t.props.has(148) ? propFloat(t.props, 148, 1) : 1;
+    // `customObjectSetup` (win 0x4aa616-0x4aa680): the stored value is key 148,
+    // 0 when absent; from 0 up it is clamped to 0.1..2, below 0 to -2..-0.1
+    const raw = propFloat(t.props, 148, 0);
+    const v = raw >= 0 ? Math.min(2, Math.max(0.1, raw)) : Math.max(-2, Math.min(-0.1, raw));
     const pt = propBool(t.props, 201);
     rt.gravityMods.push({ v, p1: pt || !propBool(t.props, 200), p2: !pt && !propBool(t.props, 138) });
     return;
@@ -2451,13 +2458,18 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   }
 
   // --- shake (M8) ---
-  // Key 75 is the strength, key 10 the duration. A trigger with no duration is
-  // a one-shot bump, so it gets a short fixed window rather than zero (which
-  // would expire before the next frame could ever sample it).
+  // `EffectGameObject::triggerObject` (win 0x4a6916): duration (key 10) and
+  // strength (key 75) must both be above zero, or nothing happens. Then
+  // `GJBaseGameLayer::shakeCamera(duration, strength, interval)` (win 0x23bc50)
+  // replaces whatever shake was running: strength is capped at 100 (0x6232bc),
+  // the interval is key 84. The camera's side of it is `gd/effects.ts`
+  // `CameraShake`.
   if (t.id === 1520) {
     const strength = propFloat(t.props, P.SHAKE_STRENGTH, 0);
-    rt.shake.strength = strength;
-    rt.shake.remaining = dur > 0 ? dur : 0.3;
+    if (!(dur > 0) || !(strength > 0)) return;
+    rt.shake.strength = Math.min(strength, 100);
+    rt.shake.interval = propFloat(t.props, P.SHAKE_INTERVAL, 0);
+    rt.shake.remaining = dur;
     return;
   }
 
