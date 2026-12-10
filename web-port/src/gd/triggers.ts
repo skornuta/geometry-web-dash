@@ -426,6 +426,10 @@ interface Eased {
    * *trigger's* group, not by the group being moved.
    */
   src?: number[];
+  /** the starting trigger's control id (key 534), which a Stop trigger with key 535 addresses */
+  ctl?: number;
+  /** held by a Stop trigger's pause command (key 580 = 1) until its resume (2) */
+  paused?: boolean;
   /** has had its first step skipped — see `updateTriggers` */
   started?: boolean;
 }
@@ -623,6 +627,8 @@ export function freshShaderState(): ShaderState {
  * | | fade in | hold | fade out | HSV mode | HSV | copy channel | target | target is a group | main only | detail only | exclusive |
  */
 export interface Pulse {
+  /** the starting trigger's groups and control id, and a Stop trigger's pause — as on `Eased` */
+  src?: number[]; ctl?: number; paused?: boolean;
   /** colour channel id, or group id when `isGroup` */
   target: number;
   isGroup: boolean;
@@ -883,7 +889,7 @@ export interface TriggerRuntime {
   tweens: Tween[];
   /** spawn-trigger activations still counting down */
   pending: {
-    at: number; group: number; src?: number[]; delayed?: boolean; remap?: ReadonlyMap<number, number>;
+    at: number; group: number; src?: number[]; ctl?: number; paused?: boolean; delayed?: boolean; remap?: ReadonlyMap<number, number>;
     /** the spawning trigger's index, part of the loop guard's key under 2.2 changes */
     uid?: number;
     /** an ordered spawn's members go one by one: fire just this trigger (`group` is its source) */
@@ -1864,6 +1870,7 @@ function easing(t: Trigger): Eased {
     ease: propInt(t.props, P.EASING, 0),
     rate: propFloat(t.props, P.EASING_RATE, 0),
     src: t.groups.length ? t.groups : undefined,
+    ctl: propInt(t.props, 534, 0) || undefined,
   };
 }
 
@@ -2021,10 +2028,37 @@ export function handleBlockCollision(
  * tween or a pending spawn remembers the groups of the trigger that made it,
  * which is the same relation.
  */
-function stopTriggerGroup(rt: TriggerRuntime, group: number) {
-  rt.tweens = rt.tweens.filter((w) => !w.src?.includes(group));
-  rt.pending = rt.pending.filter((p) => !p.src?.includes(group));
-  rt.stopped?.push(group);
+/**
+ * `GJActionCommand`, key 580 of a Stop trigger: what it does to the actions
+ * it addresses (`GJEffectManager::controlActionsForTrigger`, win 0x25e3b0 —
+ * command 0 removes or finishes the action, 1 sets its paused flag, 2 clears it).
+ */
+const CMD_STOP = 0, CMD_PAUSE = 1, CMD_RESUME = 2;
+
+/**
+ * `TriggerControlGameObject::triggerObject` (win 0x4c3320): with key 535 the
+ * target (key 51) is a **control id** and goes to `controlTriggersWithControlID`
+ * (0x21e720), which reaches every action whose trigger carries that id in key
+ * 534; otherwise it is a group and goes to `controlTriggersInGroup` (0x21e190),
+ * which reaches the actions started by the triggers *in* that group. Either way
+ * moves, rotations, scales, colour fades, alpha fades, pulses and waiting
+ * spawns are all addressed (the id switch at 0x25e3f3-0x25e487).
+ */
+function controlActions(rt: TriggerRuntime, target: number, byControlId: boolean, cmd: number) {
+  const hit = (a: { src?: number[]; ctl?: number }) => byControlId ? a.ctl === target : !!a.src?.includes(target);
+  if (cmd === CMD_STOP) {
+    rt.tweens = rt.tweens.filter((w) => !hit(w));
+    rt.pending = rt.pending.filter((p) => !hit(p));
+    const live = rt.pulses.filter((p) => !hit(p));
+    if (live.length !== rt.pulses.length) { rt.pulses = live; reindexPulses(rt); }
+    if (!byControlId) rt.stopped?.push(target);
+    return;
+  }
+  if (cmd !== CMD_PAUSE && cmd !== CMD_RESUME) return;
+  const paused = cmd === CMD_PAUSE ? true : undefined;
+  for (const w of rt.tweens) if (hit(w)) w.paused = paused;
+  for (const p of rt.pending) if (hit(p)) p.paused = paused;
+  for (const p of rt.pulses) if (hit(p)) p.paused = paused;
 }
 
 function lockModifier(props: Map<number, string>, key: number): number {
@@ -2448,11 +2482,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     case 1616: { // stop (`TriggerControlGameObject::triggerObject`)
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
-      // key 535 addresses a *control id* instead of a group; no level uses it,
-      // and key 580 (pause/resume) is absent everywhere too, so this is Stop.
-      if (propBool(t.props, P.STOP_USE_CONTROL_ID)) return;
-      if (propInt(t.props, P.STOP_COMMAND, 0) !== 0) return;
-      stopTriggerGroup(rt, group);
+      controlActions(rt, group, propBool(t.props, P.STOP_USE_CONTROL_ID), propInt(t.props, P.STOP_COMMAND, 0));
       return;
     }
   }
@@ -2541,6 +2571,8 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     // the array is only ever appended to and filtered, never reordered, so the
     // last live pulse carries the highest `seq`
     p.seq = rt.pulses.length ? rt.pulses[rt.pulses.length - 1].seq + 1 : 1;
+    if (t.groups.length) p.src = t.groups;
+    p.ctl = propInt(t.props, 534, 0) || undefined;
     rt.pulses.push(p);
     // the lookups are rebuilt rather than appended to: an exclusive pulse has
     // just removed entries, and this runs once per pulse, not per frame
@@ -3159,7 +3191,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (variation !== 0) delay = Math.max(0, delay + (rand01(rt) * 2 - 1) * variation);
       const base = rt.ctx?.base ?? rt.time;
       const item = {
-        group, src: t.groups.length ? t.groups : undefined, uid: t.index,
+        group, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, uid: t.index,
         remap: spawnRemap(t.props),
         ordered: propBool(t.props, P.SPAWN_ORDERED) || undefined,
       };
@@ -3446,7 +3478,7 @@ export function updateTriggers(
 
   // pulses in flight age; a finished one stops overlaying its target
   if (rt.pulses.length) {
-    for (const p of rt.pulses) p.t += dt;
+    for (const p of rt.pulses) if (!p.paused) p.t += dt;
     const live = rt.pulses.filter((p) => p.t <= pulseDuration(p));
     if (live.length !== rt.pulses.length) {
       rt.pulses = live;
@@ -3470,7 +3502,11 @@ export function updateTriggers(
   // taken at entry, 0x261dcd-0x261df6, and the loop runs forward).
   if (rt.pending.length) {
     const due: TriggerRuntime["pending"] = [], wait: TriggerRuntime["pending"] = [];
-    for (const p of rt.pending) (p.at > rt.time ? wait : due).push(p);
+    for (const p of rt.pending) {
+      // a paused spawn's delay stands still
+      if (p.paused) { p.at += dt; wait.push(p); continue; }
+      (p.at > rt.time ? wait : due).push(p);
+    }
     rt.pending = wait;
     rt.stopped = [];
     for (const p of due) {
@@ -3501,6 +3537,7 @@ export function updateTriggers(
     // port's same-step start had it (the carry is `carryOnGround` in sim.ts).
     // With the carry in, this took resync faults 84 -> 83; without it the
     // lag alone looked a fault worse, which is why it was once rejected.
+    if (w.paused) continue;
     if (!w.started) { w.started = true; continue; }
     w.t += dt;
     // Completion is decided by TIME, and the last step uses k = 1 exactly.

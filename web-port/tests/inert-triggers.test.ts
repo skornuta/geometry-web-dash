@@ -139,6 +139,47 @@ test("the stop trigger ends the actions its target group's triggers started", as
   assert.equal(groupState(rt, 5).dy, held, "and the group stays where it stopped");
 });
 
+test("Stop with key 580: 1 pauses the actions, 2 resumes them (win 0x25e3b0)", async () => {
+  const level = await levelOf([
+    obj(901, 100, 15, { 57: 20, 51: 5, 28: 0, 29: -300, 10: 4 }),
+    obj(1616, 200, 15, { 51: 20, 580: 1 }),
+    obj(1616, 300, 15, { 51: 20, 580: 2 }),
+  ]);
+  const list = buildTriggers(level);
+  const rt = createRuntime(level);
+  updateTriggers(rt, list, 150, 0);
+  updateTriggers(rt, list, 150, 1);
+  updateTriggers(rt, list, 250, 1 / 240);   // paused
+  assert.equal(rt.tweens.length, 1, "a paused move is kept");
+  const held = groupState(rt, 5).dy;
+  updateTriggers(rt, list, 250, 1);
+  assert.equal(groupState(rt, 5).dy, held, "and does not advance");
+  updateTriggers(rt, list, 350, 1 / 240);   // resumed
+  updateTriggers(rt, list, 350, 1);
+  assert.ok(groupState(rt, 5).dy < held, "it carries on from where it was held");
+  for (let i = 0; i < 5; i++) updateTriggers(rt, list, 350, 1);
+  assert.ok(Math.abs(groupState(rt, 5).dy + 300) < 1e-3, "and finishes the whole move");
+});
+
+test("Stop with key 535 addresses a control id (key 534), not a group (win 0x21e720)", async () => {
+  const level = await levelOf([
+    obj(901, 100, 15, { 57: 20, 534: 7, 51: 5, 28: 0, 29: -300, 10: 4 }),
+    obj(901, 100, 45, { 57: 20, 534: 8, 51: 6, 28: 0, 29: -300, 10: 4 }),
+    obj(1616, 200, 15, { 51: 7, 535: 1 }),
+  ]);
+  const list = buildTriggers(level);
+  const rt = createRuntime(level);
+  updateTriggers(rt, list, 150, 0);
+  updateTriggers(rt, list, 150, 1);
+  assert.equal(rt.tweens.length, 2);
+  updateTriggers(rt, list, 250, 1 / 240);
+  assert.equal(rt.tweens.length, 1, "only the action with control id 7 is stopped");
+  const five = groupState(rt, 5).dy, six = groupState(rt, 6).dy;
+  updateTriggers(rt, list, 250, 1);
+  assert.equal(groupState(rt, 5).dy, five);
+  assert.ok(groupState(rt, 6).dy < six, "the other one, in the same group, runs on");
+});
+
 test("on-death triggers fire only once the player dies, and only if armed", async () => {
   const level = await levelOf([
     obj(1812, 100, 15, { 51: 5, 56: 1 }),
