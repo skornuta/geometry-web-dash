@@ -394,9 +394,10 @@ function killHeightFor(level?: Level): number {
   return Math.max(KILL_HEIGHT, top + 320);
 }
 
-export function createSim(startX: number, startSpeed: number, level?: Level): SimState {
-  const s = newSim(startX, startSpeed, level);
-  applyStartSettings(s);
+export function createSim(startX: number, startSpeed: number, level?: Level, start?: StartPos): SimState {
+  const s = newSim(start ? start.x : startX, startSpeed, level);
+  if (start) loadStartPos(s, start, startSpeed);
+  else applyStartSettings(s);
   return s;
 }
 
@@ -447,32 +448,85 @@ function newSim(startX: number, startSpeed: number, level?: Level): SimState {
  */
 const START_MODE_PORTAL = [12, 13, 47, 111, 660, 745, 1331, 1933];
 const START_SPEED = [SPEEDS[1], SPEEDS[0], SPEEDS[2], SPEEDS[3], SPEEDS[4]];
-export function startSettings(level: Level) {
-  const get = (key: string) => {
-    const m = new RegExp(`(?:^|,)${key},(-?\\d+)(?:,|$)`).exec(level.rawHeader);
-    return m ? parseInt(m[1], 10) : 0;
-  };
+type Settings = ReturnType<typeof readSettings>;
+/**
+ * `LevelSettingsObject::objectFromDict` (win 0x2eca40), the keys a start reads:
+ * kA2 mode, kA3 mini, kA4 speed, kA8 dual, kA11 flipped (+0x171), kA20 reverse
+ * (+0x172), kA21 disabled (+0x173), kA19 target order (+0x174), kA26 target
+ * channel (+0x178), kA28 mirror (+0x152), kA29 rotated gameplay (+0x153),
+ * kA22 platformer (+0x155), kA35 reset camera (+0x1c0).
+ */
+function readSettings(get: (key: string) => number) {
   return {
     mode: get("kA2"), mini: get("kA3") === 1, speed: get("kA4"),
     dual: get("kA8") === 1, flipped: get("kA11") === 1, mirrored: get("kA28") === 1,
+    reverse: get("kA20") === 1, rotated: get("kA29") === 1, platformer: get("kA22") === 1,
+    disabled: get("kA21") === 1, order: get("kA19"), channel: get("kA26"),
+    resetCamera: get("kA35") === 1,
   };
 }
+export function startSettings(level: Level) {
+  return readSettings((key) => {
+    const m = new RegExp(`(?:^|,)${key},(-?\\d+)(?:,|$)`).exec(level.rawHeader);
+    return m ? parseInt(m[1], 10) : 0;
+  });
+}
 
-function applyStartSettings(s: SimState) {
-  const level = s.triggers?.level;
-  if (!level) return;
-  const st = startSettings(level);
+/** a StartPos object (id 31): where it stands and the settings it carries */
+export interface StartPos { x: number; y: number; index: number; settings: Settings }
+
+/** every enabled StartPos, left to right — the list a start-position switcher steps through */
+export function startPositions(level: Level): StartPos[] {
+  const out: StartPos[] = [];
+  level.objects.forEach((o, index) => {
+    if (o.id !== 31) return;
+    const settings = readSettings((k) => parseInt(o.settings?.get(k) ?? "0", 10) || 0);
+    // a disabled one is never taken (`PlayLayer::addObject`, win 0x3ae46b-0x3ae479)
+    if (!settings.disabled) out.push({ x: o.x, y: o.y, index, settings });
+  });
+  return out.sort((a, b) => a.x - b.x || a.index - b.index);
+}
+
+/**
+ * The StartPos a level starts from, as `PlayLayer::addObject` picks it while
+ * the objects load (win 0x3ae47f-0x3ae522). Each enabled one replaces the
+ * current choice when its target order is higher; or, at the same order or
+ * above, when it is further along — further right, or further left for one
+ * with Reverse set. The first compares against order -1 at x 0.
+ */
+export function chosenStartPos(level: Level): StartPos | undefined {
+  let cur: StartPos | undefined;
+  const all = startPositions(level).sort((a, b) => a.index - b.index);
+  for (const sp of all) {
+    const order = cur ? cur.settings.order : -1, x = cur ? cur.x : 0;
+    const o = sp.settings.order, rev = sp.settings.reverse;
+    if (o > order || (sp.x > x && !rev && o >= order) || (x > sp.x && rev && o >= order)) cur = sp;
+  }
+  return cur;
+}
+
+/**
+ * `GJBaseGameLayer::setupLevelStart` (win 0x212220): gravity, reverse, rotated
+ * gameplay, dual, mini, gamemode, then speed — each applied the way the
+ * matching portal applies it. Wave and swing become a cube in a platformer
+ * level (0x21230d-0x212334). `fromStartPos`: the player stands where the
+ * StartPos is, not on the level's floor.
+ */
+function applySettings(s: SimState, st: Settings, fromStartPos: boolean) {
   const p = s.player;
   if (st.speed >= 1 && st.speed <= 4) s.run.speed = START_SPEED[st.speed];
   const none = new Map<number, string>();
   if (st.mini) {
     applyPortal(101, none, p, s.run);
     // keep its underside on the ground it starts on
-    p.y -= 15 - 15 * MINI_SCALE;
+    if (!fromStartPos) p.y -= 15 - 15 * MINI_SCALE;
   }
-  const portal = START_MODE_PORTAL[st.mode];
+  const mode = st.platformer && (st.mode === 4 || st.mode === 7) ? 0 : st.mode;
+  const portal = START_MODE_PORTAL[mode];
   if (portal && portal !== 12) applyPortal(portal, none, p, s.run);
   if (st.flipped) applyPortal(11, none, p, s.run);
+  if (st.reverse) p.reversed = true;
+  if (st.rotated) p.sideways = true;
   if (st.mirrored) s.run.mirrored = true;
   if (st.dual) {
     s.dual = spawnDual(s, p.y);
@@ -484,9 +538,102 @@ function applyStartSettings(s: SimState) {
   }
 }
 
+function applyStartSettings(s: SimState) {
+  const level = s.triggers?.level;
+  if (level) applySettings(s, startSettings(level), false);
+}
+
+const SPEED_PORTAL_SPEED: Record<number, number> = {
+  200: SPEEDS[0], 201: SPEEDS[1], 202: SPEEDS[2], 203: SPEEDS[3], 1334: SPEEDS[4],
+};
+
+/**
+ * Where the player is after `time` seconds of running from x 0, and the
+ * reverse: the level's speed portals, left to right, each changing the speed
+ * from its own x on. NOT READ FROM THE BINARY in detail: `LevelTools::timeForPos`
+ * / `posForTime` also filter the portals by the target order and channel and
+ * honour time-warp and rotate triggers; this is the plain path.
+ */
+function speedPath(level: Level, speed0: number) {
+  const portals = level.objects
+    .filter((o) => SPEED_PORTAL_SPEED[o.id] !== undefined && o.x > 0)
+    .sort((a, b) => a.x - b.x);
+  const timeForPos = (x: number) => {
+    let t = 0, at = 0, v = speed0;
+    for (const o of portals) {
+      if (o.x >= x) break;
+      t += (o.x - at) / v; at = o.x; v = SPEED_PORTAL_SPEED[o.id];
+    }
+    return t + (x - at) / v;
+  };
+  const posForTime = (time: number) => {
+    let t = 0, at = 0, v = speed0;
+    for (const o of portals) {
+      const dt = (o.x - at) / v;
+      if (t + dt >= time) break;
+      t += dt; at = o.x; v = SPEED_PORTAL_SPEED[o.id];
+    }
+    return at + (time - t) * v;
+  };
+  return { timeForPos, posForTime };
+}
+
+/** `loadUpToPosition` runs at most an hour of level (win 0x235990), in 1/60 s steps (0x235999) */
+const LOAD_MAX_TIME = 3600;
+const LOAD_STEP = 1 / 60;
+
+/**
+ * Start from a StartPos — `GJBaseGameLayer::loadStartPosObject` (win 0x235760).
+ *
+ * The triggers the player would have run past are not skipped: the level is
+ * played forward **without the player's physics** (`loadUpToPosition`,
+ * 0x235900). The time the start's x is reached at is cut into 1/60 s steps;
+ * each one moves the player along the speed path and runs a whole trigger
+ * update there — effects, spawns, timers, moves, x-activated triggers
+ * (0x235a20-0x235c2b). Touch triggers, orbs, pads and portals are never
+ * touched, because nothing is collided with. Then the player is put back on
+ * the StartPos with no velocity (0x235c4b-0x235cb0) and the StartPos's own
+ * settings are applied (`setupLevelStart`, 0x2358e2).
+ */
+function loadStartPos(s: SimState, sp: StartPos, startSpeed: number) {
+  const p = s.player;
+  const tr = s.triggers;
+  if (tr) {
+    const head = startSettings(tr.level);
+    const speed0 = head.speed >= 1 && head.speed <= 4 ? START_SPEED[head.speed] : startSpeed;
+    const path = speedPath(tr.level, speed0);
+    const total = Math.min(path.timeForPos(sp.x), LOAD_MAX_TIME);
+    const n = Math.ceil(total / LOAD_STEP);
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+      const dt = Math.min(LOAD_STEP, total - t);
+      t += dt;
+      updateTriggers(tr.rt, tr.list, path.posForTime(t), dt, sp.y);
+    }
+    // what those triggers asked of the player is replaced by the StartPos's own
+    // settings below; sounds fired on the way are not played (the audio triggers
+    // test the loading flag, 0x2415f8 / 0x241c82), songs still start
+    tr.rt.gravityMods.length = 0;
+    tr.rt.rotations.length = 0;
+    tr.rt.songs = tr.rt.songs.filter((q) => q.channel !== -1);
+    tr.rt.endHit = false;
+    if (sp.settings.resetCamera) {
+      // Reset Camera (kA35): the static camera is dropped (0x235838-0x2358cc)
+      tr.rt.cameraStatic = null;
+    }
+  }
+  p.x = sp.x;
+  p.y = sp.y;
+  p.yVel = 0;
+  p.onGround = false;
+  s.effects.length = 0;
+  applySettings(s, sp.settings, true);
+  if (s.dual) s.dual.player.x = sp.x;
+}
+
 /** reset in place, so the scene can keep its object identities */
-export function resetSim(s: SimState, startX: number, startSpeed: number) {
-  Object.assign(s.player, freshPlayer(startX, HALF0), { kA32: s.player.kA32, fixRobotJump: s.player.fixRobotJump, squeeze: s.player.squeeze });
+export function resetSim(s: SimState, startX: number, startSpeed: number, start?: StartPos) {
+  Object.assign(s.player, freshPlayer(start ? start.x : startX, HALF0), { kA32: s.player.kA32, fixRobotJump: s.player.fixRobotJump, squeeze: s.player.squeeze });
   s.run.speed = startSpeed;
   s.run.mirrored = false;
   s.run.coins = 0;
@@ -507,7 +654,8 @@ export function resetSim(s: SimState, startX: number, startSpeed: number) {
   s.touching.clear();
   s.collected.clear();
   if (s.triggers) resetRuntime(s.triggers.rt, s.triggers.level);
-  applyStartSettings(s);
+  if (start) loadStartPos(s, start, startSpeed);
+  else applyStartSettings(s);
 }
 
 /** deep enough copy that rolling the copy forward cannot touch the original */

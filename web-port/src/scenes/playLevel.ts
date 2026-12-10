@@ -7,7 +7,7 @@ import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type Sp
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, createSim, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, chosenStartPos, createSim, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -152,14 +152,25 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const startSpeed0 = SPEEDS[Math.min(4, Math.max(0, parseInt(params.get("speed") ?? "1", 10)))];
   const startX0 = parseFloat(params.get("x") ?? "0");
   // triggers must exist before the world, so movable groups become dynamic colliders
-  const sim: SimState = createSim(startX0, startSpeed0, scene.level);
+  /**
+   * StartPos objects (id 31). A level that carries enabled ones starts from the
+   * one `PlayLayer::addObject` keeps (`chosenStartPos`), as the game does;
+   * `?x=` is the debugging start and overrides it. Q and E step through all of
+   * them (and the real beginning) — a start-position switcher, which is a mod
+   * feature and not part of the game.
+   */
+  const startList = startPositions(scene.level);
+  let startPos: StartPos | undefined = params.has("x") ? undefined : chosenStartPos(scene.level);
+  /** the level was opened on a StartPos: test mode, so nothing is saved */
+  const testMode = !!startPos;
+  const sim: SimState = createSim(startX0, startSpeed0, scene.level, startPos);
   const world = new CollisionWorld(
     scene.level, (id) => scene.frameSize(id),
     movableGroups(sim.triggers?.list ?? []));
   scene.setTriggerRuntime(sim.triggers?.rt);
   // `?x=` skips every portal behind it, so fast-forward them or the player
   // arrives as a cube in (say) a wave corridor and dies for no visible reason
-  applyPortalsBefore(sim, world, startX0);
+  if (!startPos) applyPortalsBefore(sim, world, startX0);
   // debug: `?noclip=1` and `?y=<units>` (with `?x=`) put the player anywhere without dying
   debugFlags.noclip = params.get("noclip") === "1";
   if (params.has("y")) { sim.player.y = parseFloat(params.get("y")!); sim.player.onGround = false; }
@@ -347,7 +358,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const virtualFps = Math.max(10, Number(params.get("fps")) || 240);
   /** `?debug=1` draws every collider on top of the art, to catch misplacement */
   const debug = params.get("debug") === "1";
-  const startSpeed = startSpeed0, startX = startX0;
+  const startSpeed = startSpeed0;
+  let startX = startPos ? startPos.x : startX0;
 
   const half0 = PLAYER_SIZE / 2;
   const player = sim.player;
@@ -357,7 +369,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * touch the save.
    */
   // (a custom level never touches the main levels' save)
-  const scored = startX0 === 0 && !params.has("manual") && !custom;
+  const scored = startX0 === 0 && !testMode && !params.has("manual") && !custom;
   /**
    * The attempt number on screen and on the results is **this session's**:
    * `PlayLayer + 0x2f1c`, zeroed by `PlayLayer::init` and `fullReset`, bumped
@@ -412,7 +424,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * camera on its floor (GD 0, `CAM_MIN_Y`) — the real Dash run reads `camY 0.0` from
    * frame 1 — not at 0 (GD 90), which eased down for the first second (+32.7 at frame 40).
    */
-  let camY = CAM_MIN_Y;
+  /**
+   * the camera's bottom edge at the start. On a StartPos it is seeded with the
+   * player in the middle of the view (not read from the binary — the follow
+   * rule takes over on the first frame).
+   */
+  const startCamY = () => startPos ? Math.max(CAM_MIN_Y, startPos.y - VIEW_H / 2) : CAM_MIN_Y;
+  let camY = startCamY();
   /** sideways play: the camera centre along the player's ground axis (see `travel`) */
   let offC: number | null = null;
   /** tooling: the last rendered view centre, world units */
@@ -661,7 +679,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   const bankProgress = () => {
     if (scored) save.recordProgress(levelNum, percentNow(), practice);
-    else if (custom?.onlineId && startX0 === 0 && !params.has("manual")) recordOnlineProgress(custom.onlineId, percentNow(), practice);
+    else if (custom?.onlineId && startX0 === 0 && !testMode && !startPos && !params.has("manual")) recordOnlineProgress(custom.onlineId, percentNow(), practice);
     // the session's best run, as the info label shows it: the longest start-to-death stretch
     const from = checkpoints.last && practice ? Math.min(100, (checkpoints.last.x / L) * 100) : startPercentNow();
     const to = percentNow();
@@ -672,11 +690,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const reset = () => {
     bankProgress();
     bankJumps();
-    resetSim(sim, startX, startSpeed);
+    resetSim(sim, startX, startSpeed, startPos);
     jumpsSeen = 0;
     endSeq = null;
     portalY = null;
-    applyPortalsBefore(sim, world, startX);
+    if (!startPos) applyPortalsBefore(sim, world, startX);
     checkpoints.clear();
     refreshCoinArt();
     resetFx();
@@ -691,7 +709,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     coinsSeen.clear();
     pending.clear();
     restartMusic();
-    camY = CAM_MIN_Y;
+    camY = startCamY();
     attemptLabel = undefined;
     practiceRespawn = false;
     retryLabel = true;
@@ -703,6 +721,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * restarting the level. Falls back to a full reset when none has been placed
    * yet — which is what the original does at the start of a level too.
    */
+  /** step to the next (+1) or previous (-1) start position and restart there */
+  const switchStartPos = (dir: number) => {
+    const n = startList.length + 1;                       // slot 0 is the level's own start
+    const at = startPos ? startList.findIndex((p) => p.index === startPos!.index) + 1 : 0;
+    const to = (at + dir + n) % n;
+    startPos = to === 0 ? undefined : startList[to - 1];
+    startX = startPos ? startPos.x : startX0;
+    startPosNote = { text: `Start position ${to}/${startList.length}`, t: 0 };
+    reset();
+  };
+  /** the switcher's on-screen note, shown for a moment after a switch */
+  let startPosNote: { text: string; t: number } | undefined;
+
   const respawnAtCheckpoint = () => {
     bankProgress();
     bankJumps();
@@ -1101,6 +1132,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         e.preventDefault();
         if (!e.repeat) chooseMenu();
       }
+      return;
+    }
+    // Q / E: previous / next start position, the real beginning included
+    if ((e.code === "KeyQ" || e.code === "KeyE") && startList.length && !params.has("x")) {
+      e.preventDefault();
+      if (!e.repeat) switchStartPos(e.code === "KeyE" ? 1 : -1);
       return;
     }
     // Z places a checkpoint and X removes the last one — the original's Steam
@@ -2300,6 +2337,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       box(player.x, player.y, ih, ih, 1, 0.3, 1);
     }
 
+    if (font && startPosNote) {
+      startPosNote.t += 1 / 60;
+      const a = Math.min(1, 2.5 - startPosNote.t);
+      if (a <= 0) startPosNote = undefined;
+      else font.draw(renderer, startPosNote.text, camLeft + viewW / 2, camY + viewH - 40, 0.3, 1, 1, 1, a, 0);
+    }
     // `Hide Attempts` (game variable 0135) hides the counter; practice mode has
     // a second variable of its own (0134), which the port does not expose, so
     // in practice the counter shows as it does by default (`updateAttempts`,
@@ -2776,6 +2819,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       reset();
     },
     placeCheckpoint: () => checkpoints.place(sim, camY, true),
+    switchStartPos: (dir: number) => switchStartPos(dir),
+    startPos: () => ({ at: startPos ? startList.findIndex((p) => p.index === startPos!.index) + 1 : 0, of: startList.length, testMode }),
     removeCheckpoint: () => checkpoints.remove(),
     kill: () => { sim.dead = true; },
     jump: () => { if (!paused && !sim.dead && !sim.ended && !completed) { holding = true; pressSim(); } },

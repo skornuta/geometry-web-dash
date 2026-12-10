@@ -10,6 +10,11 @@ export interface LevelObject {
   y: number;
   /** raw property map (string keys are the GD property numbers) */
   props: Map<number, string>;
+  /**
+   * a StartPos object's (id 31) own level settings: the `kA..` pairs it carries
+   * inline, read by the same `LevelSettingsObject::objectFromDict` as the header
+   */
+  settings?: Map<string, string>;
 }
 
 export interface ColorChannel {
@@ -114,13 +119,16 @@ export function parseLevelString(data: string): Level {
     if (!s) continue;
     const arr = s.split(",");
     const props = new Map<number, string>();
+    let settings: Map<string, string> | undefined;
     for (let j = 0; j + 1 < arr.length; j += 2) {
-      props.set(parseInt(arr[j], 10), arr[j + 1]);
+      const k = arr[j];
+      if (k.charCodeAt(0) === 107) (settings ??= new Map()).set(k, arr[j + 1]);   // "k..."
+      else props.set(parseInt(k, 10), arr[j + 1]);
     }
     const id = parseInt(props.get(1) ?? "0", 10);
     const x = parseFloat(props.get(2) ?? "0");
     const y = parseFloat(props.get(3) ?? "0");
-    level.objects.push({ id, x, y, props });
+    level.objects.push(settings ? { id, x, y, props, settings } : { id, x, y, props });
   }
   tagAdvFollow(level);
   return level;
