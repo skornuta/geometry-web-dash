@@ -18,7 +18,7 @@ import {
 import { collidedWithSlopeInternal, slopeCoveredFaces, type SlopePlayer } from "../gd/slopeCollision.ts";
 import type { SlopeObject } from "../gd/slopeCollision.ts";
 import {
-  CollisionWorld, nearSlope, obbTouches, touchesInObjectFrame, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
+  CollisionWorld, circleVsCircle, nearSlope, obbTouches, touchesInObjectFrame, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
   slopeGradient, slopeLaunchVelocity, slopeUphill, CLIP_INSET, SLOPE_KEEP_VEL, SPECIAL_BLOCKS,
   type Box, type Collider, type Interactive,
 } from "./collision.ts";
@@ -298,14 +298,17 @@ function easeShipRotation(p: PlayerState, dx: number, dy: number, dt: number, sp
 interface ForceBlock {
   x: number; y: number; hw: number; hh: number; force: number; id: number;
   /**
-   * key 6 rotation (degrees) and the flip that reverses the push — key 4: Dash's
-   * block at (18975, 675) carries key 5 and still pushes the native run upward
+   * key 6 rotation (degrees) and the flip that reverses the push: `isFlipY`
+   * (vtable +0x4f0 = win 0x1981b0, the sprite's `[0x2ca]`), key 5 —
+   * `calculateForceToTarget` win 0x4c1fa5 / 0x4c2017
    */
   rot: number; flipY: boolean;
   /** keys 528 / 529: push away from the block's centre; scale between keys 526 and 527 by how deep the player is */
   relative: boolean; range: boolean; min: number; max: number;
   /** the Force Circle (3645) is hit as a circle of this radius; 0 for the block */
   radius: number;
+  /** the level's kA39: the circle is met by centre distance */
+  byCentre: boolean;
 }
 
 /**
@@ -338,28 +341,40 @@ function forceY(f: ForceBlock, px: number, py: number): number {
  * `force x 0.9` raw per 60 Hz frame, added after the terminal clamp: Dash
  * (21555, 2543.78), force 4.2 — the real flipped cube gains exactly 51.03 a
  * 240 Hz step (4.2 x 0.9 x 54 / 4) on top of its gravity and tops out at
- * 861 = 810 + 51. All 13 in the main levels (Dash only) are unrotated and
- * absolute; `m_relativeForce`/ranges (keys 526-529) are not modelled.
+ * 861 = 810 + 51.
  */
+/**
+ * `playerCircleCollision` without the level's kA39 (win 0x211ec5-0x212068):
+ * the player's rect holds the circle's centre, or one of its four corners is
+ * closer to it than the radius. (Not the nearest-point test: a circle that
+ * only crosses an edge between two corners does not count.)
+ */
+function cornersHitCircle(r: { x: number; y: number; hw: number; hh: number }, cx: number, cy: number, radius: number): boolean {
+  if (Math.abs(cx - r.x) <= r.hw && Math.abs(cy - r.y) <= r.hh) return true;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    if (Math.hypot(r.x + sx * r.hw - cx, r.y + sy * r.hh - cy) < radius) return true;
+  }
+  return false;
+}
+
 function forceBlocksOf(level: Level): ForceBlock[] {
   const out: ForceBlock[] = [];
+  const byCentre = circleVsCircle(level);
   for (const o of level.objects) {
-    // The Force Circle (3645) shares the block's handling in the binary
-    // (`checkCollisions`, win 0x215aea), but it is NOT modelled: Dash's own
-    // circle at (2587, 145) sits in the path of a dashing ball, and the native
-    // input route dies there under every reading of its push tried (down, up,
-    // from the centre, with and without the range) — it only survives with no
-    // push at all. Until that is understood the circle pushes nothing.
-    if (o.id !== 2069) continue;
+    // The Force Circle (3645) takes the block's own branch (`collisionCheckObjects`
+    // win 0x215ad6-0x215af6); it is hit as a circle of `m_objectRadius` 15
+    // (`customSetup` win 0x19184f), times the larger scale when either scale is
+    // not 1 (`calculateForceToTarget` win 0x4c1f29-0x4c1f55).
+    if (o.id !== 2069 && o.id !== 3645) continue;
     const scale = propFloat(o.props, P.SCALE, 1);
     const sx = o.props.has(128) ? propFloat(o.props, 128, 1) : scale;
     const sy = o.props.has(129) ? propFloat(o.props, 129, 1) : scale;
     out.push({
       x: o.x, y: o.y, hw: 15 * sx, hh: 15 * sy, force: propFloat(o.props, 149, 0), id: propInt(o.props, 530, 0),
-      rot: propFloat(o.props, 6, 0), flipY: propBool(o.props, 4),
+      rot: propFloat(o.props, 6, 0), flipY: propBool(o.props, 5),
       relative: propBool(o.props, 528), range: propBool(o.props, 529),
       min: propFloat(o.props, 526, 0), max: propFloat(o.props, 527, 0),
-      radius: 0,
+      radius: o.id === 3645 ? (sx !== 1 || sy !== 1 ? 15 * Math.max(sx, sy) : 15) : 0, byCentre,
     });
   }
   return out;
@@ -2209,9 +2224,10 @@ function stepCore(
     for (const f of s.forces) {
       let hit: boolean;
       if (f.radius) {
-        // circle against the player's box: the nearest point of the box
-        const nx = Math.max(wb.x - wb.hw, Math.min(f.x, wb.x + wb.hw)), ny = Math.max(wb.y - wb.hh, Math.min(f.y, wb.y + wb.hh));
-        hit = Math.hypot(nx - f.x, ny - f.y) < f.radius;
+        // `playerCircleCollision` (win 0x211df0), the round hazards' own test:
+        // centre distance against radius + half the player's width under the
+        // level's Fix Radius Collision (kA39, `[0x1cf]`), else `cornersHitCircle`
+        hit = f.byCentre ? Math.hypot(wb.x - f.x, wb.y - f.y) <= f.radius + wb.hw : cornersHitCircle(wb, f.x, f.y, f.radius);
       } else hit = Math.abs(wb.x - f.x) < wb.hw + f.hw && Math.abs(wb.y - f.y) < wb.hh + f.hh;
       if (hit) {
         if (f.id !== 0) { if (seen.has(f.id)) continue; seen.add(f.id); }

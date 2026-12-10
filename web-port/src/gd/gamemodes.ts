@@ -287,14 +287,24 @@ function clampTerminal(p: PlayerState, g: number) {
  */
 function addForce(p: PlayerState) {
   if (!p.pendingForce) return;
-  // scaled like the mode's gravity: Dash f17008, a robot over a 1.63 block
-  // gains 17.82 a step = 0.9 x the cube's 19.80 (the robot falls at 0.9 g)
-  const mult = p.mode === "robot" ? 0.9 : p.mode === "ball" || p.mode === "spider" ? 0.6 : 1;
+  // `PlayerObject::update` (win 0x38922b-0x3892db), the multiplier by mode, and
+  // by `m_vehicleSize != 1` (mini) for the three flying ones: ship 0.47 /
+  // 0.5875, UFO 0.58 / 0.725, swing 0.4 / 0.61538, ball and spider 0.6, robot
+  // 0.9, cube and wave 1 (constants 0x622afc, 0x622b30, 0x622b2c, 0x622b84,
+  // 0x622ad0, 0x622b48, 0x622b38, 0x622bd8). Dash f17008: a robot over a 1.63
+  // block gains 17.82 a step = 0.9 x the cube's 19.80.
+  const mult = p.mode === "ship" ? (p.mini ? 0.5875 : 0.47)
+    : p.mode === "ufo" ? (p.mini ? 0.725 : 0.58)
+    : p.mode === "swing" ? (p.mini ? 0.61538464 : 0.4)
+    : p.mode === "ball" || p.mode === "spider" ? 0.6
+    : p.mode === "robot" ? 0.9 : 1;
   // in float32, and rounded to the velocity grid with it: Dash f17617, a
   // robot under gravity (0.195 raw a step) in a 1.4 block (0.2835) gains
   // 0.088 raw a step natively — 0.2835f is just under the tie — not 0.089
   const raw = Math.fround(Math.fround(p.pendingForce / RAW_VELOCITY) * Math.fround(mult));
   p.yVel = quantizeVelocity(p.yVel + raw * RAW_VELOCITY);
+  // a push that is not zero lifts the ship/UFO clamp (`[0x952] = 1`, win 0x389310)
+  if (raw !== 0) p.noClamp = true;
   p.pendingForce = 0;
 }
 
@@ -372,14 +382,18 @@ export function stepPlayer(p: PlayerState, dt: number, speed: number, input: Ste
   if (p.dash !== 0) {
     p.x = advanceX(p.x, speed * dt);
     p.yVel = speed * (p.dashSlope ?? 0);
+    // a force block's push is lost on a dashing player: `PlayerObject::update`
+    // adds it and then zeroes `m_yVelocity` for a dash (win 0x389485-0x389491),
+    // and the force vector is cleared at the end of every update (0x389f6f).
+    // Dash f2110-2152: the ball dashes level through the Force Circle.
+    p.pendingForce = 0;
     p.y += p.yVel * dt;
     if (p.dashEnding) stopDash(p);
     return false;
   }
 
   const consumed = stepMode(p, dt, speed, input);
-  // a force the mode did not take (no terminal clamp) does not carry over —
-  // APPROXIMATION: ship/UFO/wave/swing ignore force blocks (none in the runs)
+  // the force vector lasts one update (`PlayerObject::update`, win 0x389f6f)
   p.pendingForce = 0;
   return consumed;
 }
@@ -618,6 +632,7 @@ function stepShip(p: PlayerState, dt: number, speed: number, input: StepInput): 
     p.yVel = quantizeVelocity(p.yVel + dir * accel * dt);
   }
   clampShip(p, g, size);
+  addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
   return false;
 }
@@ -676,6 +691,7 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   // symmetric clamp keeps it frame-exact to f5190.
   const lim = quantizeVelocity(8 * 54 / (p.mini ? 0.85 : 1));
   p.yVel = Math.max(-lim, Math.min(lim, p.yVel));
+  addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
   return consumed;
 }
@@ -704,6 +720,7 @@ function stepUfo(p: PlayerState, dt: number, speed: number, input: StepInput): b
   p.x = advanceX(p.x, speed * dt);
   p.yVel = quantizeVelocity(p.yVel - ((sc.gravity * gMod(p) * gravMult * 0.5) / size) * dt * g);
   clampShip(p, g, size);
+  addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
   return consumed;
 }
@@ -748,6 +765,7 @@ function stepWave(p: PlayerState, dt: number, speed: number, input: StepInput) {
   const w = speed * (p.mini ? 2 : 1);
   p.x = advanceX(p.x, speed * dt);
   p.yVel = (input.holding ? w : -w) * g;
+  addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
 }
 
