@@ -735,6 +735,8 @@ export interface TriggerRuntime {
   rotations: RotateRequest[];
   /** Gravity triggers (2066) fired this step, for the sim to hand to the players */
   gravityMods: { v: number; p1: boolean; p2: boolean }[];
+  /** which player's touch is firing triggers right now: 2 for player 2, else player 1 */
+  activator?: number;
   /** camera mode triggers (2925) fired this step, for the sim to apply to the player */
   camModes: { free: boolean; edit: boolean; easing: number; padding: number }[];
   /**
@@ -2233,7 +2235,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     const raw = propFloat(t.props, 148, 0);
     const v = raw >= 0 ? Math.min(2, Math.max(0.1, raw)) : Math.max(-2, Math.min(-0.1, raw));
     const pt = propBool(t.props, 201);
-    rt.gravityMods.push({ v, p1: pt || !propBool(t.props, 200), p2: !pt && !propBool(t.props, 138) });
+    // win 0x4a6e1c: with Player Touch (201) it goes to the player that touched
+    // the trigger and no other; otherwise to P1 unless key 200, P2 unless key 138
+    const second = rt.activator === 2;
+    rt.gravityMods.push({ v, p1: pt ? !second : !propBool(t.props, 200), p2: pt ? second : !propBool(t.props, 138) });
     return;
   }
   if (t.id === 1917) {

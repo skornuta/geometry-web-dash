@@ -1359,7 +1359,7 @@ function stepOneCore(
   // reached is already applied when collision runs this step.
   if (s.triggers && !skipTriggers) {
     // playerY matters for move triggers that lock to the player (key 59)
-    updateTriggers(s.triggers.rt, s.triggers.list, player.x, dt * s.triggers.rt.timeWarp, player.y, !!s.teleportedStep);
+    updateTriggers(s.triggers.rt, s.triggers.list, player.x, dt * Math.min(1, s.triggers.rt.timeWarp), player.y, !!s.teleportedStep);
     s.teleportedStep = false;
     // the blocks have just moved with their groups, so the collision triggers
     // see this step's positions
@@ -1405,7 +1405,8 @@ function stepOneCore(
     }
     rt.camModes.length = 0;
   }
-  if (rt?.gravityMods.length) {
+  // applied from the first player's step, which owns both players
+  if (rt?.gravityMods.length && s === root) {
     for (const g of rt.gravityMods) {
       if (g.p1) player.gravityMod = g.v;
       if (g.p2 && s.dual) s.dual.player.gravityMod = g.v;
@@ -1414,8 +1415,10 @@ function stepOneCore(
   }
   // Above this the original destroys the player outright, whatever the mode.
   if (player.y > s.killHeight) { die(s, "kill-height", 0); return; }
-  // Time Warp scales the step the player takes (set by the triggers just run)
-  if (rt) dt *= rt.timeWarp;
+  // Time Warp shortens the step only when it slows the game: the step is
+  // min(1, warp)/240 (win 0x2377db: 1.0 @622c24, 1/240 @622be8). A warp above
+  // 1 keeps the 1/240 step and the frame runs more of them (`timeWarpSteps`).
+  if (rt) dt *= Math.min(1, rt.timeWarp);
   if (isIdentity(player)) {
     stepCore(s, world, dt, holding, onDual, skipTriggers, root);
     return;
@@ -1675,8 +1678,10 @@ function stepCore(
   // Touch triggers (key 11) fire from the collision pass, against the player's
   // full rect — `collisionCheckObjects` +1508 -> `playerTouchedTrigger`.
   if (s.triggers) {
+    s.triggers.rt.activator = s === root ? 1 : 2;
     fireTouchTriggers(s.triggers.rt, s.triggers.list,
       world instanceof LocalWorld ? boxToWorld(world.frame, b) : b);
+    s.triggers.rt.activator = 1;
   }
   // **Hazards are tested against the player's FULL box, not the inner one.**
   // The two boxes are not two levels of the same rule — they belong to
@@ -2469,6 +2474,15 @@ export const GROUND_GRACE = 1;
 /** `PlayerObject::isFlying`: the modes that clamp against a ceiling */
 function isFlyingMode(m: Gamemode): boolean {
   return m === "ship" || m === "ufo" || m === "wave" || m === "swing";
+}
+
+/**
+ * How many times faster than real time the steps must be run: the game feeds
+ * its step counter frame time already scaled by the warp, and each step is
+ * min(1, warp)/240 long, so a warp above 1 runs warp times as many steps.
+ */
+export function timeWarpSteps(s: SimState): number {
+  return Math.max(1, s.triggers?.rt.timeWarp ?? 1);
 }
 
 export function simStep(

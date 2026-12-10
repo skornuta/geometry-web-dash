@@ -194,6 +194,18 @@ test("Gravity 2066: absent is 0.1, and the value is clamped to 0.1..2 or -2..-0.
   }
 });
 
+test("Gravity 2066 with Player Touch goes to the touching player only (win 0x4a6e1c)", () => {
+  const level = fakeLevel([{ id: 2066, x: 0, props: { 148: "0.5", 201: "1" } }, { id: 2066, x: 0, props: { 148: "0.5", 138: "1" } }]);
+  const list = buildTriggers(level);
+  let rt = createRuntime(level);
+  updateTriggers(rt, list, 0, 1 / 60);
+  assert.deepEqual(rt.gravityMods.map((g) => [g.p1, g.p2]), [[true, false], [true, false]]);
+  rt = createRuntime(level);
+  rt.activator = 2;
+  updateTriggers(rt, list, 0, 1 / 60);
+  assert.deepEqual(rt.gravityMods.map((g) => [g.p1, g.p2]), [[false, true], [true, false]]);
+});
+
 test("a shake in flight survives clone/restore and is cleared by reset", () => {
   const level = fakeLevel([{ id: 1520, x: 0, props: { 75: "6", 10: "2" } }]);
   const triggers = buildTriggers(level);

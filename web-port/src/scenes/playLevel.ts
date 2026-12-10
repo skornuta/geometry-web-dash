@@ -9,7 +9,7 @@ import { CollisionWorld, PLAYER_INNER_HALF } from "../game/collision.ts";
 import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
 import { gigaHackOpen, gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
-  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
+  advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, timeWarpSteps, STEP,
   type SimEffect, type SimState,
 } from "../game/sim.ts";
 import { CheckpointStack } from "../gd/checkpoints.ts";
@@ -1664,8 +1664,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     } else {
       // the steps of this frame cover the wall-clock time since the last one
       stepClock = now - wallFrame * 1000;
-      const stepWall = STEP * 1000 / speedMul;
-      acc = advanceFixedSteps(acc, frame, () => {
+      // a Time Warp above 1 runs more steps in the frame, each still 1/240
+      const warp = timeWarpSteps(sim);
+      const stepWall = STEP * 1000 / speedMul / warp;
+      acc = advanceFixedSteps(acc, frame * warp, () => {
         if (inputQueue.length) drainInputs(stepWall); else stepClock += stepWall;
         stepGame();
         if (gh.autoPickupCoins && !sim.dead) {

@@ -168,3 +168,25 @@ test("Time Warp (1935) scales the clock; a delayed spawn's move starts at once",
   updateTriggers(rt, list, 30, 0.1);  // the spawn comes due...
   assert.ok(groupState(rt, 5).dy > 0, "...and its move has already started this step");
 });
+
+test("a Time Warp above 1 keeps the 1/240 step and asks for more steps; below 1 shortens the step (win 0x2377db)", async () => {
+  const { parseLevelString } = await import("../src/gd/level.ts");
+  const { CollisionWorld } = await import("../src/game/collision.ts");
+  const { createSim, simStep, STEP, timeWarpSteps } = await import("../src/game/sim.ts");
+  const { SPEEDS } = await import("../src/gd/physics.ts");
+  const { movableGroups } = await import("../src/gd/triggers.ts");
+  const travel = async (warp: string | null) => {
+    const level = await parseLevelString(`kS38,|;${warp ? `1,1935,2,0,3,15,120,${warp};` : ""}1,1,2,9000,3,-1000;`);
+    const world = new CollisionWorld(level, () => ({ w: 30, h: 30 }), movableGroups(buildTriggers(level)));
+    const s = createSim(0, SPEEDS[1], level);
+    for (let i = 0; i < 10; i++) simStep(s, world, STEP, false);
+    const x0 = s.player.x;
+    for (let i = 0; i < 100; i++) simStep(s, world, STEP, false);
+    return { dx: s.player.x - x0, steps: timeWarpSteps(s) };
+  };
+  const plain = await travel(null), fast = await travel("2"), slow = await travel("0.5");
+  assert.ok(Math.abs(fast.dx - plain.dx) < 1e-3, `a step covers the same ground: ${fast.dx} vs ${plain.dx}`);
+  assert.equal(fast.steps, 2);
+  assert.ok(Math.abs(slow.dx - plain.dx / 2) < 0.05, `half the ground: ${slow.dx}`);
+  assert.equal(slow.steps, 1);
+});
