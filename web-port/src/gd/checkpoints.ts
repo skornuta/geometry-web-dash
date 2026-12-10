@@ -62,6 +62,8 @@ export class CheckpointStack {
   auto = true;
   /** Quick Checkpoints (game variable 0068): a gap of 100 steps instead of 500 */
   quick = false;
+  /** a mod-menu bypass of the 50-checkpoint limit */
+  unlimited = false;
   /** physics steps counted by `step`; a checkpoint remembers the one it was made on */
   private tick = 0;
   /** was the player on the ground at the end of last step? */
@@ -97,7 +99,7 @@ export class CheckpointStack {
 
   private store(cp: Checkpoint) {
     this.list.push(cp);
-    if (this.list.length > MAX_CHECKPOINTS) this.list.shift();
+    if (!this.unlimited && this.list.length > MAX_CHECKPOINTS) this.list.shift();
   }
 
   /** place one at the player's current position (the `Z` key); nothing while dead */

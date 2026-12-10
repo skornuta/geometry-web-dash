@@ -24,6 +24,10 @@ export const GIGAHACK_DEFAULTS = {
   startPosSwitcher: true,
   smartStartPos: true,
   quickCheckpoints: false,
+  checkpointLimit: false,
+  startPosResetCamera: false,
+  noclipTint: false,
+  clickBetweenFrames: true,
   // --- global ---
   speedhack: false,
   speed: 1,
@@ -53,6 +57,14 @@ export const GIGAHACK_DEFAULTS = {
   lblTime: false,
   lblFrame: false,
   lblVelocity: false,
+  lblMessage: false,
+  message: "",
+  lblTestmode: true,
+  lblDead: false,
+  lblReplay: true,
+  hideStatus: false,
+  statusScale: 1,
+  statusOpacity: 0.75,
   // --- cosmetic ---
   noDeathEffect: false,
   noShake: false,
@@ -61,6 +73,16 @@ export const GIGAHACK_DEFAULTS = {
   hidePlayer: false,
   noPulse: false,
   noShaders: false,
+  noCircle: false,
+  noParticles: false,
+  noGhostTrail: false,
+  noEndShake: false,
+  noNewBest: false,
+  noCameraZoom: false,
+  hidePauseButton: false,
+  totalAttempts: false,
+  accuratePercent: false,
+  percentDecimals: 2,
   // --- interface ---
   menuOpacity: 0.94,
   accent: 0,
@@ -73,6 +95,7 @@ export type GigaHackEntry =
   | { kind: "toggle"; id: GigaHackId; label: string; hint: string; cheat?: boolean; sub?: boolean }
   | { kind: "slider"; id: GigaHackId; label: string; hint: string; min: number; max: number; step: number; sub?: boolean }
   | { kind: "select"; id: GigaHackId; label: string; hint: string; options: string[]; sub?: boolean }
+  | { kind: "text"; id: GigaHackId; label: string; hint: string; sub?: boolean }
   | { kind: "button"; action: string; label: string; hint: string }
   | { kind: "note"; label: string };
 
@@ -94,6 +117,7 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
     title: "Level",
     entries: [
       { kind: "toggle", id: "noclip", label: "Noclip", cheat: true, hint: "Makes the player invincible" },
+      { kind: "toggle", id: "noclipTint", label: "Tint", sub: true, hint: "Flash the screen red whenever noclip skips a death" },
       { kind: "toggle", id: "noclipAccLimit", label: "Accuracy Limit", sub: true, hint: "Die once the noclip accuracy drops below the limit" },
       { kind: "slider", id: "noclipAcc", label: "Min %", min: 0, max: 100, step: 0.5, sub: true, hint: "The lowest noclip accuracy allowed" },
       { kind: "toggle", id: "noclipDeathLimit", label: "Death Limit", sub: true, hint: "Die once more deaths than the limit were skipped" },
@@ -114,19 +138,32 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "slider", id: "trajectoryLen", label: "Iterations", min: 60, max: 480, step: 20, sub: true, hint: "How many physics steps ahead the paths run" },
       { kind: "toggle", id: "smartStartPos", label: "Smart StartPos", hint: "Sets gamemode, speed, size and gravity for a StartPos from the portals before it" },
       { kind: "toggle", id: "startPosSwitcher", label: "StartPos Switcher", hint: "Q / E switch between a level's start positions" },
+      { kind: "toggle", id: "startPosResetCamera", label: "StartPos Reset Camera", hint: "Force-resets each StartPos's camera" },
       { kind: "toggle", id: "quickCheckpoints", label: "Quick Checkpoints", hint: "Practice auto-checkpoints every 100 steps instead of 500" },
+      { kind: "toggle", id: "checkpointLimit", label: "Checkpoint Limit Bypass", hint: "Bypasses the 50 checkpoint limit" },
+      { kind: "toggle", id: "clickBetweenFrames", label: "Click Between Frames", hint: "Inputs land on the exact 240 Hz physics step they were made on, whatever the frame rate" },
     ],
   },
   {
     title: "Cosmetic",
     entries: [
+      { kind: "toggle", id: "accuratePercent", label: "Accurate Percentage", hint: "Decimal places for the percentage" },
+      { kind: "slider", id: "percentDecimals", label: "Decimals", min: 0, max: 4, step: 1, sub: true, hint: "Number of decimals" },
       { kind: "toggle", id: "hideAttempts", label: "Hide Attempts", hint: "No 'Attempt N' text in the level" },
+      { kind: "toggle", id: "hidePauseButton", label: "Hide Pause Button", hint: "Hides the pause button" },
       { kind: "toggle", id: "hidePlayer", label: "Hide Player", hint: "Hides the player" },
+      { kind: "toggle", id: "noCameraZoom", label: "No Camera Zoom", hint: "Disables camera zoom triggers" },
+      { kind: "toggle", id: "noCircle", label: "No Circle Effect", hint: "Removes the circle effect from orbs, coins and portals" },
       { kind: "toggle", id: "noDeathEffect", label: "No Death Effect", hint: "No visual effects on death" },
+      { kind: "toggle", id: "noEndShake", label: "No End Shake", hint: "Removes camera shake from the level complete animation" },
+      { kind: "toggle", id: "noGhostTrail", label: "No Ghost Trail", hint: "Disables the ghost trail effect on players" },
       { kind: "toggle", id: "noMirror", label: "No Mirror", hint: "Disables the mirror portal effect" },
+      { kind: "toggle", id: "noNewBest", label: "No New Best Popup", hint: "Disables the new best popup" },
+      { kind: "toggle", id: "noParticles", label: "No Particles", hint: "Disables the particle system" },
       { kind: "toggle", id: "noPulse", label: "No Pulse", hint: "Disables pulsing on objects" },
       { kind: "toggle", id: "noShaders", label: "No Shaders", hint: "Disables in-level shaders" },
       { kind: "toggle", id: "noShake", label: "No Shake", hint: "The screen never shakes" },
+      { kind: "toggle", id: "totalAttempts", label: "Show Total Attempts", hint: "Shows total attempt count in-level instead of the session count" },
     ],
   },
   {
@@ -134,6 +171,12 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
     entries: [
       { kind: "toggle", id: "labels", label: "Show Status", hint: "Status text in a corner of the screen, in the game's own font" },
       { kind: "select", id: "labelCorner", label: "Position", options: ["Top-left", "Top-right", "Bottom-left", "Bottom-right"], sub: true, hint: "Where the status sits" },
+      { kind: "slider", id: "statusScale", label: "Scale (x)", min: 0.5, max: 2, step: 0.05, sub: true, hint: "The size of the status text" },
+      { kind: "slider", id: "statusOpacity", label: "Opacity (x)", min: 0.1, max: 1, step: 0.05, sub: true, hint: "How solid the status text is" },
+      { kind: "toggle", id: "hideStatus", label: "Hide Status", hint: "Hides the status without changing which fields are on" },
+      { kind: "toggle", id: "lblMessage", label: "Message", hint: "A line of your own text" },
+      { kind: "text", id: "message", label: "Message text", sub: true, hint: "The text the Message field shows" },
+      { kind: "toggle", id: "lblTestmode", label: "Testmode", hint: "Says so when the level was started from a StartPos" },
       { kind: "toggle", id: "lblCheat", label: "Cheat Indicator", hint: "Green while the attempt is legit, red once a cheat was used" },
       { kind: "toggle", id: "lblFps", label: "FPS Counter", hint: "Frames drawn per second" },
       { kind: "toggle", id: "lblCps", label: "CPS Counter", hint: "Clicks in the last second, and the most so far" },
@@ -149,6 +192,8 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "lblVelocity", label: "Velocity", hint: "The icon's vertical velocity" },
       { kind: "toggle", id: "lblMode", label: "Gamemode", hint: "The current gamemode, size, gravity and speed" },
       { kind: "toggle", id: "lblSession", label: "Session Time", hint: "How long this level has been open" },
+      { kind: "toggle", id: "lblDead", label: "Dead", hint: "Says so while the player is dead" },
+      { kind: "toggle", id: "lblReplay", label: "Replay State", hint: "Recording or Playing, while the replay bot is" },
     ],
   },
   {
@@ -183,6 +228,7 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "button", action: "restart", label: "Restart Level", hint: "Restarts the current level" },
       { kind: "button", action: "togglePractice", label: "Practice Mode", hint: "Toggles practice mode in the current level" },
       { kind: "button", action: "killPlayer", label: "Kill Player", hint: "Die right now" },
+      { kind: "button", action: "instantComplete", label: "Instant Complete", hint: "Teleports the player to the end of the level (nothing is saved)" },
       { kind: "button", action: "screenshot", label: "Screenshot", hint: "Takes a screenshot, without the menu" },
     ],
   },
@@ -226,12 +272,12 @@ let layout: GigaHackLayout | undefined;
 
 /** read stored settings over the defaults; unknown or mistyped values are dropped */
 export function parseGigaHack(text: string | null): GigaHackSettings {
-  const out = { ...GIGAHACK_DEFAULTS } as Record<string, boolean | number>;
+  const out = { ...GIGAHACK_DEFAULTS } as Record<string, boolean | number | string>;
   if (!text) return out as GigaHackSettings;
   try {
     const raw = JSON.parse(text) as Record<string, unknown>;
     for (const k of Object.keys(out)) {
-      if (typeof raw[k] === typeof out[k] && (typeof raw[k] !== "number" || Number.isFinite(raw[k]))) out[k] = raw[k] as boolean | number;
+      if (typeof raw[k] === typeof out[k] && (typeof raw[k] !== "number" || Number.isFinite(raw[k]))) out[k] = raw[k] as boolean | number | string;
     }
   } catch { /* a damaged blob reads as the defaults */ }
   return out as GigaHackSettings;
@@ -322,4 +368,27 @@ export class Macro {
     return out;
   }
   get done(): boolean { return this.at >= this.events.length; }
+}
+
+/**
+ * Click Between Frames, "Click on Steps" form: inputs wait here with the time
+ * they were made at, and each physics step takes the ones made before its end.
+ * A press ends a step's share, so a release made inside the same step is seen
+ * by the next one and the press is never lost.
+ */
+export class StepInputQueue {
+  private q: { t: number; down: boolean }[] = [];
+  get length(): number { return this.q.length; }
+  push(t: number, down: boolean) { this.q.push({ t, down }); }
+  clear() { this.q.length = 0; }
+  /** the inputs for the step that ends at `stepEnd`, in order */
+  take(stepEnd: number): boolean[] {
+    const out: boolean[] = [];
+    while (this.q.length && this.q[0].t < stepEnd) {
+      const ev = this.q.shift()!;
+      out.push(ev.down);
+      if (ev.down) break;
+    }
+    return out;
+  }
 }

@@ -6,7 +6,7 @@ import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, slopeSurfaceY, PLAYER_INNER_HALF } from "../game/collision.ts";
-import { cheating, gameSpeed, gigaHack, Macro } from "../gd/gigahack.ts";
+import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
 import { setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
   advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, STEP,
@@ -106,6 +106,8 @@ import { ASSET, BASE } from "../assetBase.ts";
 /** how long the cube stays dead before the level restarts */
 const RESPAWN_DELAY = 0.8;
 /** Giga-Hack Instant Respawn skips the wait */
+/** Giga-Hack No Camera Zoom: zoom triggers are ignored */
+const ghZoom = (zoom: number | undefined) => gigaHack().noCameraZoom ? 1 : zoom ?? 1;
 const respawnDelay = () => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds : RESPAWN_DELAY;
 /** practice mode's on-screen checkpoint buttons, in design units from the screen's centre (see the HUD block) */
 const CHECKPOINT_BTN_Y = -120.6;
@@ -168,7 +170,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   /** the level was opened on a StartPos: test mode, so nothing is saved */
   const testMode = !!startPos;
   /** the start as the sim is given it: Giga-Hack's Smart StartPos blanks its stored settings */
-  const simStart = () => startPos && gigaHack().smartStartPos ? smartStart(startPos) : startPos;
+  const simStart = () => {
+    if (!startPos) return undefined;
+    const sp = gigaHack().smartStartPos ? smartStart(startPos) : startPos;
+    return gigaHack().startPosResetCamera ? { ...sp, settings: { ...sp.settings, resetCamera: true } } : sp;
+  };
   const sim: SimState = createSim(startX0, startSpeed0, scene.level, simStart());
   const world = new CollisionWorld(
     scene.level, (id) => scene.frameSize(id),
@@ -463,7 +469,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   /** the free camera's padding and the zoom, once a portal has set the padding */
   const freeCam = () => player.freeMode && player.camPadding !== undefined
-    ? { padding: player.camPadding, zoom: sim.triggers?.rt.zoom ?? 1 } : null;
+    ? { padding: player.camPadding, zoom: ghZoom(sim.triggers?.rt.zoom) } : null;
   /**
    * A live Camera Static owns the view's y. The game keeps one camera state: a
    * static overwrites it, the follow resumes from wherever the view is, and an
@@ -704,6 +710,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     resetSim(sim, startX, startSpeed, simStart());
     cheated = cheating(gigaHack());
     frameBack.length = 0;
+    inputQueue.clear();
     debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
     if (macroMode === "record") macro.rewind(0);
     else { macro.seek(0); if (macroMode === "play") holding = false; }
@@ -968,7 +975,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         duration: ORB_WAVE_DURATION, fadeIn: true, outline: false, lineWidth: 4 },
         x: e.x, y: e.y, t: 0, color, alpha: 1 });
     }
-    ghostTrail.update(dt, !!sim.triggers?.rt.ghost && !sim.dead && !sim.ended && !endSeq,
+    ghostTrail.update(dt, !!sim.triggers?.rt.ghost && !gigaHack().noGhostTrail && !sim.dead && !sim.ended && !endSeq,
       [ghostPose[0], sim.dual && !sim.dual.dead ? ghostPose[1] : null]);
   };
   const drainEffects = (dt: number) => advancePresentation(dt, sim.effects.splice(0));
@@ -1039,18 +1046,44 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     audio.ensure();
     if (!musicStarted) startMusic();
     if (macroMode === "play") return;
+    if (cbfActive()) { inputQueue.push(inputTime(), true); return; }
+    applyPress();
+    releaseAfterStep = false;
+    pressUnseen = true;
+  };
+  /** the button going down, as the simulation takes it */
+  const applyPress = () => {
     if (gigaHack().jumpHack) {
       // Jump Hack: the press is taken as if the icon stood on the ground
       sim.player.onGround = true;
       if (sim.dual) sim.dual.player.onGround = true;
     }
     holding = true;
-    releaseAfterStep = false;
-    pressUnseen = true;
     pressSim();
+  };
+  /**
+   * Giga-Hack Click Between Frames, in its "Click on Steps" form: an input is
+   * stamped with the time it was made and lands on the 240 Hz physics step that
+   * covers that moment, instead of on the first step of the next drawn frame.
+   * At 60 fps a frame is four steps, so presses that would all have been
+   * rounded to the same step keep their real spacing. The physics is untouched
+   * (no step is split), so replays and checkpoints behave as before.
+   */
+  const inputQueue = new StepInputQueue();
+  const cbfActive = () => gigaHack().clickBetweenFrames && !manual && !gigaHack().frameStepper && !sim.dead && !paused;
+  const inputTime = () => (globalThis.event as Event | undefined)?.timeStamp ?? performance.now();
+  /** the wall-clock time the next physics step ends at */
+  let stepClock = 0;
+  /** hand the step about to run the inputs made before its end */
+  const drainInputs = (stepWall: number) => {
+    stepClock += stepWall;
+    for (const down of inputQueue.take(stepClock)) {
+      if (down) applyPress(); else holding = false;
+    }
   };
   const release = () => {
     if (macroMode === "play") return;
+    if (cbfActive() || inputQueue.length) { inputQueue.push(inputTime(), false); return; }
     if (pressUnseen && !paused) { releaseAfterStep = true; return; }
     holding = false;
   };
@@ -1295,6 +1328,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
   /** one emitter's particles, with its plist's texture and blend */
   const drawEmitter = (e: CCEmitter) => {
+    if (gigaHack().noParticles) return;
     const t = e.cfg.texture === "circle.png" ? fxTex.circle : fxTex.square;
     const blend = e.cfg.additive ? "additive" : "normal";
     e.forEach((q) => {
@@ -1392,8 +1426,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const statusLines = (): { text: string; r: number; g: number; b: number }[] => {
     const gh = gigaHack();
     const lines: { text: string; r: number; g: number; b: number }[] = [];
-    if (!gh.labels) return lines;
+    if (!gh.labels || gh.hideStatus) return lines;
     const add = (text: string, r = 1, g = 1, b = 1) => lines.push({ text, r, g, b });
+    if (gh.lblMessage && gh.message) add(gh.message);
+    if (gh.lblTestmode && testMode) add("Testmode", 1, 0.6, 0.2);
     if (gh.lblCheat) { if (cheated) add("Cheating", 1, 0.25, 0.25); else add("Legit", 0.3, 1, 0.4); }
     if (gh.lblFps) add(`FPS: ${Math.round(info.fps)}`);
     if (gh.lblCps) {
@@ -1425,7 +1461,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       add(`Session: ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
     }
     if (gh.speedhack && gh.speed !== 1) add(`Speed: ${gh.speed.toFixed(2)}x`);
-    if (macroMode !== "off") add(macroMode === "record" ? "Recording" : "Playing", 1, 0.8, 0.3);
+    if (gh.lblDead && sim.dead) add("Dead", 1, 0.25, 0.25);
+    if (gh.lblReplay && macroMode !== "off") add(macroMode === "record" ? "Recording" : "Playing", 1, 0.8, 0.3);
     return lines;
   };
 
@@ -1439,6 +1476,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     try { localStorage.setItem(MACRO_KEY, JSON.stringify(macro.events)); } catch { /* storage off */ }
   };
   let wantScreenshot = false;
+  // Noclip Tint's wash, over the canvas
+  const tint = document.createElement("div");
+  tint.style.cssText = "position:fixed;inset:0;z-index:9;background:#f00;opacity:0;pointer-events:none";
+  document.body.appendChild(tint);
+  let tintSeen = 0;
   setGigaHackActionHandler((action) => {
     if (action === "replayRecord") {
       if (macroMode === "record") { macroMode = "off"; storeMacro(); }
@@ -1477,6 +1519,16 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         } catch (err) { console.warn("Giga-Hack: could not import the recording", err); }
       });
       input.click();
+    } else if (action === "instantComplete") {
+      // put the player on the level's end and let one step see it; a cheat, so nothing is saved
+      if (!sim.dead && !sim.ended) {
+        cheated = true;
+        const noclip = debugFlags.noclip;
+        debugFlags.noclip = true;
+        sim.player.x = Math.max(sim.player.x, sim.levelLength - 250);
+        stepGame();
+        debugFlags.noclip = noclip;
+      }
     } else if (action === "killPlayer") { if (!sim.dead && !sim.ended) sim.dead = true; }
     else if (action === "togglePractice") { bankProgress(); best = 0; practice = !practice; reset(); }
     else if (action === "screenshot") wantScreenshot = true;
@@ -1492,6 +1544,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const gh = gigaHack();
     debugFlags.noclip = params.get("noclip") === "1" || gh.noclip;
     checkpoints.quick = gh.quickCheckpoints;
+    checkpoints.unlimited = gh.checkpointLimit;
+    // Noclip Tint: a red wash that fades, set off by each skipped death
+    if (gh.noclipTint && debugFlags.noclip && debugFlags.noclipSteps !== tintSeen) tint.style.opacity = "0.28";
+    else if (tint.style.opacity !== "0") tint.style.opacity = String(Math.max(0, Number(tint.style.opacity) - frame * 1.6));
+    tintSeen = debugFlags.noclipSteps;
     if (cheating(gh)) cheated = true;
     const speedMul = gameSpeed(gh);
     audio.setMusicRate(gh.speedhackAudio ? speedMul : 1);
@@ -1534,7 +1591,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         else reset();
       }
     } else {
+      // the steps of this frame cover the wall-clock time since the last one
+      stepClock = now - wallFrame * 1000;
+      const stepWall = STEP * 1000 / speedMul;
       acc = advanceFixedSteps(acc, frame, () => {
+        if (inputQueue.length) drainInputs(stepWall); else stepClock += stepWall;
         stepGame();
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }
@@ -1572,7 +1633,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
 
 
       // `showCompleteEffect`'s `shakeCamera(1.755, 3, 0)`, held like a trigger's
-      if (endSeq?.shaking()) shake.add(COMPLETE_SHAKE_STRENGTH);
+      if (endSeq?.shaking() && !gh.noEndShake) shake.add(COMPLETE_SHAKE_STRENGTH);
       // a shake trigger (1520) in flight drives the same camera shake as a death
       const rtShake = sim.triggers?.rt.shake;
       if (rtShake && rtShake.remaining > 0 && rtShake.strength > 0) {
@@ -1590,7 +1651,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if ((scoredBase && !safeMode()) && shouldShowNewBest({
         percent: percentNow(), savedBest: save.levelStats(levelNum).normal, practice,
       })) {
-        newBest = { t: 0, percent: deathPercent(percentNow()) };
+        if (!gh.noNewBest) newBest = { t: 0, percent: deathPercent(percentNow()) };
       }
       if (macroMode === "play") { macroMode = "off"; holding = false; }
       // `playDeathEffect`, death effect 1: the sprite, the particles, two waves
@@ -1692,7 +1753,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // offset's flag (`[0x2a8]`/`[0x2b0]`) is set: a zoomed-out view leads by
     // 75 / zoom world units. APPROXIMATION (FIDELITY A-list): the off-axis
     // follow in turned play is still the port's own.
-    const leadZoom = sim.triggers?.rt?.zoom ?? 1;
+    const leadZoom = ghZoom(sim.triggers?.rt?.zoom);
     // a Gameplay Offset trigger (2901) replaces the 75 on either axis and can
     // switch the division by zoom off
     const gOff = sim.triggers?.rt?.gameplayOffset;
@@ -1785,7 +1846,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // centre, so it covers view / zoom world units; the camera logic above and
     // the HUD below stay in unzoomed units, as the game's do.
     const rtc = sim.triggers?.rt;
-    const zoom = rtc?.zoom ?? 1;
+    const zoom = ghZoom(rtc?.zoom);
     // Camera offset (1916) moves the view in world units; camera rotate (2015)
     // turns the screen about its centre, so a turned view must draw the
     // bounding box of the rotated rectangle
@@ -2380,6 +2441,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
     for (const o of oneShots.live) if (!o.screen) drawEmitter(o.e);
     for (const w of waves) {
+      if (gigaHack().noCircle && "kind" in w && w.kind) continue;
       const st = circleWaveAt(w.spec, w.t);
       if (st) {
         drawWave(renderer, endTex, w.x, w.y, st.radius, w.spec.lineWidth, w.spec.outline,
@@ -2560,7 +2622,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // in practice the counter shows as it does by default (`updateAttempts`,
     // win 0x3b9d0f-0x3b9db7)
     if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts && !gigaHack().hideAttempts) {
-      font.draw(renderer, `Attempt ${attempts}`, attemptLabel.x, attemptLabel.y,
+      font.draw(renderer, `Attempt ${gigaHack().totalAttempts && scoredBase ? save.levelStats(levelNum).attempts : attempts}`, attemptLabel.x, attemptLabel.y,
         0.32, 1, 1, 1, 0.85, 0);
     }
 
@@ -2615,9 +2677,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const hudSettings: HudSettings = {
         showProgressBar: st.showProgressBar,
         showPercentage: st.showPercentage,
-        showPauseButton: st.showPauseButton,
+        showPauseButton: st.showPauseButton && !gigaHack().hidePauseButton,
         pauseButtonOnLeft: st.pauseButtonOnLeft,
-        percentageDecimals: st.percentageDecimals,
+        percentageDecimals: gigaHack().accuratePercent ? gigaHack().percentDecimals : st.percentageDecimals,
       };
       const geometry = hudGeometry(viewW, viewH,
         hudTex.groove.texW * HD, hudTex.groove.texH * HD, hudSettings);
@@ -2677,12 +2739,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         const corner = gigaHack().labelCorner;
         const right = corner === 1 || corner === 3, bottom = corner >= 2;
         const skip = corner === 0 && st.showInfoLabel ? 3 : 0;
+        const k = gigaHack().statusScale, gap = 12.3 * k;
         lines.forEach((l, i) => {
           const y = bottom
-            ? camCentreY - viewH / 2 + 9.1 + (lines.length - 1 - i) * 12.3
-            : camCentreY + viewH / 2 - 9.1 - (i + skip) * 12.3;
+            ? camCentreY - viewH / 2 + 9.1 * k + (lines.length - 1 - i) * gap
+            : camCentreY + viewH / 2 - 9.1 * k - i * gap - skip * 12.3;
           font.draw(renderer, l.text, right ? camX + viewW / 2 - 3.4 : camX - viewW / 2 + 3.4, y,
-            0.15, l.r, l.g, l.b, 0.75, right ? 1 : -1);
+            0.15 * k, l.r, l.g, l.b, gigaHack().statusOpacity, right ? 1 : -1);
         });
       }
       // Practice mode's two on-screen buttons, place and remove a checkpoint

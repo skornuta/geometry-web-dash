@@ -8,7 +8,7 @@ import { CollisionWorld } from "../src/game/collision.ts";
 import { applySmartStart, chosenStartPos, createSim, debugFlags, resetSim, simPress, simStep, smartStart, STEP } from "../src/game/sim.ts";
 import { SPEEDS } from "../src/gd/physics.ts";
 import { buildTriggers, movableGroups } from "../src/gd/triggers.ts";
-import { cheating, gameSpeed, GIGAHACK_DEFAULTS, GIGAHACK_WINDOWS, Macro, parseGigaHack, parseGigaHackLayout } from "../src/gd/gigahack.ts";
+import { cheating, gameSpeed, GIGAHACK_DEFAULTS, GIGAHACK_WINDOWS, Macro, parseGigaHack, parseGigaHackLayout, StepInputQueue } from "../src/gd/gigahack.ts";
 
 async function start(body: string, smart: boolean) {
   const level = await parseLevelString(`kS38,|;${body}1,1,2,9000,3,-1000;`);
@@ -63,7 +63,7 @@ test("the menu's settings default sensibly, survive bad storage, and every entry
     assert.ok(e.id in GIGAHACK_DEFAULTS, e.id);
     assert.ok(!ids.has(e.id), `${e.id} is listed once`);
     ids.add(e.id);
-    assert.equal(typeof GIGAHACK_DEFAULTS[e.id], e.kind === "toggle" ? "boolean" : "number", e.id);
+    assert.equal(typeof GIGAHACK_DEFAULTS[e.id], e.kind === "toggle" ? "boolean" : e.kind === "text" ? "string" : "number", e.id);
   }
   assert.equal(ids.size, Object.keys(GIGAHACK_DEFAULTS).length, "every setting has a menu entry");
   assert.deepEqual(parseGigaHackLayout('{"binds":{"noclip":"KeyN","nope":"KeyX"},"pos":{"Level":{"x":5,"y":6}}}'),
@@ -125,4 +125,22 @@ test("a recorded run plays back to the same place", async () => {
   // recording again from a checkpoint cuts the tail off
   macro.rewind(macro.events[2].step);
   assert.equal(macro.events.length, 2);
+});
+
+test("Click Between Frames: an input lands on the step that covers its time", () => {
+  // a 60 fps frame from t=0 to 16.67 ms is four steps ending at 4.17, 8.33, 12.5, 16.67
+  const q = new StepInputQueue();
+  q.push(5, true);     // inside step 2
+  q.push(6, false);    // released inside step 2 as well
+  q.push(13, true);    // inside step 4
+  const ends = [1, 2, 3, 4].map((i) => i * (1000 / 240));
+  assert.deepEqual(q.take(ends[0]), [], "nothing was pressed during step 1");
+  assert.deepEqual(q.take(ends[1]), [true], "the press lands on step 2; its release waits");
+  assert.deepEqual(q.take(ends[2]), [false], "the release is seen by step 3");
+  assert.deepEqual(q.take(ends[3]), [true]);
+  assert.equal(q.length, 0);
+  // an input stamped after the frame's last step stays for the next frame
+  q.push(20, true);
+  assert.deepEqual(q.take(ends[3]), []);
+  assert.deepEqual(q.take(20.9), [true]);
 });

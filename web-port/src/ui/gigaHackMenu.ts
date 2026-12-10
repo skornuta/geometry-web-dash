@@ -11,7 +11,8 @@ import {
   type GigaHackEntry, type GigaHackId,
 } from "../gd/gigahack.ts";
 
-const WIDTH = 176, GAP = 6, ROW = 22;
+const WIDTH = 190, GAP = 4, ROW = 22;
+const TEXT = "#cfcfcf";
 let root: HTMLDivElement | undefined;
 let actionHandler: ((action: string) => void) | undefined;
 /** the hack waiting for a key to be bound to it */
@@ -36,7 +37,7 @@ function baseRow(e: { hint: string; label: string }, sub: boolean): HTMLDivEleme
   row.dataset.label = e.label.toLowerCase();
   css(row, `position:relative;display:flex;align-items:center;height:${ROW}px;padding:0 6px 0 ${sub ? 16 : 9}px;`
     + "cursor:pointer;user-select:none;white-space:nowrap");
-  row.addEventListener("mouseenter", () => { row.style.background = "rgba(255,255,255,.08)"; });
+  row.addEventListener("mouseenter", () => { row.style.background = "rgba(255,255,255,.07)"; });
   row.addEventListener("mouseleave", () => { row.style.background = "none"; });
   return row;
 }
@@ -67,13 +68,17 @@ function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): 
   text.textContent = e.label;
   css(text, "flex:1;overflow:hidden;text-overflow:ellipsis");
   if (e.kind === "toggle") {
-    const bar = css(document.createElement("span"), "position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:0 2px 2px 0");
-    const key = css(document.createElement("span"), "font-size:9px;opacity:.75;padding:0 3px;margin-left:4px;border-radius:3px;border:1px solid rgba(255,255,255,.3)");
+    // the mark on the right edge: a bar, or a corner triangle when there are options behind it
+    const mark = document.createElement("span");
+    css(mark, options
+      ? "width:0;height:0;border-style:solid;border-width:0 0 9px 9px;border-color:transparent;margin:9px 0 0 2px;padding:0;cursor:pointer;flex:none"
+      : "width:3px;height:14px;flex:none;margin-left:4px");
+    const key = css(document.createElement("span"), "font-size:9px;opacity:.75;padding:1px 3px;margin-left:4px;border-radius:2px;border:1px solid rgba(255,255,255,.3)");
     repaint.push(() => {
       const on = gigaHack()[e.id] === true;
-      bar.style.background = on ? accent() : "transparent";
+      const c = on ? accent() : "#6a6a6a";
+      if (options) mark.style.borderBottomColor = c; else mark.style.background = c;
       text.style.color = on ? accent() : "";
-      text.style.opacity = on ? "1" : ".78";
       row.setAttribute("aria-pressed", String(on));
       const bound = gigaHackLayout().binds[e.id];
       key.textContent = binding === e.id ? "key?" : bound ? keyName(bound) : "";
@@ -86,21 +91,18 @@ function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): 
       binding = binding === e.id ? undefined : e.id;
       paintAll();
     });
-    row.append(bar, text, key);
+    row.append(text, key, mark);
     if (options) {
-      // the arrow unfolds this hack's options
-      const arrow = css(document.createElement("span"), "width:16px;text-align:center;opacity:.7;font-size:10px");
-      const show = () => {
-        const open = unfolded.has(e.id);
-        arrow.textContent = open ? "▾" : "▸";
-        options.style.display = open ? "block" : "none";
-      };
-      arrow.addEventListener("click", (ev) => {
+      // the corner triangle unfolds this hack's options; so does a right-hand click zone
+      const zone = css(document.createElement("span"), "position:absolute;right:0;top:0;bottom:0;width:22px;cursor:pointer");
+      zone.title = "Options";
+      const show = () => { options.style.display = unfolded.has(e.id) ? "block" : "none"; };
+      zone.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (!unfolded.delete(e.id)) unfolded.add(e.id);
         show();
       });
-      row.appendChild(arrow);
+      row.appendChild(zone);
       show();
     }
   } else if (e.kind === "slider") {
@@ -122,10 +124,20 @@ function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): 
     repaint.push(paint);
     input.addEventListener("input", () => { setGigaHack({ [e.id]: Number(input.value) }); paint(); applyTheme(); });
     row.append(text, value, input);
+  } else if (e.kind === "text") {
+    row.style.cursor = "default";
+    const input = css(document.createElement("input"),
+      "flex:1;min-width:0;background:#1d1d1d;color:inherit;border:1px solid rgba(255,255,255,.15);font:inherit;font-size:11px;padding:1px 4px;outline:none");
+    input.type = "text";
+    input.placeholder = e.label;
+    input.value = String(gigaHack()[e.id]);
+    input.addEventListener("input", () => setGigaHack({ [e.id]: input.value }));
+    for (const type of ["keydown", "keyup"]) input.addEventListener(type, (ev) => { if ((ev as KeyboardEvent).code !== "Tab") ev.stopPropagation(); });
+    row.append(input);
   } else {
     row.style.cursor = "default";
     const sel = css(document.createElement("select"),
-      "max-width:92px;background:#262626;color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:3px;font:inherit;font-size:11px;padding:0 2px");
+      "max-width:96px;background:#1d1d1d;color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:3px;font:inherit;font-size:11px;padding:0 2px");
     e.options.forEach((o, i) => {
       const opt = document.createElement("option");
       opt.value = String(i); opt.textContent = o;
@@ -141,7 +153,7 @@ function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): 
 function applyTheme() {
   if (!root) return;
   for (const w of root.querySelectorAll<HTMLElement>("[data-window]")) {
-    w.style.background = `rgba(24,24,24,${gigaHack().menuOpacity})`;
+    w.style.background = `rgba(43,43,43,${gigaHack().menuOpacity})`;
     (w.firstElementChild as HTMLElement).style.background = accent();
   }
 }
@@ -149,7 +161,7 @@ function applyTheme() {
 function build(): HTMLDivElement {
   repaint.length = 0;
   const el = css(document.createElement("div"), "position:fixed;inset:0;z-index:50;display:none;pointer-events:none;"
-    + "font:12px/1 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;color:#f1f1f1");
+    + `font:13px/1 Montserrat,Nunito,"Varela Round",ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:${TEXT}`);
 
   // the search box sits in a window of its own, first in the row
   const windows: { title: string; body: HTMLElement; win: HTMLElement }[] = [];
@@ -158,15 +170,16 @@ function build(): HTMLDivElement {
   for (const w of all) {
     const win = document.createElement("div");
     win.dataset.window = w.title;
-    css(win, `position:absolute;width:${WIDTH}px;border-radius:5px;overflow:hidden;pointer-events:auto;`
-      + "box-shadow:0 4px 16px rgba(0,0,0,.5)");
+    css(win, `position:absolute;width:${WIDTH}px;overflow:hidden;pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,.45)`);
     const saved = gigaHackLayout().pos[w.title];
     if (saved) { win.style.left = `${saved.x}px`; win.style.top = `${saved.y}px`; }
 
     const head = document.createElement("div");
-    head.textContent = w.title;
-    css(head, `height:${ROW + 2}px;line-height:${ROW + 2}px;text-align:center;font-weight:700;color:#141414;`
-      + "cursor:grab;user-select:none;letter-spacing:.02em");
+    const dash = css(document.createElement("span"), "position:absolute;left:8px;font-weight:700");
+    dash.textContent = "\u2013";
+    head.append(dash, w.title);
+    css(head, `position:relative;height:${ROW}px;line-height:${ROW}px;text-align:center;font-weight:700;font-size:14px;color:#fff;`
+      + "cursor:grab;user-select:none");
     const body = document.createElement("div");
     body.style.cssText = "max-height:calc(100vh - 60px);overflow-y:auto;scrollbar-width:thin;padding:2px 0 3px";
     body.style.display = gigaHackLayout().closed[w.title] ? "none" : "block";
@@ -200,8 +213,8 @@ function build(): HTMLDivElement {
     if (w.title === "Giga-Hack") {
       search.type = "search";
       search.placeholder = "Search";
-      css(search, "display:block;width:calc(100% - 12px);margin:5px 6px;padding:3px 6px;border-radius:3px;"
-        + "border:1px solid rgba(255,255,255,.18);background:#262626;color:inherit;font:inherit;outline:none;box-sizing:border-box");
+      css(search, "display:block;width:calc(100% - 8px);margin:3px 4px;padding:3px 6px;"
+        + "border:0;background:#1d1d1d;color:inherit;font:inherit;outline:none;box-sizing:border-box");
       const note = css(document.createElement("div"), "padding:2px 9px 6px;opacity:.5;font-size:10px;line-height:1.35;white-space:normal");
       note.textContent = "Tab opens the menu. Right-click a hack to bind a key. Click a title to fold its window.";
       body.append(search, note);
@@ -211,7 +224,7 @@ function build(): HTMLDivElement {
       // the entries marked `sub` after this one are its options
       let n = i + 1;
       while (n < w.entries.length && "sub" in w.entries[n] && (w.entries[n] as { sub?: boolean }).sub) n++;
-      const options = n > i + 1 ? css(document.createElement("div"), "background:rgba(255,255,255,.04)") : null;
+      const options = n > i + 1 ? css(document.createElement("div"), "background:#222;box-shadow:inset 2px 0 0 #555") : null;
       body.appendChild(entryRow(e, false, options));
       if (options) {
         for (let k = i + 1; k < n; k++) options.appendChild(entryRow(w.entries[k], true, null));

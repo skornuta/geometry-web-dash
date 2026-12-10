@@ -85,7 +85,9 @@ export function currentPercentInt(playerX: number, levelLength: number): number 
  * percentage that is never negative is the same floor `getCurrentPercentInt`
  * takes.
  */
-export function percentLabel(percent: number, decimals = false): string {
+export function percentLabel(percent: number, decimals: boolean | number = false): string {
+  // a number is a mod-menu override: that many decimal places
+  if (typeof decimals === "number") return `${percent.toFixed(decimals)}%`;
   if (decimals) return `${percent.toFixed(2)}%`;
   return `${Math.min(100, Math.max(0, Math.trunc(percent)))}%`;
 }
@@ -109,7 +111,7 @@ export interface HudSettings {
   /** game variable `"0015"`, which moves the pause button to the left edge */
   pauseButtonOnLeft: boolean;
   /** game variable `"0126"`, MoreOptionsLayer's "Percentage Decimals" */
-  percentageDecimals?: boolean;
+  percentageDecimals?: boolean | number;
 }
 
 export interface HudGeometry {
