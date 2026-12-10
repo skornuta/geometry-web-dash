@@ -357,6 +357,9 @@ export class LevelScene {
   private bgTex!: Tex;
   /** every background this level can switch to (Change BG, 3029), loaded up front */
   private bgTexes = new Map<number, Tex>();
+  /** the grounds and middle grounds Change Ground / Change MG (3030 / 3031) swap in */
+  private groundTexes = new Map<number, [Tex, Tex | null]>();
+  private mgTexes = new Map<number, [Tex, Tex | null]>();
   /** player 1's y, for effects centred on the player (area tint's special target −1) */
   playerY = 0;
   /** the middle ground's two layers (`fg_NN_001`, `fg_NN_2_001`), when the level has one (kA25) */
@@ -569,6 +572,27 @@ export class LevelScene {
       catch { /* missing art: keep the level's own */ }
     }));
     s.groundTex = groundTex;
+    // likewise the grounds (3030) and middle grounds (3031), as the triggers clamp them
+    const gSwaps = new Set(s.level.objects.filter((o) => o.id === 3030)
+      .map((o) => Math.max(1, Math.min(22, propInt(o.props, 533, 0)))));
+    const mSwaps = new Set(s.level.objects.filter((o) => o.id === 3031)
+      .map((o) => propInt(o.props, 533, 0)).filter((n) => n !== 0).map((n) => Math.max(1, Math.min(3, n))));
+    await Promise.all([
+      ...[...gSwaps].map(async (n) => {
+        try {
+          const a = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(n)}_001-hd.png`);
+          const b = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(n)}_2_001-hd.png`).catch(() => null);
+          s.groundTexes.set(n, [a, b]);
+        } catch { /* missing art: keep the level's own */ }
+      }),
+      ...[...mSwaps].map(async (n) => {
+        try {
+          const a = await loadLooseTexture(renderer, `${ASSET}fg_${pad2(n)}_001-hd.png`);
+          const b = await loadLooseTexture(renderer, `${ASSET}fg_${pad2(n)}_2_001-hd.png`).catch(() => null);
+          s.mgTexes.set(n, [a, b]);
+        } catch { /* no art */ }
+      }),
+    ]);
 
     s.bg = s.channelRgba(1000) ?? WHITE;
     s.ground = s.channelRgba(1001) ?? WHITE;
@@ -1203,8 +1227,11 @@ export class LevelScene {
    * phase follows the background's convention, not a decoded origin.
    */
   drawMiddleground(camX: number, camY: number, viewW: number, viewH: number, zoom: number) {
-    if (!this.mgTex) return;
-    const base = this.level.mgStyle === 1 ? 25 : this.level.mgStyle <= 3 ? 30 : 0;
+    const mgIdx = this.rt?.mgIndex ?? null;
+    const mgStyle = mgIdx ?? this.level.mgStyle;
+    const mgTex = mgIdx === null ? this.mgTex : mgIdx === 0 ? null : this.mgTexes.get(mgIdx) ?? this.mgTex;
+    if (!mgTex) return;
+    const base = mgStyle === 1 ? 25 : mgStyle <= 3 ? 30 : 0;
     const scale = 1.2 * (1 - 0.3 * (1 - Math.abs(zoom)));
     const off = this.rt?.mgOffsetY ?? 0;
     const bottom = camY - viewH / 2;
@@ -1214,7 +1241,7 @@ export class LevelScene {
     const y0 = bottom + screenY / zoom;
     const left = camX - viewW / 2, right = camX + viewW / 2;
     const r = this.renderer;
-    this.mgTex.forEach((tex, i) => {
+    mgTex.forEach((tex, i) => {
       if (!tex) return;
       const w = (tex.frame.w * HD * scale) / zoom, h = (tex.frame.h * HD * scale) / zoom;
       const originX = mgShift ? camX - mgShift.x : camX * (1 - 0.3);
@@ -1986,17 +2013,19 @@ export class LevelScene {
    * `changeGameMode` / `updateDualGround` move the two ground layers to.
    */
   drawGround(camX: number, camY: number, viewW: number, viewH = VIEW_H, floor = 0, ceiling?: number) {
+    const gSwap = this.rt?.groundIndex != null ? this.groundTexes.get(this.rt.groundIndex) : undefined;
+    const groundTex = gSwap ? gSwap[0] : this.groundTex, ground2Tex = gSwap ? gSwap[1] : this.ground2Tex;
     const r = this.renderer;
-    const t = this.groundTex.frame.w * HD;
+    const t = groundTex.frame.w * HD;
     // `GJGroundLayer::loadGroundSprites` (m1 0x51508c): ground 1's tiles hang
     // from y −(128 − h) (init m1 0x514c94: 128 less the art's height), so art
     // shorter than 128 points is bottom-aligned 128 below the floor; ground 2
     // (`_2`, channel 1009) hangs from the floor itself, over ground 1. The port
     // drew every ground as a square tile, stretching grounds 8/9/12 (L20/19/21),
     // and never drew ground 2 (Dash's orange lava at 1 %, 2.2 playthrough).
-    const h1 = this.groundTex.frame.h * HD;
+    const h1 = groundTex.frame.h * HD;
     const drop1 = Math.max(0, 128 - h1);
-    const g2 = this.ground2Tex;
+    const g2 = ground2Tex;
     const g2c = g2 ? { ...this.liveRgba(1009, this.ground), blend: "normal" as BlendMode } : null;
     const left = camX - viewW / 2, right = camX + viewW / 2;
     const bottom = camY - viewH / 2, top = camY + viewH / 2;
@@ -2023,7 +2052,7 @@ export class LevelScene {
     if (floor > bottom - h1 - drop1) {
       for (let x = x0; x < right + t; x += t) {
         for (let y = floor - drop1; y > bottom - h1; y -= h1) {
-          r.draw(this.groundTex.tex, this.groundTex.texW, this.groundTex.texH, this.groundTex.frame,
+          r.draw(groundTex.tex, groundTex.texW, groundTex.texH, groundTex.frame,
             x + t / 2, y - h1 / 2, t, h1, 0, gc.r, gc.g, gc.b, gc.a, gc.blend);
         }
         if (g2 && g2c) {
@@ -2037,7 +2066,7 @@ export class LevelScene {
     if (ceiling !== undefined && ceiling < top + h1 + drop1) {
       for (let x = x0; x < right + t; x += t) {
         for (let y = ceiling + drop1; y < top + h1; y += h1) {
-          r.draw(this.groundTex.tex, this.groundTex.texW, this.groundTex.texH, this.groundTex.frame,
+          r.draw(groundTex.tex, groundTex.texW, groundTex.texH, groundTex.frame,
             x + t / 2, y + h1 / 2, t, h1, 0, gc.r, gc.g, gc.b, gc.a, gc.blend, false, true);
         }
         if (g2 && g2c) {

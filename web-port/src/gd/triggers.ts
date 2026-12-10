@@ -247,6 +247,8 @@ export interface AreaFx {
   /** centre: a group id, 0 (the origin), −1/−2 a player, −3..−11 a screen point */
   center: number;
   effectId: number;
+  /** the groups of the trigger that started it — how an Edit Area trigger without "use effect ID" finds it */
+  srcGroups: number[];
   length: number; lengthVar: number;
   offset: number; offsetVar: number; offsetY: number; offsetYVar: number;
   modFront: number; modBack: number; deadzone: number;
@@ -325,6 +327,21 @@ export function areaCentre(
   return { x: x + a.offset, y: y + (a.dir !== 0 ? a.offset : a.offsetY) };
 }
 
+/**
+ * The values an Edit Area trigger (3011–3015) can retarget, by level key, in
+ * the order `EnterEffectInstance::loadTransitions` (win 0x138940) goes
+ * through them. Area tint (265) and its HSV are left out: the port keeps
+ * area tints apart from these effects.
+ */
+const AREA_EDIT_KEYS = [
+  [222, "length"], [223, "lengthVar"], [220, "offset"], [221, "offsetVar"], [263, "modFront"], [264, "modBack"],
+  [282, "deadzone"], [218, "moveDist"], [219, "moveDistVar"], [231, "moveAngle"], [232, "moveAngleVar"],
+  [237, "moveX"], [238, "moveXVar"], [239, "moveY"], [240, "moveYVar"],
+  [233, "scaleX"], [234, "scaleXVar"], [235, "scaleY"], [236, "scaleYVar"], [270, "rot"], [271, "rotVar"],
+  [275, "toOpacity"], [286, "fromOpacity"], [252, "offsetY"], [253, "offsetYVar"], [288, "relativeFade"],
+] as const;
+type AreaEditField = (typeof AREA_EDIT_KEYS)[number][1];
+
 function parseAreaFx(t: Trigger, kind: AreaFx["kind"]): AreaFx | null {
   const p = t.props;
   const target = propInt(p, P.TARGET_GROUP_ID, 0);
@@ -335,7 +352,7 @@ function parseAreaFx(t: Trigger, kind: AreaFx["kind"]): AreaFx | null {
   const angleVar = propFloat(p, 232, 0);
   return {
     kind, src: t.index, target, center: special < 0 ? special : Math.max(0, propInt(p, P.SECONDARY_GROUP_ID, 0)),
-    effectId: propInt(p, 225, 0),
+    effectId: propInt(p, 225, 0), srcGroups: t.groups,
     length: propFloat(p, 222, 0), lengthVar: propFloat(p, 223, 0),
     offset: propFloat(p, 220, 0), offsetVar: propFloat(p, 221, 0),
     offsetY: propFloat(p, 252, 0), offsetYVar: propFloat(p, 253, 0),
@@ -422,6 +439,8 @@ type Tween = Eased & (
   }
   | { kind: "zoom"; group: number; from: number; to: number; t: number; dur: number }
   | { kind: "camOffX" | "camOffY" | "camRot" | "mgOff"; group: number; from: number; to: number; t: number; dur: number }
+  /** an Edit Area trigger easing one value of the running area effect started by trigger `fxSrc` */
+  | { kind: "areaEdit"; fxSrc: number; field: AreaEditField; group: number; from: number; to: number; t: number; dur: number }
   | { kind: "shader"; field: ShaderField; group: number; from: number; to: number; t: number; dur: number }
 );
 
@@ -703,6 +722,13 @@ export interface TriggerRuntime {
    */
   bgIndex: number | null;
   /**
+   * Change Ground (3030) / Change MG (3031), key 533
+   * (`ArtTriggerGameObject::triggerObject` win 0x4c23f0): the ground is kept
+   * within 1..22; a middle ground of 0 is taken away, else kept within 1..3.
+   */
+  groundIndex: number | null;
+  mgIndex: number | null;
+  /**
    * The middle ground's y offset (MG trigger 2999 → `updateMGOffsetY` m1
    * 0x121034: key 29 is the target, eased over key 10 with 30/85).
    */
@@ -908,7 +934,7 @@ const UNIMPLEMENTED = new Set([
 ]);
 
 const TRIGGER_IDS = new Set<number>([
-  1595, 1917, 1932, 2925, 3640, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
+  1595, 1917, 1932, 2925, 3640, 3030, 3031, 3011, 3012, 3013, 3014, 3015, 1818, 1819, 1931, 3618, 3022, 2909, 2912, 2915, 2917, 2924, 2066, 3641, 3609, 3606, 3612, 2901,
   ...Object.keys(LEGACY_COLOR_TARGET).map(Number),
   32, 33,
   899, 901, 1006, 1007, 1049, 1268, 1346, 1347, 1814, 1912, 2068, 3607, 3619, 3614, 3615, 3617, 1520, 1612, 1613,
@@ -1240,7 +1266,7 @@ export function positionedGroups(triggers: Trigger[]): Set<number> {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1278,6 +1304,8 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.bgEffectOff = false;
   rt.controlsOff = [false, false];
   rt.bgIndex = null;
+  rt.groundIndex = null;
+  rt.mgIndex = null;
   rt.mgOffsetY = 0;
   rt.camEdges = [0, 0, 0, 0];
   rt.particleSpawns = [];
@@ -1359,6 +1387,8 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.bgEffectOff = snap.bgEffectOff;
   rt.controlsOff = [...snap.controlsOff];
   rt.bgIndex = snap.bgIndex;
+  rt.groundIndex = snap.groundIndex;
+  rt.mgIndex = snap.mgIndex;
   rt.mgOffsetY = snap.mgOffsetY;
   rt.camEdges = [...snap.camEdges];
   rt.particleSpawns = [];
@@ -1410,7 +1440,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -2479,6 +2509,34 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       rt.areaFx.push(a);
       return;
     }
+    case 3011: case 3012: case 3013: case 3014: case 3015: {
+      // **Edit Area** (`triggerAreaEffect` win 0x227287): with "use effect
+      // ID" (key 355) it takes the running effects whose effect id (225) is
+      // key 51 — the first of each kind when the id is positive — and
+      // otherwise the ones started by the area triggers in group 51. Every
+      // value the edit trigger sets (not -99) eases there over key 10, with
+      // the easing in keys 242/243.
+      const target = propInt(t.props, P.TARGET_GROUP_ID, 0);
+      let hit: AreaFx[];
+      if (propBool(t.props, 355)) {
+        const all = rt.areaFx.filter((e) => e.effectId === target);
+        hit = target > 0 ? all.filter((e, i) => all.findIndex((o) => o.kind === e.kind) === i) : all;
+      } else hit = rt.areaFx.filter((e) => e.srcGroups.includes(target));
+      for (const e of hit) {
+        for (const [key, field] of AREA_EDIT_KEYS) {
+          if (!t.props.has(key)) continue;
+          const to = propFloat(t.props, key, -99);
+          if (to === -99) continue;
+          rt.tweens = rt.tweens.filter((w) => !(w.kind === "areaEdit" && w.fxSrc === e.src && w.field === field));
+          if (dur <= 0) { rt.areaFx = rt.areaFx.map((o) => (o.src === e.src ? { ...o, [field]: to } : o)); continue; }
+          rt.tweens.push({
+            kind: "areaEdit", fxSrc: e.src, field, group: -1, from: e[field], to, t: 0, dur,
+            ease: propInt(t.props, 242, 0), rate: propFloat(t.props, 243, 2),
+          });
+        }
+      }
+      return;
+    }
     case 3024: { // area stop: ends the effects carrying this effect id (key 225)
       const id = propInt(t.props, P.TARGET_GROUP_ID, 0);
       rt.areaFx = rt.areaFx.filter((e) => e.effectId !== id);
@@ -2514,6 +2572,8 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       else rt.tweens.push({ kind: "mgOff", group: -1, from: rt.mgOffsetY, to, t: 0, dur, ...ease });
       return;
     }
+    case 3030: rt.groundIndex = Math.max(1, Math.min(22, propInt(t.props, 533, 0))); return;
+    case 3031: { const mg = propInt(t.props, 533, 0); rt.mgIndex = mg === 0 ? 0 : Math.max(1, Math.min(3, mg)); return; }
     case 3029: { // change BG
       const bg = propInt(t.props, 533, 0);
       if (bg > 0) rt.bgIndex = bg;
@@ -3097,6 +3157,10 @@ export function updateTriggers(
       rt.zoom = w.from + (w.to - w.from) * k;
     } else if (w.kind === "shader") {
       rt.shader[w.field] = w.from + (w.to - w.from) * k;
+    } else if (w.kind === "areaEdit") {
+      // (a new object each time: snapshots share the old ones)
+      const v = w.from + (w.to - w.from) * k, src = w.fxSrc, field = w.field;
+      rt.areaFx = rt.areaFx.map((o) => (o.src === src ? { ...o, [field]: v } : o));
     } else if (w.kind === "mgOff") {
       rt.mgOffsetY = w.from + (w.to - w.from) * k;
     } else if (w.kind === "camOffX") {

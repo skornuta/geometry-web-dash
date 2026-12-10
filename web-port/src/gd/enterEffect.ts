@@ -61,6 +61,8 @@ export interface CustomEnter {
   length: number; offset: number;
   easing: number; rate: number;
   tintCh: number; tint: number;
+  /** key 225, what a Stop Enter Effect trigger (3023) picks one effect by */
+  effectId: number;
 }
 
 /**
@@ -101,6 +103,12 @@ export interface EnterTrigger {
   /** key 217: 0 both sides, 1 the enter (right) side only, 2 the exit (left) only */
   sides: number;
   custom?: CustomEnter;
+  /**
+   * A Stop Enter Effect trigger (3023, `stopCustomEnterEffect` win 0x20e760):
+   * effect id 0 drops the channel's whole custom list, any other id the first
+   * effect carrying it; an emptied list puts the channel back on the default.
+   */
+  stop?: number;
 }
 
 /** the enter-effect triggers of a level, in x order */
@@ -108,16 +116,20 @@ export function enterTriggers(
   objects: readonly { id: number; x: number; props?: ReadonlyMap<number, string> }[],
 ): EnterTrigger[] {
   return objects
-    .filter((o) => ENTER_CODE_BY_ID.has(o.id) || (o.id >= 3017 && o.id <= 3021))
+    .filter((o) => ENTER_CODE_BY_ID.has(o.id) || (o.id >= 3017 && o.id <= 3021) || o.id === 3023)
     .map((o) => {
       const n = (k: number, d = 0) => { const v = parseFloat(o.props?.get(k) ?? ""); return Number.isFinite(v) ? v : d; };
       const custom = o.id >= 3017 && o.id <= 3021;
+      if (o.id === 3023) {
+        const ch = n(344) | 0;
+        return { x: o.x, code: DEFAULT_ENTER_CODE, channel: ch > 100 || ch < 0 ? 0 : ch, sides: n(217) | 0, stop: n(225) | 0 };
+      }
       return {
         x: o.x, code: custom ? CUSTOM_ENTER_CODE : ENTER_CODE_BY_ID.get(o.id)!, channel: n(344) | 0,
         sides: custom ? n(217) | 0 : 0,
         custom: custom ? {
           id: o.id, length: Math.max(1, n(222)), offset: n(220),
-          easing: n(242) | 0, rate: n(243, 2), tintCh: n(260) | 0, tint: n(265),
+          easing: n(242) | 0, rate: n(243, 2), tintCh: n(260) | 0, tint: n(265), effectId: n(225) | 0,
         } : undefined,
       };
     })
@@ -140,7 +152,15 @@ export function activeEnterEffects(
     if (t.channel !== channel) continue;
     if (t.sides === 1 && !enterSide) continue;
     if (t.sides === 2 && enterSide) continue;
-    if (t.custom) {
+    if (t.stop !== undefined) {
+      if (!customs.length) continue;
+      if (t.stop === 0) customs = [];
+      else {
+        const i = customs.findIndex((c) => c.effectId === t.stop);
+        if (i >= 0) customs = customs.filter((_, j) => j !== i);
+      }
+      if (!customs.length) code = DEFAULT_ENTER_CODE;
+    } else if (t.custom) {
       if (code !== CUSTOM_ENTER_CODE) customs = [];
       code = CUSTOM_ENTER_CODE;
       customs = [...customs.filter((c) => c.id !== t.custom!.id), t.custom];
@@ -154,7 +174,7 @@ export function activeEnterCode(triggers: readonly EnterTrigger[], playerX: numb
   let code = DEFAULT_ENTER_CODE;
   for (const t of triggers) {
     if (t.x > playerX) break;
-    if (t.channel === channel) code = t.code;
+    if (t.channel === channel && t.stop === undefined) code = t.code;
   }
   return code;
 }
