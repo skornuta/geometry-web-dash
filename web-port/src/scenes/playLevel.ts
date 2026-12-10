@@ -459,6 +459,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
   /** World-space label: placed once at the start of each attempt. */
   let attemptLabel: { x: number; y: number } | undefined;
+  /** the label is being placed for a checkpoint respawn, not a restart from the start */
+  let practiceRespawn = false;
   let retryLabel = false;
   /** visual-only angles: lerped ship tilt, accumulated ball roll (deg CW) */
   /**
@@ -691,6 +693,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     restartMusic();
     camY = CAM_MIN_Y;
     attemptLabel = undefined;
+    practiceRespawn = false;
     retryLabel = true;
     for (const a of iconAnim) { a.tilt = 0; a.roll = 0; }
   };
@@ -705,6 +708,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     bankJumps();
     const cp = checkpoints.restore(sim);
     if (!cp) { reset(); return; }
+    // every reset is an attempt, a checkpoint respawn included: `resetLevel`
+    // loads the checkpoint (win 0x3b94b1) and then calls `updateAttempts`
+    // unconditionally (0x3b97f1 -> 0x3b9bad)
+    attempts++;
+    attemptLabel = undefined;
+    retryLabel = true;
+    practiceRespawn = true;
     deadFor = 0;
     completed = false;
     endSeq = null;
@@ -914,6 +924,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const pressSim = () => { simPress(sim, world); drainEffects(0); };
   const stepGame = (camera = true) => {
     simStep(sim, world, STEP, holding, warnDual);
+    // practice checkpoints are counted and dropped per physics step (see checkpoints.ts)
+    if (practice && !sim.ended) checkpoints.step(sim, camY);
     drainEffects(STEP);
     if (camera) stepCameraY();
     if (!sim.ended) runSteps++;
@@ -1092,9 +1104,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       return;
     }
     // Z places a checkpoint and X removes the last one — the original's Steam
-    // keys, and the defaults here. Both are practice-only and do nothing while dead.
+    // keys, and the defaults here. Both are practice-only. A dead player cannot
+    // place one (`markCheckpoint`, win 0x3b7580) but can still delete
+    // (`removeCheckpoint`, 0x3b7f00, has no such test).
     if (action === "placeCheckpoint" || action === "removeCheckpoint") {
-      if (!practice || sim.dead) return;
+      if (!practice) return;
       e.preventDefault();
       if (e.repeat) return;
       if (action === "placeCheckpoint") {
@@ -1284,8 +1298,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
 
     bankJumps();
-    // practice checkpoints drop as you go, once per frame (see checkpoints.ts)
-    if (practice && !paused && !sim.ended) checkpoints.update(sim, camY);
 
     // Gameplay particles/actions advance inside stepGame/drainEffects. Only
     // death/end remnants and screen-space effects use wall time here.
@@ -1482,7 +1494,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // centre +85 Y; updateAttempts (0xabb14) adds +50 X on retries.
       // It is a child of the world layer (0x9cbe0), not a fixed HUD element.
       attemptLabel = {
-        x: cameraLeftFor(startX, viewW) + viewW / 2 + (retryLabel ? 50 : 0),
+        // (centred on the camera as it is now: a practice respawn puts the
+        // label by its checkpoint — win 0x3b9ca1-0x3b9cfc, view centre + (50, 85))
+        x: (practiceRespawn ? camLeft : cameraLeftFor(startX, viewW)) + viewW / 2 + (retryLabel ? 50 : 0),
         y: targetBottom + viewH / 2 + 85,
       };
     }
@@ -2286,9 +2300,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       box(player.x, player.y, ih, ih, 1, 0.3, 1);
     }
 
-    // `Hide Attempts` (game variable 0135) hides the counter in normal mode;
-    // practice mode has its own variable (0134), which the port does not expose
-    if (font && !practice && !paused && !completed && !save.settings().hideAttempts) {
+    // `Hide Attempts` (game variable 0135) hides the counter; practice mode has
+    // a second variable of its own (0134), which the port does not expose, so
+    // in practice the counter shows as it does by default (`updateAttempts`,
+    // win 0x3b9d0f-0x3b9db7)
+    if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts) {
       font.draw(renderer, `Attempt ${attempts}`, attemptLabel.x, attemptLabel.y,
         0.32, 1, 1, 1, 0.85, 0);
     }
@@ -2415,7 +2431,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           { id: "placeCheckpoint", frame: place, x: CHECKPOINT_PLACE_X, label: "Z", labelDx: -8,
             action: () => { if (!save.settings().disableCheckpoints && !sim.dead) checkpoints.place(sim, camY, true); } },
           { id: "removeCheckpoint", frame: remove, x: CHECKPOINT_REMOVE_X, label: "X", labelDx: -6,
-            action: () => { if (!sim.dead) checkpoints.remove(); } },
+            action: () => { checkpoints.remove(); } },
         ];
         for (const b of buttons) {
           drawUiSprite(renderer, b.frame, camX + b.x, camCentreY + row);

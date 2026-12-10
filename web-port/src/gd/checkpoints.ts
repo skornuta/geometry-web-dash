@@ -1,41 +1,41 @@
 /**
- * M6 practice mode — the green-diamond checkpoint stack.
+ * Practice mode — the green-diamond checkpoint stack, from GD 2.2081 (win).
  *
- * **Sourcing note, in this file's own terms.** Unlike the physics, this is *not*
- * read out of the binary: the two Ghidra decompiles carry only `PlayerObject`'s
- * physics functions, and neither `createCheckpoint` nor the practice-mode
- * placement logic is in them. What is implemented here is the behaviour the
- * game documents and exhibits:
- *
- * - A checkpoint is a **green gem**; dying respawns at the **last** one placed.
- * - **Manual**: `Z` places a checkpoint, `X` removes the most recent one — the
- *   original's Steam keybinds.
- * - **Auto-checkpoints are on by default** and can be turned off from the pause
- *   menu.
- * - Placement differs by gamemode. For **cube, ball, robot and spider** a
- *   checkpoint drops when the player *lands on a safe surface* after some travel.
- *   For **ship, UFO and wave** — modes with no landing to key off — one drops a
- *   set distance *behind* the icon.
- *
- * The two distances (`GROUND_SPACING`, `AIR_SPACING`/`AIR_TRAIL`) are **tuned,
- * not sourced.** They are the one part of this file that is a judgement call,
- * and they are isolated here so they are cheap to correct later.
+ * - **Manual** (`PlayLayer::markCheckpoint`, 0x3b7570): refused only while
+ *   player 1 is dead; anywhere else, in the air included.
+ * - **Delete** (`PlayLayer::removeCheckpoint`, 0x3b7f00): removes the newest
+ *   one whenever there is one — it has no "dead" test.
+ * - **At most 50** (`storeCheckpoint`, 0x3b74d7-0x3b7559): storing a 51st
+ *   drops the oldest.
+ * - **Auto-checkpoints** (game variable 0027; `PlayerObject::tryPlaceCheckpoint`,
+ *   0x3a32d0, called from the layer's step at 0x238ae1-0x238b5a, player 1 only).
+ *   Time is counted in physics steps (`[0x3e8]`, +1 a step, 0x239d14); the gap
+ *   is 500 steps, or 100 with Quick Checkpoints (variable 0068, `[0x5fd]`).
+ *   - cube, ball, robot, spider: on a landing (`hitGround` raises `[0x979]`,
+ *     0x39c624), if there is no checkpoint yet or the newest is more than the
+ *     gap old (0x3a3402-0x3a348c), one is placed right there.
+ *   - ship, UFO, wave, swing: every 20th step (0x238b3a-0x238b5a). With nothing
+ *     pending, and no checkpoint or the newest older than the gap, the state is
+ *     captured but **held back** (`[0x890]`, 0x3a3776); it is stored only once
+ *     it is itself older than the gap (0x3a37ce-0x3a37fd) — a spot the player
+ *     has already flown on from for two seconds. Dying or changing gamemode
+ *     throws the pending one away (`removePendingCheckpoint`, 0x3a3250).
  *
  * A checkpoint stores a **whole `SimState` snapshot**, not a position: restoring
  * only x/y would resume into a world whose colour triggers had already fired and
- * whose breakable blocks were already smashed, which plays differently from the
- * first run through the section.
+ * whose breakable blocks were already smashed.
  */
 
 import { cloneSim, restoreSim, type SimState } from "../game/sim.ts";
 import type { Gamemode } from "./gamemodes.ts";
 
-/** TUNED: minimum travel between two automatic ground checkpoints, in units */
-const GROUND_SPACING = 420;
-/** TUNED: how often an automatic checkpoint drops in a flying mode */
-const AIR_SPACING = 360;
-/** TUNED: how far behind the icon a flying-mode checkpoint is placed */
-const AIR_TRAIL = 150;
+/** steps between automatic checkpoints (win 0x3a3476), and with Quick Checkpoints (0x3a347b) */
+export const AUTO_GAP = 500;
+export const AUTO_GAP_QUICK = 100;
+/** a flying mode asks every 20th step (win 0x238b48) */
+const FLY_EVERY = 20;
+/** `storeCheckpoint` keeps 50 (win 0x3b74dd) */
+export const MAX_CHECKPOINTS = 50;
 
 /** modes that land on surfaces, and so key their checkpoints off a landing */
 const GROUND_MODES: ReadonlySet<Gamemode> = new Set<Gamemode>([
@@ -52,23 +52,26 @@ export interface Checkpoint {
   camY: number;
   /** true if the player placed this one by hand (Z) */
   manual: boolean;
+  /** the step it was made on */
+  tick: number;
 }
 
 export class CheckpointStack {
   readonly list: Checkpoint[] = [];
-  /** auto-placement, matching the original's default-on pause-menu toggle */
+  /** Auto-Checkpoints (game variable 0027) */
   auto = true;
-  /** x of the last automatic placement, so spacing is measured from it */
-  private lastAutoX = -Infinity;
+  /** Quick Checkpoints (game variable 0068): a gap of 100 steps instead of 500 */
+  quick = false;
+  /** physics steps counted by `step`; a checkpoint remembers the one it was made on */
+  private tick = 0;
   /** was the player on the ground at the end of last step? */
   private wasGround = false;
-  /**
-   * Has `update` seen a frame yet? The first one only seeds `wasGround`.
-   * Without this a cube standing on the ground at the level start reads as a
-   * *landing* on frame one and drops a checkpoint at x=0 — which is exactly
-   * where a full restart already puts you, so it is pure noise.
-   */
+  /** the first step only seeds `wasGround`: standing at the start is not a landing */
   private primed = false;
+  /** a flying mode's captured-but-not-yet-stored checkpoint */
+  private pending: Checkpoint | undefined;
+  private flyCount = 0;
+  private lastMode: Gamemode | undefined;
 
   get last(): Checkpoint | undefined {
     return this.list[this.list.length - 1];
@@ -80,63 +83,65 @@ export class CheckpointStack {
 
   clear() {
     this.list.length = 0;
-    this.lastAutoX = -Infinity;
+    this.tick = 0;
     this.wasGround = false;
     this.primed = false;
+    this.pending = undefined;
+    this.flyCount = 0;
+    this.lastMode = undefined;
   }
 
-  /** place one at the player's current position (the `Z` key, and auto-placement) */
-  place(sim: SimState, camY: number, manual = false, x?: number, y?: number): Checkpoint {
-    const cp: Checkpoint = {
-      snap: cloneSim(sim),
-      x: x ?? sim.player.x,
-      y: y ?? sim.player.y,
-      camY,
-      manual,
-    };
+  private make(sim: SimState, camY: number, manual: boolean): Checkpoint {
+    return { snap: cloneSim(sim), x: sim.player.x, y: sim.player.y, camY, manual, tick: this.tick };
+  }
+
+  private store(cp: Checkpoint) {
     this.list.push(cp);
+    if (this.list.length > MAX_CHECKPOINTS) this.list.shift();
+  }
+
+  /** place one at the player's current position (the `Z` key); nothing while dead */
+  place(sim: SimState, camY: number, manual = false): Checkpoint | undefined {
+    if (sim.dead) return undefined;
+    const cp = this.make(sim, camY, manual);
+    this.store(cp);
     return cp;
   }
 
-  /** remove the most recent checkpoint (the `X` key) */
+  /** remove the most recent checkpoint (the `X` key) — alive or dead */
   remove(): boolean {
     if (!this.list.length) return false;
     this.list.pop();
-    // so auto-placement does not immediately re-drop one where it was deleted
-    this.lastAutoX = this.list.length ? this.list[this.list.length - 1].x : -Infinity;
     return true;
   }
 
+  /** has the newest checkpoint (or `cp`) aged past the gap? true when there is none */
+  private aged(cp: Checkpoint | undefined): boolean {
+    return !cp || this.tick - cp.tick > (this.quick ? AUTO_GAP_QUICK : AUTO_GAP);
+  }
+
   /**
-   * Called once per rendered frame while alive in practice mode. Drops an
-   * automatic checkpoint when the current gamemode's rule is met.
-   *
-   * Deliberately driven per *frame* rather than per physics step: placement is a
-   * cosmetic convenience, and snapshotting at 240 Hz would clone the world
-   * hundreds of times a second for no benefit.
+   * Called after every physics step in practice mode: counts the step and
+   * drops an automatic checkpoint when the gamemode's rule is met.
    */
-  update(sim: SimState, camY: number) {
+  step(sim: SimState, camY: number) {
     const p = sim.player;
+    this.tick++;
+    if (sim.dead || p.mode !== this.lastMode) this.pending = undefined;
+    this.lastMode = p.mode;
     if (!this.auto || sim.dead) {
       this.wasGround = p.onGround;
       return;
     }
     if (GROUND_MODES.has(p.mode)) {
-      // "connects to a safe surface after a series of movements": the landing
-      // edge is the signal, the spacing is the "series of movements" part.
-      // A player who was already standing there on the first frame has not
-      // landed — see `primed`.
       const landed = p.onGround && !this.wasGround && this.primed;
-      if (landed && p.x - this.lastAutoX >= GROUND_SPACING) {
-        this.lastAutoX = p.x;
-        this.place(sim, camY);
-      }
-    } else {
-      // flying modes never land, so they get one a fixed distance back — far
-      // enough that the respawn is not already inside whatever killed you
-      if (p.x - this.lastAutoX >= AIR_SPACING) {
-        this.lastAutoX = p.x;
-        this.place(sim, camY, false, Math.max(0, p.x - AIR_TRAIL), p.y);
+      if (landed && this.aged(this.last)) this.store(this.make(sim, camY, false));
+    } else if (++this.flyCount >= FLY_EVERY) {
+      this.flyCount = 0;
+      if (!this.pending && this.aged(this.last)) this.pending = this.make(sim, camY, false);
+      if (this.pending && this.aged(this.pending)) {
+        this.store(this.pending);
+        this.pending = undefined;
       }
     }
     this.wasGround = p.onGround;
@@ -154,9 +159,12 @@ export class CheckpointStack {
     const cp = this.last;
     if (!cp) return undefined;
     restoreSim(sim, cp.snap);
-    // measure spacing from here again, so the next auto-placement is not
-    // suppressed by how far the *pre-death* run had got
-    this.lastAutoX = cp.x;
+    // the step counter is part of what a checkpoint restores (`[0x3e8]`), so
+    // the gap is measured from the checkpoint again
+    this.tick = cp.tick;
+    this.pending = undefined;
+    this.flyCount = 0;
+    this.lastMode = sim.player.mode;
     this.wasGround = sim.player.onGround;
     return cp;
   }

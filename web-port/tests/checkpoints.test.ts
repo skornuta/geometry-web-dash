@@ -99,47 +99,79 @@ test("x removes the most recent checkpoint only", () => {
   assert.equal(cps.remove(), false, "removing from an empty stack is a no-op");
 });
 
-test("a ground mode gets an automatic checkpoint on landing, not mid-air", () => {
+// Auto-checkpoints, from GD 2.2081 (win): `PlayerObject::tryPlaceCheckpoint` 0x3a32d0,
+// called from the layer's step at 0x238ae1-0x238b5a. The gap is 500 physics steps
+// (0x3a3476), 100 with Quick Checkpoints (0x3a347b).
+const steps = (cps: CheckpointStack, s: ReturnType<typeof simAt>, n: number) => { for (let i = 0; i < n; i++) cps.step(s, 0); };
+
+test("a ground mode gets an automatic checkpoint on a landing, then not again for 500 steps", () => {
   const cps = new CheckpointStack();
   const s = simAt(0, 15, "cube", true);
-  cps.update(s, 0);           // first frame, already grounded: no landing edge
+  steps(cps, s, 5);            // standing at the start is not a landing
   assert.equal(cps.length, 0);
 
-  // jump: leaves the ground, travels, comes back down far enough away
-  s.player.onGround = false;
-  s.player.x = 300;
-  cps.update(s, 0);
+  s.player.onGround = false; steps(cps, s, 30);
   assert.equal(cps.length, 0, "nothing is placed while airborne");
-
-  s.player.x = 600;
-  s.player.onGround = true;
-  cps.update(s, 0);
-  assert.equal(cps.length, 1, "landing far enough along places one");
+  s.player.x = 600; s.player.onGround = true; steps(cps, s, 1);
+  assert.equal(cps.length, 1, "the first landing places one, right there");
   assert.equal(cps.last?.x, 600);
 
-  // landing again immediately is too close to count as "a series of movements"
-  s.player.onGround = false;
-  cps.update(s, 0);
-  s.player.x = 700;
-  s.player.onGround = true;
-  cps.update(s, 0);
-  assert.equal(cps.length, 1, "a landing right after the last one is skipped");
+  // a landing 200 steps later is inside the gap
+  s.player.onGround = false; steps(cps, s, 199);
+  s.player.x = 900; s.player.onGround = true; steps(cps, s, 1);
+  assert.equal(cps.length, 1, "200 steps after the last one: skipped");
+
+  // one more than 500 steps after it is not
+  s.player.onGround = false; steps(cps, s, 300);
+  s.player.x = 1300; s.player.onGround = true; steps(cps, s, 1);
+  assert.equal(cps.length, 2, "501 steps after the last one: placed");
 });
 
-test("a flying mode gets checkpoints by distance, placed behind the icon", () => {
+test("Quick Checkpoints shortens the gap to 100 steps", () => {
+  const cps = new CheckpointStack();
+  cps.quick = true;
+  const s = simAt(0, 15, "cube", true);
+  steps(cps, s, 2);
+  s.player.onGround = false; steps(cps, s, 5); s.player.onGround = true; steps(cps, s, 1);
+  s.player.onGround = false; steps(cps, s, 100); s.player.x = 500; s.player.onGround = true; steps(cps, s, 1);
+  assert.equal(cps.length, 2);
+});
+
+test("a flying mode stores the spot it was at 500 steps ago, and only if it survived that long", () => {
   const cps = new CheckpointStack();
   const s = simAt(0, 200, "ship", false);
-  cps.update(s, 0);
-  assert.equal(cps.length, 1, "the first frame places one immediately");
+  steps(cps, s, 20);           // the 20th step captures the state, but holds it back
+  assert.equal(cps.length, 0, "nothing is stored yet");
+  s.player.x = 2000;
+  steps(cps, s, 500);
+  assert.equal(cps.length, 0, "exactly the gap is not yet past it");
+  steps(cps, s, 20);
+  assert.equal(cps.length, 1, "stored once it is older than the gap");
+  assert.equal(cps.last?.x, 0, "at the position captured back then, not where the ship is now");
 
-  s.player.x = 100;
-  cps.update(s, 0);
-  assert.equal(cps.length, 1, "not yet far enough for the next");
+  // a death throws the held-back one away
+  const d = new CheckpointStack();
+  const t = simAt(0, 200, "ship", false);
+  steps(d, t, 20);
+  t.dead = true; steps(d, t, 1); t.dead = false;
+  steps(d, t, 480);
+  assert.equal(d.length, 0, "the capture from before the death is never stored");
+});
 
-  s.player.x = 1000;
-  cps.update(s, 0);
-  assert.equal(cps.length, 2);
-  assert.ok(cps.last!.x < 1000, "a flying checkpoint sits behind the player");
+test("a checkpoint cannot be placed while dead, but can always be deleted; 50 at most", () => {
+  // `markCheckpoint` 0x3b7580 (dead -> nothing), `removeCheckpoint` 0x3b7f00 (no such
+  // test), `storeCheckpoint` 0x3b74dd (a 51st drops the oldest)
+  const cps = new CheckpointStack();
+  const s = simAt(100, 15, "cube", true);
+  cps.place(s, 0, true);
+  s.dead = true;
+  assert.equal(cps.place(s, 0, true), undefined);
+  assert.equal(cps.length, 1);
+  assert.equal(cps.remove(), true, "deleting works while dead");
+  s.dead = false;
+  for (let i = 0; i < 55; i++) { s.player.x = i; cps.place(s, 0, true); }
+  assert.equal(cps.length, 50);
+  assert.equal(cps.list[0].x, 5, "the oldest five were dropped");
 });
 
 test("turning auto off stops automatic placement but keeps manual placement", () => {
@@ -147,7 +179,7 @@ test("turning auto off stops automatic placement but keeps manual placement", ()
   cps.auto = false;
   const s = simAt(0, 200, "ship", false);
   s.player.x = 5000;
-  cps.update(s, 0);
+  cps.step(s, 0);
   assert.equal(cps.length, 0);
 
   cps.place(s, 0, true);
@@ -157,13 +189,14 @@ test("turning auto off stops automatic placement but keeps manual placement", ()
 
 test("clear drops every checkpoint and re-arms auto placement", () => {
   const cps = new CheckpointStack();
-  const s = simAt(0, 200, "ship", false);
-  cps.update(s, 0);
+  const s = simAt(0, 15, "cube", true);
+  const land = () => { cps.step(s, 0); s.player.onGround = false; cps.step(s, 0); s.player.onGround = true; cps.step(s, 0); };
+  land();
   assert.equal(cps.length, 1);
   cps.clear();
   assert.equal(cps.length, 0);
-  cps.update(s, 0);
-  assert.equal(cps.length, 1, "spacing is measured afresh after a clear");
+  land();
+  assert.equal(cps.length, 1, "the gap is measured afresh after a clear");
 });
 
 test("restoreSim is the exact inverse of cloneSim for the sets it carries", () => {
