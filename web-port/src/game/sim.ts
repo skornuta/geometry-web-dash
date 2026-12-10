@@ -913,7 +913,11 @@ function fireTouchedOrb(
   // velocity, and +560..596 skips the flag that consumes the press — so an
   // ordinary orb in the same press still fires. Only one custom ring per press
   // (`[0x93c]`, cleared by `pushButton`).
-  if (it.id === 1594) {
+  // The **Toggle Block** (3643) is the same object type with nothing drawn:
+  // `GameObject::customSetup` gives it type 36 too (win 0x191c66), so it takes
+  // this branch (`ringJump` 0x398e57-0x398f41: key 504 spawns group 51, else
+  // `toggleGroupTriggered` by key 56).
+  if (it.id === 1594 || it.id === 3643) {
     if (!player.usedCustomRing) {
       player.usedCustomRing = true;
       s.usedOrbs.add(it.index);

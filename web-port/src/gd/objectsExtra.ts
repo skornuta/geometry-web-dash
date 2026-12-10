@@ -3013,3 +3013,10 @@ for (const [id, frame] of [[3610, "edit_eDamageSquare_001.png"], [3611, "edit_eD
   HITBOXES.set(id, { w: 30, h: 30 });
 }
 HITBOX_RADII.set(3611, 15);
+// the Toggle Block (3643): a type-36 ring with its 30x30 content box (win 0x191c66),
+// nothing drawn in play
+OBJECT_DEFS.set(3643, {
+  frame: "edit_ePlayerTouchBtn_001.png", sheet: "game", type: 36, kind: "orb", color: "none", primaryCh: -1, secondaryCh: -1, zLayer: 5, zOrder: 10,
+});
+(INVISIBLE_GAMEPLAY_BLOCKS as Set<number>).add(3643);
+HITBOXES.set(3643, { w: 30, h: 30 });

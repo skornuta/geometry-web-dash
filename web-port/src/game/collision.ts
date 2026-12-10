@@ -243,6 +243,8 @@ export class CollisionWorld {
       if (!def) continue;
       const ikind: InteractiveKind | undefined =
         COLLECTIBLE_IDS.has(o.id) ? "collect"
+          // the Toggle Block is a `CustomRing` (type 36) with no art in play
+          : o.id === 3643 ? "orb"
           : SPECIAL_BLOCKS.has(o.id) ? "special"
             : INTERACTIVE_KINDS[def.kind];
       const kind: ColliderKind | null =
