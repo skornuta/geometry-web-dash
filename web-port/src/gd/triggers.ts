@@ -2493,15 +2493,21 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // its value across attempts (491), or unmarked; 493 also zeroes it.
       const all = propBool(t.props, 492), keep = propBool(t.props, 491), zero = propBool(t.props, 493);
       const id = propInt(t.props, 80, 0);
-      if (propBool(t.props, 494)) {
-        const ids = all ? (keep ? [...rt.timers.keys()] : [...rt.persistTimers]) : [id];
-        if (all && !keep) rt.persistTimers.clear();
-        else for (const i of ids) keep ? rt.persistTimers.add(i) : rt.persistTimers.delete(i);
-        if (zero) for (const i of all ? rt.persistTimers : [id]) { const tm = rt.timers.get(i); if (tm) tm.t = 0; }
+      // "All" acts on the persistent set itself (0x234a80 / 0x234c10): reset
+      // zeroes the ids already in it, then without persistent the set is
+      // emptied; with persistent nothing is added
+      const timer = propBool(t.props, 494);
+      const set = timer ? rt.persistTimers : rt.persistItems;
+      const clear = (i: number) => {
+        if (!timer) setItemCount(rt, i, 0);
+        else { const tm = rt.timers.get(i); if (tm) tm.t = 0; }
+      };
+      if (all) {
+        if (zero) for (const i of [...set]) clear(i);
+        if (!keep) set.clear();
       } else {
-        if (zero) for (const i of all ? [...rt.items.keys()] : [id]) setItemCount(rt, i, 0);
-        if (all) { if (!keep) rt.persistItems.clear(); }
-        else if (keep) rt.persistItems.add(id); else rt.persistItems.delete(id);
+        if (keep) set.add(id); else set.delete(id);
+        if (zero) clear(id);
       }
       return;
     }
