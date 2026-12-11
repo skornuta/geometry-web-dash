@@ -1129,7 +1129,7 @@ export function parseGroups(o: LevelObject): number[] {
  * (310 000 objects) never finished loading.
  */
 const groupIndexes = new WeakMap<Level, Map<number, LevelObject[]>>();
-function groupIndex(level: Level): Map<number, LevelObject[]> {
+export function groupIndex(level: Level): Map<number, LevelObject[]> {
   let idx = groupIndexes.get(level);
   if (idx) return idx;
   idx = new Map();

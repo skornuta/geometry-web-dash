@@ -461,7 +461,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * player in the middle of the view (not read from the binary — the follow
    * rule takes over on the first frame).
    */
-  const startCamY = () => startPos ? Math.max(CAM_MIN_Y, startPos.y - VIEW_H / 2) : CAM_MIN_Y;
+  // with no StartPos the player can still start in the air (a level's spawn group, kA36):
+  // the camera starts on it the same way. APPROXIMATION, as for a StartPos.
+  const startCamY = () => Math.max(CAM_MIN_Y, (startPos ? startPos.y : player.y) - VIEW_H / 2);
   let camY = startCamY();
   /** sideways play: the camera centre along the player's ground axis (see `travel`) */
   let offC: number | null = null;

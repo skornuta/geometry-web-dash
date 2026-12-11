@@ -37,7 +37,7 @@ import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
   pairKey, pairA, pairB, collectPickup, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
-  handleBlockCollision, activateCustomRing, groupAnchor, gameEvent,
+  handleBlockCollision, activateCustomRing, groupAnchor, gameEvent, groupIndex,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
 import type { Level } from "../gd/level.ts";
@@ -540,7 +540,27 @@ function applySettings(s: SimState, st: Settings, fromStartPos: boolean) {
 
 function applyStartSettings(s: SimState) {
   const level = s.triggers?.level;
-  if (level) applySettings(s, startSettings(level), false);
+  if (!level) return;
+  const settings = startSettings(level);
+  applySettings(s, settings, false);
+  // Spawn Group (kA36, LevelSettingsObject +0x1c4). `GJBaseGameLayer::resetPlayer`
+  // (win 0x2120b0): with no start position, a group above 0 puts the player on
+  // `tryGetObject(group)` (win 0x224590): the group's parent (key 274), else a
+  // member. The x goes back to 0 unless the level is platformer (+0x155).
+  // APPROXIMATION: with no parent the game picks a random member; this takes the first.
+  const group = headerInt(level, "kA36");
+  if (group > 0) {
+    const members = groupIndex(level).get(group);
+    const obj = members?.find((o) => (o.props.get(274) ?? "").split(".").includes(String(group))) ?? members?.[0];
+    if (obj) {
+      s.player.y = obj.y;
+      if (settings.platformer) s.player.x = obj.x;
+    }
+  }
+}
+function headerInt(level: Level, key: string): number {
+  const m = new RegExp(`(?:^|,)${key},(-?\\d+)(?:,|$)`).exec(level.rawHeader);
+  return m ? Number(m[1]) : 0;
 }
 
 const SPEED_PORTAL_SPEED: Record<number, number> = {
