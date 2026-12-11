@@ -11,6 +11,9 @@ if [ -z "$VITE_GD_PROXY" ] && [ -f .relay.env ]; then
 fi
 [ -n "$VITE_GD_PROXY" ] || echo "warning: no relay address (run scripts/deploy-relay.sh): online levels and accounts will not work on the site"
 GD_BASE=./ VITE_GD_PROXY="$VITE_GD_PROXY" npm run build
+# levels 9000+ are local test copies of online levels (the autopilot loads them
+# from public/assets/levels); they are never part of the site
+rm -f dist/assets/levels/9[0-9][0-9][0-9].txt
 # replace everything but the repo's own files
 find "$DEMO" -mindepth 1 -maxdepth 1 ! -name .git ! -name README.md ! -name .nojekyll ! -name CNAME -exec rm -rf {} +
 cp -R dist/. "$DEMO"/
