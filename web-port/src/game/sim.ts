@@ -2501,6 +2501,14 @@ export function timeWarpSteps(s: SimState): number {
   return Math.max(1, s.triggers?.rt.timeWarp ?? 1);
 }
 
+/** a level's End triggers (3600); walking every trigger each step was a cost on 50 000-trigger levels */
+const endTriggerCache = new WeakMap<Trigger[], Trigger[]>();
+function endTriggersOf(list: Trigger[]): Trigger[] {
+  let e = endTriggerCache.get(list);
+  if (!e) endTriggerCache.set(list, e = list.filter((t) => t.id === 3600));
+  return e;
+}
+
 export function simStep(
   s: SimState, world: CollisionWorld, dt: number, holding: boolean,
   onDual?: () => void,
@@ -2589,7 +2597,7 @@ export function simStep(
   // that is touch- or spawn-triggered, or whose group is off, does nothing
   // when merely walked past.
   const endPassed = s.triggers !== undefined && (s.triggers.rt.endHit
-    || (!s.player.sideways && s.triggers.list.some((t) => t.id === 3600 && t.channel === s.triggers!.rt.channel
+    || (!s.player.sideways && endTriggersOf(s.triggers.list).some((t) => t.channel === s.triggers!.rt.channel
       && !t.touch && !t.spawnTriggered && !t.groups.some((g) => !groupState(s.triggers!.rt, g).enabled)
       && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x))));
   if (!s.dead && (s.player.x >= endTriggerX(s.levelLength) || endPassed)) {

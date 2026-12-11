@@ -211,6 +211,76 @@ function placeInGroups(
   return { x: x + dx, y: y + dy, rot, face: (lockRot ? 0 : rot) + spin, sx, sy };
 }
 
+/**
+ * Trigger-moved entries that share one group list, sorted by placed x. They
+ * all shift by the same offset, so while none of their groups turns or scales,
+ * the ones near a box are one binary search away. `order` is each entry's
+ * place in the full dynamic list: results go back in that order, so the
+ * resolution sees exactly what a full scan would have given it.
+ */
+interface DynCluster<T> {
+  groups: number[];
+  items: T[];
+  order: Int32Array;
+  xs: Float64Array;
+  /** the widest half-width in the cluster */
+  hw: number;
+}
+
+function buildClusters<T extends { x: number; hw: number; groups?: number[] }>(list: T[], movable: Set<number>): DynCluster<T>[] {
+  // keyed by the groups that can move: the others never shift anything, and
+  // whether one is switched off is still tested per entry (`placeInGroups`)
+  const by = new Map<string, number[]>();
+  const keyGroups = new Map<string, number[]>();
+  list.forEach((c, i) => {
+    const gs = (c.groups ?? []).filter((g) => movable.has(g));
+    const k = gs.join(".");
+    if (!keyGroups.has(k)) keyGroups.set(k, gs);
+    let l = by.get(k);
+    if (!l) by.set(k, l = []);
+    l.push(i);
+  });
+  const out: DynCluster<T>[] = [];
+  for (const [k, idx] of by) {
+    idx.sort((a, b) => list[a].x - list[b].x || a - b);
+    let hw = 0;
+    for (const i of idx) hw = Math.max(hw, list[i].hw);
+    out.push({
+      groups: keyGroups.get(k)!, items: idx.map((i) => list[i]), order: Int32Array.from(idx),
+      xs: Float64Array.from(idx, (i) => list[i].x), hw,
+    });
+  }
+  return out;
+}
+
+/**
+ * The places in the dynamic list worth testing against `[box.x ± reach]`:
+ * every member of a cluster whose groups turn or scale, the x-window of the
+ * rest. Sorted, so callers walk them in list order.
+ */
+function dynCandidates<T>(clusters: DynCluster<T>[], x: number, reach: number, rt: TriggerRuntime | undefined, scratch: number[]): number[] {
+  scratch.length = 0;
+  for (const c of clusters) {
+    let dx = 0, whole = !rt;
+    if (rt) for (const g of c.groups) {
+      const s = groupState(rt, g);
+      dx += s.dx;
+      if (s.rot || s.spin || s.sx !== 1 || s.sy !== 1) whole = true;
+    }
+    let a = 0, b = c.xs.length;
+    if (!whole || !rt) {
+      const from = x - dx - reach - c.hw, to = x - dx + reach + c.hw;
+      let l = 0, h = c.xs.length;
+      while (l < h) { const m = (l + h) >> 1; if (c.xs[m] < from) l = m + 1; else h = m; }
+      a = l; h = c.xs.length;
+      while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
+      b = l;
+    }
+    for (let k = a; k < b; k++) scratch.push(c.order[k]);
+  }
+  return scratch.sort((p, q) => p - q);
+}
+
 export class CollisionWorld {
   private columns = new Map<number, Collider[]>();
   readonly colliders: Collider[] = [];
@@ -395,6 +465,10 @@ export class CollisionWorld {
    * collider currently near it. When `rt` is given, moved colliders are
    * returned at their *current* position and disabled groups are omitted.
    */
+  private dynClusters: DynCluster<Collider>[] | null = null;
+  private idynClusters: DynCluster<Interactive>[] | null = null;
+  private scratch: number[] = [];
+
   near(box: Box, rt?: TriggerRuntime): Collider[] {
     const from = Math.floor((box.x - box.hw) / COL);
     const to = Math.floor((box.x + box.hw) / COL);
@@ -403,7 +477,9 @@ export class CollisionWorld {
       const bucket = this.columns.get(i);
       if (bucket) for (const b of bucket) out.push(b);
     }
-    for (const c of this.dynamic) {
+    this.dynClusters ??= buildClusters(this.dynamic, this.movable);
+    for (const di of dynCandidates(this.dynClusters, box.x, box.hw + COL, rt, this.scratch)) {
+      const c = this.dynamic[di];
       const t = placeInGroups(c.x, c.y, c.groups, rt);
       if (!t) continue;
       if (Math.abs(t.x - box.x) > box.hw + c.hw + COL) continue;
@@ -442,7 +518,9 @@ export class CollisionWorld {
       const bucket = this.icolumns.get(i);
       if (bucket) for (const b of bucket) out.push(b);
     }
-    for (const it of this.idynamic) {
+    this.idynClusters ??= buildClusters(this.idynamic, this.movable);
+    for (const di of dynCandidates(this.idynClusters, box.x, box.hw + COL, rt, this.scratch)) {
+      const it = this.idynamic[di];
       const t = placeInGroups(it.x, it.y, it.groups!, rt);
       if (!t) continue;
       if (Math.abs(t.x - box.x) > box.hw + it.hw + COL) continue;

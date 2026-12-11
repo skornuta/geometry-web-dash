@@ -208,8 +208,8 @@ function buildKeyframeAnims(level: Level, t: LevelObject): KeyframeAnim[] {
   const byGroup = keyframesByGroup(level);
   const out: KeyframeAnim[] = [];
   const seen = new Set<number>();
-  for (const o of level.objects) {
-    if (o.id !== 3032 || !parseGroups(o).includes(animGroup)) continue;
+  for (const o of groupIndex(level).get(animGroup) ?? []) {
+    if (o.id !== 3032) continue;
     const kg = propInt(o.props, 373, 0);
     if (seen.has(kg)) continue;
     seen.add(kg);
@@ -1123,13 +1123,30 @@ export function parseGroups(o: LevelObject): number[] {
  * sentinels), not their mean. A rotate trigger names one of these as its centre
  * (key 71) and a move trigger in target mode names two.
  */
-function groupMembers(level: Level, group: number): GroupPoint[] {
-  const out: GroupPoint[] = [];
+/**
+ * Every group's objects, in file order, built once per level. Looking a group
+ * up by walking the whole level per trigger was triggers x objects: Orbit
+ * (310 000 objects) never finished loading.
+ */
+const groupIndexes = new WeakMap<Level, Map<number, LevelObject[]>>();
+function groupIndex(level: Level): Map<number, LevelObject[]> {
+  let idx = groupIndexes.get(level);
+  if (idx) return idx;
+  idx = new Map();
   for (const o of level.objects) {
-    const gs = parseGroups(o);
-    if (gs.includes(group)) out.push({ x: o.x, y: o.y, groups: gs });
+    for (const g of parseGroups(o)) {
+      let list = idx.get(g);
+      if (!list) idx.set(g, list = []);
+      // an object naming a group twice is still one member
+      if (list[list.length - 1] !== o) list.push(o);
+    }
   }
-  return out;
+  groupIndexes.set(level, idx);
+  return idx;
+}
+
+function groupMembers(level: Level, group: number): GroupPoint[] {
+  return (groupIndex(level).get(group) ?? []).map((o) => ({ x: o.x, y: o.y, groups: parseGroups(o) }));
 }
 
 /**
@@ -1348,7 +1365,7 @@ function chancePick(list: { group: number; n: number }[], at: number): number {
 
 function followLeader(level: Level, group: number): GroupPoint | undefined {
   if (!(group > 0)) return undefined;
-  const members = level.objects.filter((o) => parseGroups(o).includes(group));
+  const members = groupIndex(level).get(group) ?? [];
   const parent = members.find((o) => (o.props.get(274) ?? "").split(".").includes(String(group)));
   const o = parent ?? (members.length === 1 ? members[0] : undefined);
   return o && { x: o.x, y: o.y, groups: parseGroups(o) };
@@ -1377,9 +1394,8 @@ function advRefs(level: Level, o: LevelObject): Map<number, GroupPoint> | undefi
 function advMembers(level: Level, group: number): { g: number; pt: GroupPoint; rot: number }[] {
   const out: { g: number; pt: GroupPoint; rot: number }[] = [];
   if (!(group > 0)) return out;
-  for (const o of level.objects) {
+  for (const o of groupIndex(level).get(group) ?? []) {
     const groups = parseGroups(o);
-    if (!groups.includes(group)) continue;
     const g = groups.find((x) => x >= ADV_GROUP_BASE);
     if (g !== undefined) out.push({ g, pt: { x: o.x, y: o.y, groups }, rot: propFloat(o.props, 6, 0) });
   }
