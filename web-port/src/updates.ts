@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-11d",
+    date: "11 Dec 2026",
+    title: "Warped decorations, spider streak, Escape",
+    items: [
+      "Decorations bent with the editor's warp tool are drawn bent. They used to be drawn as plain rectangles, which covered levels like Skeletal Shenanigans in big black slabs.",
+      "The spider leaves its streak when it teleports, as in the game.",
+      "Pressing Escape on the pause menu leaves the level instead of resuming it.",
+    ],
+  },
+  {
     id: "2026-12-11c",
     date: "11 Dec 2026",
     title: "Wave hitbox and orb clicks",

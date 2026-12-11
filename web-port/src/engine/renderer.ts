@@ -428,6 +428,13 @@ export class Renderer {
     cx: number, cy: number, w: number, h: number, rot: number,
     r: number, g: number, b: number, a: number,
     blend: BlendMode = "normal", flipX = false, flipY = false,
+    /**
+     * The sprite's two axes when they are not one rotation: a skewed object
+     * (keys 131/132, see `levelScene`'s `axesOf`). Corner (X, Y) in the
+     * sprite's own frame lands at (cx + X·m0 + Y·m2, cy + X·m1 + Y·m3);
+     * `rot` is ignored when it is given.
+     */
+    mat?: readonly [number, number, number, number],
   ) {
     if (this.quadCount >= MAX_QUADS) this.flush();
     // the blend mode rides on the vertices (see FRAG), so only a texture
@@ -441,7 +448,10 @@ export class Renderer {
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
 
     // rot 0 is the common case; cos 0 = 1 and sin 0 = 0 exactly
-    const cos = rot === 0 ? 1 : Math.cos(rot), sin = rot === 0 ? 0 : Math.sin(rot);
+    // the x axis is (m0, m1), the y axis (m2, m3); a plain rotation is
+    // (cos, sin) and (−sin, cos)
+    const cos = mat ? mat[0] : rot === 0 ? 1 : Math.cos(rot), sin = mat ? mat[1] : rot === 0 ? 0 : Math.sin(rot);
+    const ycos = mat ? mat[3] : cos, ysin = mat ? -mat[2] : sin;
     const hw = w / 2, hh = h / 2;
     // UV rect (texture pixels -> 0..1)
     const u0 = frame.x / texW, v0 = frame.y / texH;
@@ -468,16 +478,16 @@ export class Renderer {
     }
     const aa = a + ab;
     // corners in the sprite's own frame: TL (-hw, hh), TR (hw, hh), BR (hw, -hh), BL (-hw, -hh)
-    d[o] = cx + -hw * cos - hh * sin; d[o + 1] = cy + -hw * sin + hh * cos;
+    d[o] = cx + -hw * cos - hh * ysin; d[o + 1] = cy + -hw * sin + hh * ycos;
     d[o + 2] = tlu; d[o + 3] = tlv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
     o += FLOATS_PER_VERTEX;
-    d[o] = cx + hw * cos - hh * sin; d[o + 1] = cy + hw * sin + hh * cos;
+    d[o] = cx + hw * cos - hh * ysin; d[o + 1] = cy + hw * sin + hh * ycos;
     d[o + 2] = tru; d[o + 3] = trv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
     o += FLOATS_PER_VERTEX;
-    d[o] = cx + hw * cos - -hh * sin; d[o + 1] = cy + hw * sin + -hh * cos;
+    d[o] = cx + hw * cos - -hh * ysin; d[o + 1] = cy + hw * sin + -hh * ycos;
     d[o + 2] = bru; d[o + 3] = brv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
     o += FLOATS_PER_VERTEX;
-    d[o] = cx + -hw * cos - -hh * sin; d[o + 1] = cy + -hw * sin + -hh * cos;
+    d[o] = cx + -hw * cos - -hh * ysin; d[o + 1] = cy + -hw * sin + -hh * ycos;
     d[o + 2] = blu; d[o + 3] = blv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
     this.quadCount++;
   }

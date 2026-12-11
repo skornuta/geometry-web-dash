@@ -224,7 +224,7 @@ export interface SimState {
 
 /** one thing the sim did that the scene may want to draw */
 export interface SimEffect {
-  kind: "orb" | "coin" | "collect" | "pad";
+  kind: "orb" | "coin" | "collect" | "pad" | "spiderDash";
   /** Player slot, including events raised synchronously by simPress. */
   player: 0 | 1;
   /** Index into level.objects (not the interactive index). */
@@ -236,6 +236,18 @@ export interface SimEffect {
   /** Resolved world coordinates at the event, including moving groups. */
   x: number;
   y: number;
+  /** `spiderDash`: where the teleport ended (x, y is where it started) */
+  x2?: number;
+  y2?: number;
+}
+
+/**
+ * A spider teleport, for the scene's `playSpiderDashEffect` (win 0x395170).
+ * `fromX`/`fromY` and the player's position are in its local frame.
+ */
+function pushSpiderDash(root: SimState, slot: 0 | 1, p: PlayerState, fromX: number, fromY: number) {
+  const a = toWorld(p, fromX, fromY), b = toWorld(p, p.x, p.y);
+  root.effects.push({ kind: "spiderDash", player: slot, obj: -1, id: 0, index: -1, x: a.x, y: a.y, x2: b.x, y2: b.y });
 }
 
 /**
@@ -887,7 +899,9 @@ export function simPress(s: SimState, world?: CollisionWorld, partner = false, r
     const p = s.player;
     const l = toLocal(p, p.x, p.y);
     p.x = l.x; p.y = l.y;
+    const fromY = p.y;
     spiderTeleport(p, viewFor(world, p), s.triggers?.rt);
+    pushSpiderDash(root, s === root ? 0 : 1, p, p.x, fromY);
     s.teleportedStep = true;
     const w = toWorld(p, p.x, p.y);
     p.x = w.x; p.y = w.y;
@@ -1183,7 +1197,9 @@ function fireTouchedOrb(
   // the surface along its gravity, as the spider's own jump does
   const wasFlipped = player.gravityFlipped;
   if (it.id === 3004 && world) {
+    const fromY = player.y;
     spiderOrbJump(player, world, s.triggers?.rt, it.props);
+    pushSpiderDash(root, slot, player, player.x, fromY);
     player.holdSpent = true;
   } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
   linkDualGravity(s, root, player, wasFlipped);
@@ -1533,7 +1549,9 @@ function stepCore(
   // Extending the same "rings take the press" rule to the spider takes L21 from
   // 58.7% to 100% and changes no other level's sweep result.
   if (holding && player.queuedHold && spiderCanTeleport(s)) {
+    const fromY = player.y;
     spiderTeleport(player, world, s.triggers?.rt);
+    pushSpiderDash(root, s === root ? 0 : 1, player, player.x, fromY);
     if (s.triggers) gameEvent(s.triggers.rt, 18, 0, s === root ? 1 : 2);
     s.teleportedStep = true;
     player.queuedHold = false;

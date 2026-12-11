@@ -63,6 +63,30 @@ const BG_PARALLAX = 0.1;
 const DEG = Math.PI / 180;
 
 /**
+ * An object's **rotation X and Y** (keys 131 and 132, 2.2's warp tool), as
+ * cocos2d-x 2.2's `CCNode::nodeToParentTransform` composes them: the x axis
+ * is turned by rotation **Y** and the y axis by rotation **X**
+ * (`(cy·sX, sy·sX, −sx·sY, cx·sY)` with `cx = cos(−rotX)`, `cy = cos(−rotY)`).
+ * Equal angles are an ordinary rotation (key 6). Returns the two axis angles
+ * CCW in radians, or null when the object is not skewed.
+ */
+function axesOf(props: Map<number, string>): { ax: number; ay: number } | null {
+  if (!props.has(131) && !props.has(132)) return null;
+  const r = propFloat(props, P.ROTATION, 0);
+  const rx = propFloat(props, 131, r), ry = propFloat(props, 132, r);
+  if (rx === ry) return null;
+  return { ax: -ry * DEG, ay: -rx * DEG };
+}
+
+/** the plain rotation an object draws at: key 6, or 131/132 when they agree */
+function plainRotation(props: Map<number, string>): number {
+  if (props.has(131) && props.has(132) && propFloat(props, 131, 0) === propFloat(props, 132, 0)) {
+    return propFloat(props, 131, 0);
+  }
+  return propFloat(props, P.ROTATION, 0);
+}
+
+/**
  * The slope pits (366 at 45°, 367 at 30°): the game lays out a strip plus a
  * child copy of the same strip rotated onto the ramp, centred in the object's
  * box (data/native-geometry.jsonl), and the screen shows only the strip along
@@ -160,6 +184,12 @@ interface DrawItem {
   frame: SpriteFrame;
   x: number; y: number; w: number; h: number;
   rot: number;
+  /**
+   * A skewed object's sprite axes at build time (unit-scale columns, x axis
+   * then y axis, CCW world frame); `rot` is then the rotation they were
+   * built at, and anything the frame adds to it (groups, spin) turns them.
+   */
+  mat?: [number, number, number, number];
   r: number; g: number; b: number; a: number;
   blend: BlendMode;
   flipX: boolean; flipY: boolean;
@@ -724,6 +754,8 @@ export class LevelScene {
    * their object is in view — see `gd/customParticles.ts` and `stepParticles`.
    */
   private particles: CustomParticle[] = [];
+  /** the skewed axes of the object being emitted (`axesOf`), or null */
+  private curAxes: { ax: number; ay: number } | null = null;
   private curSX = 1;
   private curSY = 1;
   private curSpin = 0;
@@ -795,6 +827,19 @@ export class LevelScene {
     const sc = Math.cos(spriteRotCCW), ss = Math.sin(spriteRotCCW);
     x += tox * sc - toy * ss;
     y += tox * ss + toy * sc;
+    // A skewed object: everything above was laid out unrotated around the
+    // object; map the offset and the sprite's own axes through its two axes.
+    let mat: DrawItem["mat"];
+    let bx = baseX, by = baseY;
+    const ax = this.curAxes;
+    if (ax) {
+      const e1x = Math.cos(ax.ax), e1y = Math.sin(ax.ax), e2x = -Math.sin(ax.ay), e2y = Math.cos(ax.ay);
+      const map = (px: number, py: number): [number, number] => [px * e1x + py * e2x, px * e1y + py * e2y];
+      [x, y] = map(x - objX, y - objY); x += objX; y += objY;
+      [bx, by] = map(baseX - objX, baseY - objY); bx += objX; by += objY;
+      const [c1x, c1y] = map(sc, ss), [c2x, c2y] = map(-ss, sc);
+      mat = [c1x, c1y, c2x, c2y];
+    }
 
     // `secretCoin_01_001` -> `secretCoin_b_01_001`: the outline the game shows
     // once you have already collected that coin. Resolve both animation lists
@@ -813,7 +858,7 @@ export class LevelScene {
     const hc = hsv && col.ch !== -1 ? this.hsvShift(col, hsv.hsv, hsv.key) : col;
     this.items.push({
       tex: sheet.tex, texW: sheet.texW, texH: sheet.texH, frame,
-      x, y, w, h, rot: spriteRotCCW,
+      x, y, w, h, rot: spriteRotCCW, mat,
       r: hc.r, g: hc.g, b: hc.b, a: col.a, blend: col.blend,
       hsv: hsv?.hsv, hsvKey: hsv?.key,
       flipX, flipY,
@@ -824,8 +869,8 @@ export class LevelScene {
       invisibleHW: this.curInvisibleHW,
       animFrames, animT: animFrames ? this.curAnim! : undefined,
       animWait: animFrames && this.curAnimWait ? true : undefined,
-      animBaseX: animFrames ? baseX : undefined,
-      animBaseY: animFrames ? baseY : undefined,
+      animBaseX: animFrames ? bx : undefined,
+      animBaseY: animFrames ? by : undefined,
       animKX: animFrames ? kx : undefined,
       animKY: animFrames ? ky : undefined,
     });
@@ -1062,7 +1107,8 @@ export class LevelScene {
     this.curSpin = rotationFor(o, i);
     this.curAnim = null;
     this.curInvisibleHW = this.invisibleHalfWidth(o);
-    const objRotCCW = -propFloat(o.props, P.ROTATION, 0) * DEG;
+    this.curAxes = axesOf(o.props);
+    const objRotCCW = this.curAxes ? 0 : -plainRotation(o.props) * DEG;
     const scale = propFloat(o.props, P.SCALE, 1);
     this.setAxisScale(o, scale);
     const flipX = propBool(o.props, P.FLIP_X), flipY = propBool(o.props, P.FLIP_Y);
@@ -1096,6 +1142,7 @@ export class LevelScene {
     this.curSpin = 0;
     this.curInvisibleHW = undefined;
     this.curSX = this.curSY = 1;
+    this.curAxes = null;
   }
 
   /**
@@ -1182,7 +1229,9 @@ export class LevelScene {
     this.curAnim = animationFor(o, i);
     this.curAnimWait = propBool(o.props, P.ANIMATE_ON_TRIGGER);
     this.curInvisibleHW = this.invisibleHalfWidth(o);
-    const objRotCCW = -propFloat(o.props, P.ROTATION, 0) * DEG;
+    // a skewed object is laid out unrotated and `emit` maps it through its axes
+    this.curAxes = axesOf(o.props);
+    const objRotCCW = this.curAxes ? 0 : -plainRotation(o.props) * DEG;
     const scale = propFloat(o.props, P.SCALE, 1);
     this.setAxisScale(o, scale);
     const flipX = propBool(o.props, P.FLIP_X), flipY = propBool(o.props, P.FLIP_Y);
@@ -1239,6 +1288,7 @@ export class LevelScene {
       this.curAnim = null;
       this.curInvisibleHW = undefined;
       this.curSX = this.curSY = 1;
+    this.curAxes = null;
       return;
     }
     const behind = kids.filter((c) => c.z < 0);
@@ -1273,6 +1323,7 @@ export class LevelScene {
     this.curAnim = null;
     this.curInvisibleHW = undefined;
     this.curSX = this.curSY = 1;
+    this.curAxes = null;
   }
 
   /**
@@ -2107,8 +2158,13 @@ export class LevelScene {
         x, y: ey, w: ew, h: eh,
         r: col.r, g: col.g, b: col.b, a: col.a * alpha * invisibleA * edgeA, blend: col.blend, ch: it.ch,
       });
+      let mat = it.mat;
+      if (mat && irot !== it.rot) {
+        const c = Math.cos(irot - it.rot), sn = Math.sin(irot - it.rot);
+        mat = [c * mat[0] - sn * mat[1], sn * mat[0] + c * mat[1], c * mat[2] - sn * mat[3], sn * mat[2] + c * mat[3]];
+      }
       r.draw(it.tex, it.texW, it.texH, frame, x, ey, ew, eh, irot,
-        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY);
+        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY, mat);
     }
     }
     if (!ui) pi = this.drawParticlesUpTo(runs[run].z, pi);

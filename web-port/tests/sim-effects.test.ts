@@ -56,10 +56,14 @@ test("dual orb events identify player2, including the synchronous simPress spide
   s.dual!.player.dash = 0;
   s.dual!.touchedOrb = world.interactives.find(it => it.id === 3004)!;
   simPress(s, world);
-  assert.equal(s.effects[0]?.kind, "orb");
-  assert.equal(s.effects[0]?.id, 3004);
-  assert.equal(s.effects[0]?.player, 1);
-  assert.equal(s.effects[0]?.x, 300);
+  const orb = s.effects.find(e => e.kind === "orb");
+  assert.equal(orb?.id, 3004);
+  assert.equal(orb?.player, 1);
+  assert.equal(orb?.x, 300);
+  // the spider orb's teleport draws `playSpiderDashEffect`'s streak too
+  const dash = s.effects.find(e => e.kind === "spiderDash");
+  assert.equal(dash?.player, 1);
+  assert.notEqual(dash?.y, dash?.y2);
 });
 
 test("dual coin collection stays shared across cloning and checkpoint restore", async () => {

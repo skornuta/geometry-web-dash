@@ -133,6 +133,8 @@ const RESPAWN_DELAY = 0.8;
 /** Giga-Hack No Camera Zoom: zoom triggers are ignored */
 const ghZoom = (zoom: number | undefined) => gigaHack().noCameraZoom ? 1 : zoom ?? 1;
 /** Giga-Hack first, then an Options trigger's respawn time (2899 keys 573/574), then the game's 0.8 s */
+/** `playSpiderDashEffect`'s animation: frames 1-8, `CCAnimation` delay 0.04 */
+const SPIDER_DASH_FRAMES = 8, SPIDER_DASH_DELAY = 0.04;
 const respawnDelay = (levelTime = 0) => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds
   : levelTime > 0 ? levelTime : RESPAWN_DELAY;
 /** practice mode's on-screen checkpoint buttons, in design units from the screen's centre (see the HUD block) */
@@ -603,6 +605,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     color: readonly [number, number, number]; alpha: number; kind?: "coin" | "orb" }[] = [];
   const coinPickups: CoinPickup[] = [];
   /**
+   * The spider's teleport streak, `PlayerObject::playSpiderDashEffect` (win
+   * 0x395170): `spiderDash_001..008` at 0.04 s a frame, additive, in the dash
+   * fire's colour (the 0xa8a/0xa8d pair `m_switchDashFireColor` picks), turned
+   * along the jump (−90°, or 90° upside down; 0°/180° sideways), halfway
+   * between the two ends, stretched to |Δ| + 30 over `spiderDash_002`'s width.
+   */
+  const spiderDashes: { x: number; y: number; rot: number; sx: number; t: number }[] = [];
+  /**
    * Collectibles on their way out. APPROXIMATION: the game plays the item's
    * pickup from `GameObject::playDestroyObjectAnim` (win 0x1aa4a0), which is
    * not decoded beyond its 0.3 s length (@622aa0); here the item lifts, grows
@@ -640,6 +650,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     scene.resetParticles();
     waves.length = 0;
     coinPickups.length = 0;
+    spiderDashes.length = 0;
     itemPickups.clear(); scene.pickupFx?.clear();
     sim.effects.length = 0;
     if (sim.dual) sim.dual.effects.length = 0;
@@ -981,6 +992,22 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       itemPickups.set(obj, t);
       const k = t / ITEM_PICKUP_TIME;
       scene.pickupFx?.set(obj, { dy: 20 * k, scale: 1 + 0.3 * k, alpha: 1 - k });
+    }
+    for (let i = spiderDashes.length - 1; i >= 0; i--) {
+      spiderDashes[i].t += dt;
+      if (spiderDashes[i].t >= SPIDER_DASH_FRAMES * SPIDER_DASH_DELAY) spiderDashes.splice(i, 1);
+    }
+    for (const e of events) {
+      if (e.kind !== "spiderDash" || e.x2 === undefined || e.y2 === undefined) continue;
+      const base = dashSprites.has("spiderDash_002.png") ? dashSprites.require("spiderDash_002.png").frame : null;
+      if (!base) continue;
+      const vertical = Math.abs(e.y2 - e.y) >= Math.abs(e.x2 - e.x);
+      const len = vertical ? Math.abs(e.y2 - e.y) : Math.abs(e.x2 - e.x);
+      // cocos rotation is clockwise: −90 points the art up, 90 down
+      const up = vertical ? e.y2 > e.y : e.x2 > e.x;
+      const rotCW = vertical ? (up ? -90 : 90) : (up ? 0 : 180);
+      spiderDashes.push({ x: vertical ? e.x : (e.x + e.x2) / 2, y: vertical ? (e.y + e.y2) / 2 : e.y,
+        rot: -rotCW * Math.PI / 180, sx: (len + 30) / (base.sourceW * HD), t: 0 });
     }
     for (let i = coinPickups.length - 1; i >= 0; i--) {
       const next = stepCoinPickup(coinPickups[i], dt);
@@ -1351,7 +1378,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       e.preventDefault();
       if (e.repeat) return;
       if (sim.ended && !completed) return;
-      if (completed) {
+      // Escape on the pause menu leaves the level: `PauseLayer::keyBackClicked`
+      // (win 0x37ede0) goes to `tryQuit` (0x37e9c0), the menu button's path.
+      // The pause keybind still toggles.
+      if (completed || (paused && e.code === "Escape")) {
         menuIndex = menuEntries().indexOf("quit");
         chooseMenu();
         return;
@@ -2731,6 +2761,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       }
     }
 
+    for (const d of spiderDashes) {
+      const n = Math.min(SPIDER_DASH_FRAMES, 1 + Math.floor(d.t / SPIDER_DASH_DELAY));
+      const name = `spiderDash_00${n}.png`;
+      if (!dashSprites.has(name)) continue;
+      drawIconSprite(dashSprites.require(name), d.x, d.y, d.rot, HD, d.sx, 1, false, false,
+        strongCol1[0] / 255, strongCol1[1] / 255, strongCol1[2] / 255, 1, "additive");
+    }
     for (const pickup of coinPickups) scene.drawCoinPickup(pickup);
     for (const slot of [0, 1] as const) {
       const fx = slot === 0 ? pfx1 : pfx2;
@@ -3438,6 +3475,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     startPos: () => ({ at: startPos ? startList.findIndex((p) => p.index === startPos!.index) + 1 : 0, of: startList.length, testMode }),
     removeCheckpoint: () => checkpoints.remove(),
     kill: () => { sim.dead = true; },
+    /** start a new attempt now (manual mode has no death timer to do it) */
+    retry: () => { deadFor = 0; reset(); },
     jump: () => { if (!paused && !sim.dead && !sim.ended && !completed) { holding = true; pressSim(); } },
     reset,
     respawnAtCheckpoint,
