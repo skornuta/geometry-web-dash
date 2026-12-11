@@ -1971,7 +1971,10 @@ export function playerButton(rt: TriggerRuntime, down: boolean, player1: boolean
 
 /** a value rounded to 3 decimals, half away from zero (the binary's `* 1000`, `frinta`, `/ 1000`) */
 function roundThousandth(v: number): number {
-  return Math.sign(v) * Math.round(Math.abs(v) * 1000) / 1000;
+  // in float32, as the game does it: `roundf(m * 1000.0f) / 1000.0f` (win
+  // 0x234279-0x234312), m being the trigger's float field
+  const x = Math.fround(Math.fround(v) * 1000);
+  return Math.fround(Math.sign(x) * Math.round(Math.abs(x)) / 1000);
 }
 
 /** the item operators: 1 add, 2 sub, 3 mul, 4 div (a zero divisor gives 0) */
