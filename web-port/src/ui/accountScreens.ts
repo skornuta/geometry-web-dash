@@ -37,7 +37,6 @@ import {
 import { MenuHost, MenuItem, UiMenu } from "./controls.ts";
 import { DROP_DIM_OPACITY, DROP_DURATION, dropDownLayout, initialDropProgress } from "./optionsMenu.ts";
 import { drawDropDownPanel, type Loose } from "./optionsOverlay.ts";
-import { openAccountPanel } from "./accountPanel.ts";
 import { drawPlayerIcon } from "./playerIcon.ts";
 import { contentSize, drawNineSlice, drawUiSprite, loadLooseTexture, type UiSprites } from "./sprites.ts";
 
@@ -601,18 +600,23 @@ class LoginLayer extends FormLayer {
     const { goldFont, button5 } = scr.art;
     const f = (caption: string, act?: () => void, grey = () => false) =>
       buttonSprite(caption, goldFont, button5, caption, { width: 120, scale: 0.8, absolute: true, height: 25 }, act, grey);
-    // the game opens RobTop's lost-password page; here the reset page of this site's accounts
-    const forgotPass = f("Forgot Password", () => openAccountPanel("forgot"));
-    // there is no address on file to send a name to (only a keyed hash of it)
+    // the game opens RobTop's lost-account pages; this site sends no e-mail, so
+    // both are greyed out (a player who is locked out asks the site's owner)
+    const forgotPass = f("Forgot Password", undefined, () => true);
     this.forgotUser = f("Forgot Username", undefined, () => true);
     const total = forgotPass.contentH + this.forgotUser.contentH + 15;
     forgotPass.x = this.forgotUser.x = 0;
     forgotPass.y = -45 - total / 2 + forgotPass.contentH / 2;
     this.forgotUser.y = forgotPass.y + forgotPass.contentH / 2 + 15 + this.forgotUser.contentH / 2;
-    this.menu.add(forgotPass);
+    this.forgotPass = forgotPass;
   }
 
-  protected drawExtra() { this.forgotUser.draw(this.scr.art.renderer, 0, 0); }
+  private forgotPass!: MenuItem;
+
+  protected drawExtra() {
+    this.forgotUser.draw(this.scr.art.renderer, 0, 0);
+    this.forgotPass.draw(this.scr.art.renderer, 0, 0);
+  }
 
   protected closed(r: Row) {
     this.resetLabel(r);

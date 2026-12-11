@@ -349,21 +349,22 @@ export async function startMainMenu(renderer: Renderer) {
   const moreGamesMenu = new UiMenu("moreGames");
   moreGamesMenu.add(item("moreGames", "GJ_moreGamesBtn_001.png", { spriteScale: 0.9 }));
 
-  // 5. the profile button (`MenuLayer::init` 334c4e..334e5a): only there while
-  // logged in (`updateUserProfileButton` sets it visible on accountID > 0); it
-  // opens the player's own ProfilePage. The account itself is reached through
-  // Options -> Account, as in the game.
+  // 5. the profile button (`MenuLayer::init` 334c4e..334e5a). Logged in, it
+  // opens the player's own ProfilePage, as in the game. The game hides it while
+  // logged out (`updateUserProfileButton`); here, on the owner's request, it
+  // stays and opens the Account screen, so new players find the login.
   const profileMenu = new UiMenu("profile");
   const profileItem = item("profile", "GJ_profileButton_001.png", { onActivate: () => {
     // game variable "0048": the "view profile" hint goes once the button has been used
+    const name = session()?.name;
+    if (!name) { void openScreens((sc) => sc.openAccount()); return; }
     try { localStorage.setItem(PROFILE_SEEN, "1"); } catch { /* storage off */ }
-    void openScreens((sc) => sc.openProfile(session()?.name ?? ""));
+    void openScreens((sc) => sc.openProfile(name));
   } });
   let accountName = "";
   const syncProfileButton = () => {
     accountName = session()?.name ?? "";
-    profileMenu.items.length = 0;
-    if (accountName) profileMenu.add(profileItem);
+    if (!profileMenu.items.length) profileMenu.add(profileItem);
     if (accountName) void uploadIcons(save.icons());
   };
   syncProfileButton();
