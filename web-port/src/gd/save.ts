@@ -172,6 +172,8 @@ export interface SaveData {
   icons: IconKit;
   /** which keys drive which action — see keybinds.ts */
   keybinds: Keybinds;
+  /** 1 once fullscreen's old default (F) has moved to F11 */
+  kbRev?: number;
 }
 
 export function emptyStats(): LevelStats {
@@ -198,6 +200,7 @@ function defaults(): SaveData {
       col1: 0, col2: 3, glow: false,
     },
     keybinds: defaultKeybinds(),
+    kbRev: 1,
   };
 }
 
@@ -233,6 +236,14 @@ function migrate(raw: unknown): SaveData {
     out.icons.glow = ic.glow === true;
   }
   out.keybinds = migrateKeybinds(o.keybinds);
+  // fullscreen's default moved from F to F11: a save still on the old
+  // default follows it, once; a key chosen after that is left alone
+  if ((o.kbRev ?? 0) < 1) {
+    const fs = out.keybinds.fullscreen;
+    const taken = Object.values(out.keybinds).some((ks) => ks.includes("F11"));
+    if (fs.length === 1 && fs[0] === "KeyF" && !taken) out.keybinds.fullscreen = ["F11"];
+  }
+  out.kbRev = 1;
   if (o.levels && typeof o.levels === "object") {
     for (const [k, v] of Object.entries(o.levels as Record<string, unknown>)) {
       if (!v || typeof v !== "object") continue;

@@ -19,7 +19,8 @@ export const KEY_ACTIONS = [
   { id: "placeCheckpoint", label: "Place Checkpoint", keys: ["KeyZ"] },
   { id: "removeCheckpoint", label: "Remove Checkpoint", keys: ["KeyX"] },
   { id: "restart", label: "Restart", keys: ["KeyR"] },
-  { id: "fullscreen", label: "Fullscreen", keys: ["KeyF"] },
+  // F11, the browser's own fullscreen key; F alone kept getting pressed by accident
+  { id: "fullscreen", label: "Fullscreen", keys: ["F11"] },
 ] as const;
 
 export type KeyAction = (typeof KEY_ACTIONS)[number]["id"];
@@ -33,7 +34,7 @@ export function defaultKeybinds(): Keybinds {
 
 /** keys no action may take: browser/OS chords live on these */
 const RESERVED = new Set([
-  "MetaLeft", "MetaRight", "ContextMenu", "F5", "F11", "F12",
+  "MetaLeft", "MetaRight", "ContextMenu", "F5", "F12",
   "ControlLeft", "ControlRight", "AltLeft", "AltRight", "Tab",
 ]);
 
