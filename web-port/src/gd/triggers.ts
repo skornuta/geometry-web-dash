@@ -838,6 +838,12 @@ export interface TriggerRuntime {
   timeEvents: { id: number; at: number; group: number; multi: boolean; last: number }[];
   /** the points an Item Edit can write (target type 3) */
   points: number;
+  /**
+   * The session's attempt count, layer+0x3084, which item type 5 reads. Set
+   * by the browser each step (a headless run is on its first attempt); it is
+   * not part of a snapshot.
+   */
+  attempts?: number;
   /** the game's `rand()` state (MSVC LCG), for the random triggers */
   rng: number;
   /** Sequence triggers' (3607) progress by trigger index: last fire time and position */
@@ -1168,6 +1174,7 @@ function itemValue(rt: TriggerRuntime, type: number, id: number): number {
     case 2: return rt.timers.get(id)?.t ?? 0;
     case 3: return rt.points;
     case 4: return rt.time;
+    case 5: return rt.attempts ?? 1;
     default: return 0;
   }
 }

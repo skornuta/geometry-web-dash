@@ -1098,6 +1098,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (macroMode === "record") macro.recordHold(sim.steps, holding);
     }
     runLog.hold(sim.steps, holding);
+    // Item Edit / Compare type 5 reads the attempt count (`getItemValue`)
+    if (sim.triggers) sim.triggers.rt.attempts = attempts;
     simStep(sim, world, STEP, holding, warnDual);
     if (!sim.dead && !sim.ended) {
       const gh = gigaHack();
