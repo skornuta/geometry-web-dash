@@ -6,7 +6,7 @@ import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, PLAYER_INNER_HALF } from "../game/collision.ts";
-import { cheating, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
+import { cheating, CPS_CLICK_COLORS, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
 import { gigaHackOpen, gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
   advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, timeWarpSteps, STEP,
@@ -15,6 +15,7 @@ import {
 import { CheckpointStack } from "../gd/checkpoints.ts";
 import * as save from "../gd/save.ts";
 import { showBugReport } from "../bugReport.ts";
+import { showUpdates } from "../updates.ts";
 import { PendingCoins } from "../gd/pendingCoins.ts";
 import { savedSongUrl } from "../gd/savedLevels.ts";
 import { createCoinPickup, stepCoinPickup, coinPickupPose, type CoinPickup } from "../gd/coinPickup.ts";
@@ -90,7 +91,7 @@ import { BACK_LIMB_TINT } from "../gd/anim.ts";
 import { actionForKey } from "../gd/keybinds.ts";
 import { animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim, type LimbMode } from "../gd/player-anim.ts";
 import {
-  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap,
+  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap, maxGameplayY,
 } from "../gd/camera.ts";
 import { toWorld } from "../game/frame.ts";
 import {
@@ -534,8 +535,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * in a flying mode that is the band around the StartPos, not a view centred
    * on the player that then drifts there.
    */
-  const settleStartCam = () => {
-    if (!startPos || sim.dual || yStaticLive()) return;
+  const settleStartCam = (force = false) => {
+    if ((!startPos && !force) || sim.dual || yStaticLive()) return;
     const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
     // the target can depend on where the camera already is, so let it come to rest
     for (let i = 0; i < 8; i++) {
@@ -707,9 +708,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     else void savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId).then((u) => { if (u && !musicStarted) music = u; });
   }
   const songOffset = headerFloat(scene.level, "kA13", 0);
-  // Dynamic Level Height (kA37): the camera's height cap follows the level
-  setLevelHeightCap(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader)
-    ? scene.level.objects.reduce((m, o) => Math.max(m, o.y), -Infinity) + GD_Y_OFFSET + VIEW_H : 1140);
+  // the camera's height cap (see `maxGameplayY`): flat, or with Dynamic
+  // Level Height (kA37) from the level's highest object (in GD space, +90)
+  setLevelHeightCap(maxGameplayY(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader),
+    scene.level.objects.reduce((m, o) => Math.max(m, o.y), -Infinity) + GD_Y_OFFSET));
   let musicStarted = false;
   /** Song triggers' prepared requests (key 399) by channel, for a load-prep trigger (400) */
   const prepared = new Map<number, { url: string[]; q: SongRequest }>();
@@ -1145,6 +1147,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     drainEffects(STEP);
     // the first step can re-anchor the band (the sim settles the mode's frame), so settle once more
     if (camera && startPos && sim.steps === 1) settleStartCam();
+    // A level that teleports the player on its opening step (B: a portal at
+    // x -15 lifts it 970) starts with the view on the player, not on the
+    // ground, chasing it up for a second. APPROXIMATION: what the game does
+    // with the camera on a spawn teleport is not decoded; this treats it as a
+    // StartPos, whose camera the port also starts settled.
+    else if (camera && sim.steps <= 4 && Math.abs(sim.player.y - (camY + resolveView(renderer.canvas.width, renderer.canvas.height).viewH / 2)) > VIEW_H) settleStartCam(true);
     else if (camera) stepCameraY();
     if (!sim.ended) runSteps++;
   };
@@ -1172,6 +1180,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     audio.ensure();
     if (!musicStarted) startMusic();
     if (macroMode === "play") return;
+    // a click during the death only asks for the retry: it is not a press of
+    // the next attempt (it used to set `holding` with its release deferred to
+    // a step that never ran while dead, so the new attempt began held down and
+    // jumped into the same death, and never saw a fresh press for an orb)
+    if (sim.dead) return;
     if (cbfActive()) { inputQueue.push(inputTime(), true); return; }
     applyPress();
     releaseAfterStep = false;
@@ -1209,6 +1222,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
   const release = () => {
     if (macroMode === "play") return;
+    if (sim.dead) { holding = false; pressUnseen = false; releaseAfterStep = false; return; }
     if (cbfActive() || inputQueue.length) { inputQueue.push(inputTime(), false); return; }
     if (pressUnseen && !paused) { releaseAfterStep = true; return; }
     holding = false;
@@ -1257,6 +1271,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (v && sim.ended && !completed) return;
     paused = v;
     showBugReport(v);
+    showUpdates(v);
     cancelPointer();
     if (v) { jumpHolds.clear(); release(); }
     void audio.setSuspended(v);
@@ -1513,14 +1528,42 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       [inner * k, 0.65, 1, 1, 1],
     ];
     if (gigaHack().solidWaveTrail) passes.length = 1;
+    // One ribbon, not a quad per segment: `updateStroke` (win 0x2b8ef0) offsets
+    // each point once and neighbouring segments share it, so a turn is a
+    // sharp mitre. Separate quads left a V notch on the outside of every turn.
+    const pts: number[] = [];
+    w.forEachSegment((x0, y0, x1, y1) => {
+      if (pts.length === 0) pts.push(x0, y0);
+      pts.push(x1, y1);
+    });
+    const n = pts.length / 2;
+    if (n < 2) return;
+    // unit normal of each segment, then the mitre at each point
+    const nx: number[] = [], ny: number[] = [];
+    for (let i = 0; i + 1 < n; i++) {
+      const dx = pts[2 * i + 2] - pts[2 * i], dy = pts[2 * i + 3] - pts[2 * i + 1];
+      const l = Math.hypot(dx, dy) || 1;
+      nx.push(-dy / l); ny.push(dx / l);
+    }
+    const mx: number[] = [], my: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(n - 2, i);
+      let ax = nx[a] + nx[b], ay = ny[a] + ny[b];
+      const l = Math.hypot(ax, ay);
+      if (l < 1e-6) { ax = nx[b]; ay = ny[b]; } else { ax /= l; ay /= l; }
+      // 1/cos of half the turn, capped as a mitre limit
+      const k = 1 / Math.max(0.25, ax * nx[b] + ay * ny[b]);
+      mx.push(ax * k); my.push(ay * k);
+    }
     for (const [half, a, r, g, b] of passes) {
-      w.forEachSegment((x0, y0, x1, y1) => {
-        const l = Math.hypot(x1 - x0, y1 - y0) || 1;
-        const ox = (-(y1 - y0) / l) * half, oy = ((x1 - x0) / l) * half;
+      if (half <= 0) continue;
+      for (let i = 0; i + 1 < n; i++) {
+        const x0 = pts[2 * i], y0 = pts[2 * i + 1], x1 = pts[2 * i + 2], y1 = pts[2 * i + 3];
+        const o0x = mx[i] * half, o0y = my[i] * half, o1x = mx[i + 1] * half, o1y = my[i + 1] * half;
         renderer.drawQuadRaw(white.tex, "normal",
-          x0 + ox, y0 + oy, 0, 0, a, x1 + ox, y1 + oy, 1, 0, a,
-          x1 - ox, y1 - oy, 1, 1, a, x0 - ox, y0 - oy, 0, 1, a, r, g, b);
-      });
+          x0 + o0x, y0 + o0y, 0, 0, a, x1 + o1x, y1 + o1y, 1, 0, a,
+          x1 - o1x, y1 - o1y, 1, 1, a, x0 - o0x, y0 - o0y, 0, 1, a, r, g, b);
+      }
     }
   };
 
@@ -1580,7 +1623,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const now = performance.now();
       const cps = info.clicks.filter((t) => now - t <= 1000).length;
       if (cps > maxCps) maxCps = cps;
-      add(`${cps}/${maxCps} CPS`);
+      // green (or the chosen colour) while the button is down, as Mega Hack's counter does
+      const [cr, cg, cb] = holding ? (CPS_CLICK_COLORS[gh.cpsClickColor] ?? CPS_CLICK_COLORS[0]).rgb : [1, 1, 1];
+      add(`${cps}/${maxCps} CPS`, cr, cg, cb);
     }
     if (gh.lblBest) add(`Best Run: ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
     if (gh.lblNoclip && debugFlags.noclip) {
@@ -1743,6 +1788,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         retryRequested = false;
         if (practice && checkpoints.length) respawnAtCheckpoint();
         else reset();
+        // the new attempt starts held only while a button is still down
+        holding = jumpHolds.size > 0 || (pointer !== null && pointer.button === null);
+        pressUnseen = false;
+        releaseAfterStep = false;
       }
     } else {
       // the steps of this frame cover the wall-clock time since the last one

@@ -1,0 +1,234 @@
+/**
+ * The update log: a "What's new" button next to "Report a bug", a red ! on
+ * it while there are entries this browser has not opened yet, and a prompt to
+ * refresh once a newer build of the site is live.
+ *
+ * Like the bug link it is DOM over the canvas, not part of the game's own UI,
+ * so the menus keep the original's layout. Add an entry at the top of
+ * `CHANGELOG` with each deploy that changes something players notice.
+ */
+import { BASE } from "./assetBase.ts";
+
+export interface UpdateEntry {
+  /** unique and newest first: the newest id is what "seen" remembers */
+  id: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
+export const CHANGELOG: readonly UpdateEntry[] = [
+  {
+    id: "2026-12-11b",
+    date: "11 Dec 2026",
+    title: "Fixes from your reports",
+    items: [
+      "D blocks work for the mini wave: it slides along D-blocked floors and ceilings at every speed instead of dying (Childlike, Shiver).",
+      "A click during the death no longer carries into the next attempt as a held jump, so you don't die again at the start and orbs take your first click.",
+      "The spider's hitbox against spikes is its real size, so a spider sent off a pad no longer dies on a spike just behind it (B).",
+      "The camera can go as high as the game lets it, so levels built high up, like B, follow your jumps.",
+      "A level that teleports you on its first frame starts with the camera on you.",
+      "Day N Nite and other levels whose data ends in a stray space load again.",
+      "The wave trail's corners are joined: no more cut on the diagonals when you change direction.",
+      "The CPS counter turns green while you hold the button; pick another colour under the CPS Counter in Giga-Hack.",
+      "This update log, with a refresh prompt when a new version is out.",
+    ],
+  },
+  {
+    id: "2026-12-10",
+    date: "10 Dec 2026",
+    title: "Triggers, duals and icons",
+    items: [
+      "The wave trail is as wide as the game draws it and pulses with the music.",
+      "In a dual, gravity pads and gravity orbs flip the partner too.",
+      "Nested rotate triggers keep chains and cranes in one piece.",
+      "Text and counter objects sit where the game puts them.",
+      "D, J, H and F blocks keep working for one step after you leave them.",
+      "A dual's floor and ceiling follow the game's rule.",
+      "Keyframe animations turn and scale groups correctly.",
+      "The colour page shows all eight icons, glow options and the game's colour buttons.",
+      "A level's spawn group starts you on its object.",
+      "Huge levels load and run much faster.",
+      "Fullscreen moved to F11.",
+      "Many fixes to SFX, song, colour, shader and item triggers.",
+    ],
+  },
+];
+
+const SEEN_KEY = "gd-web-updates-seen";
+
+/** the build this page is running, stamped by the Vite config (`"dev"` on the dev server) */
+declare const __BUILD_ID__: string;
+const BUILD: string = typeof __BUILD_ID__ === "string" ? __BUILD_ID__ : "dev";
+
+/** true while the newest entry has not been opened in this browser */
+export function hasUnseen(seen: string | null, log: readonly UpdateEntry[] = CHANGELOG): boolean {
+  return log.length > 0 && seen !== log[0].id;
+}
+
+/** a newer build is live when the server's id is known and differs from ours */
+export function isNewerBuild(ours: string, live: string | undefined): boolean {
+  return ours !== "dev" && !!live && live !== ours;
+}
+
+function readSeen(): string | null {
+  try { return localStorage.getItem(SEEN_KEY); } catch { return null; }
+}
+function writeSeen(id: string) {
+  try { localStorage.setItem(SEEN_KEY, id); } catch { /* private mode: the badge just comes back */ }
+}
+
+let button: HTMLButtonElement | null = null;
+let badge: HTMLSpanElement | null = null;
+let panel: HTMLDivElement | null = null;
+let refreshBar: HTMLDivElement | null = null;
+let visible = true;
+let newerLive = false;
+
+const pill: Partial<CSSStyleDeclaration> = {
+  padding: "3px 10px", borderRadius: "10px", background: "rgba(0,0,0,.55)",
+  color: "#fff", font: "600 12px/1.3 system-ui, sans-serif", border: "0", cursor: "pointer",
+};
+
+/** Mount the button (and the update check) once. `show` starts it visible or hidden. */
+export function mountUpdates(show: boolean) {
+  if (button) return;
+  visible = show;
+  const b = document.createElement("button");
+  b.id = "updates";
+  b.type = "button";
+  b.tabIndex = -1;
+  b.textContent = "What's new";
+  Object.assign(b.style, pill, {
+    position: "fixed", left: "8px", bottom: "6px", opacity: ".8", zIndex: "5",
+  } satisfies Partial<CSSStyleDeclaration>);
+  const dot = document.createElement("span");
+  dot.textContent = "!";
+  Object.assign(dot.style, {
+    display: "none", position: "absolute", top: "-6px", right: "-6px", width: "16px", height: "16px",
+    borderRadius: "50%", background: "#e0222a", color: "#fff", font: "800 12px/16px system-ui, sans-serif",
+    textAlign: "center", boxShadow: "0 0 0 2px rgba(0,0,0,.5)",
+  } satisfies Partial<CSSStyleDeclaration>);
+  b.appendChild(dot);
+  // keep the game from taking the click as a jump or a menu press
+  b.addEventListener("pointerdown", (e) => e.stopPropagation());
+  b.addEventListener("click", (e) => { e.stopPropagation(); b.blur(); openPanel(); });
+  b.addEventListener("pointerenter", () => { b.style.opacity = "1"; });
+  b.addEventListener("pointerleave", () => { b.style.opacity = ".8"; });
+  document.body.appendChild(b);
+  button = b;
+  badge = dot;
+  render();
+  if (BUILD !== "dev") {
+    void checkForUpdate();
+    setInterval(() => void checkForUpdate(), 120_000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkForUpdate(); });
+  }
+}
+
+/** shown on menus and the pause screen, hidden while a level is being played */
+export function showUpdates(v: boolean) {
+  visible = v;
+  if (!v) closePanel();
+  render();
+}
+
+function render() {
+  if (button) button.style.display = visible ? "block" : "none";
+  if (badge) badge.style.display = hasUnseen(readSeen()) || newerLive ? "block" : "none";
+  if (refreshBar) refreshBar.style.display = visible && newerLive ? "flex" : "none";
+}
+
+async function checkForUpdate() {
+  if (newerLive) return;
+  try {
+    const r = await fetch(`${BASE}version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) return;
+    const live = (await r.json() as { build?: string }).build;
+    if (!isNewerBuild(BUILD, live)) return;
+    newerLive = true;
+    showRefreshBar();
+    render();
+  } catch { /* offline: try again later */ }
+}
+
+function showRefreshBar() {
+  if (refreshBar) return;
+  const bar = document.createElement("div");
+  Object.assign(bar.style, {
+    position: "fixed", top: "8px", left: "50%", transform: "translateX(-50%)", zIndex: "6",
+    display: "none", alignItems: "center", gap: "10px", padding: "6px 8px 6px 14px",
+    borderRadius: "12px", background: "rgba(0,0,0,.75)", color: "#fff",
+    font: "600 13px/1.3 system-ui, sans-serif", boxShadow: "0 2px 10px rgba(0,0,0,.4)",
+  } satisfies Partial<CSSStyleDeclaration>);
+  const text = document.createElement("span");
+  text.textContent = "A new version is out.";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.tabIndex = -1;
+  go.textContent = "Refresh";
+  Object.assign(go.style, pill, { background: "#3fbf3f", padding: "4px 12px" });
+  go.addEventListener("pointerdown", (e) => e.stopPropagation());
+  go.addEventListener("click", (e) => { e.stopPropagation(); location.reload(); });
+  bar.append(text, go);
+  bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+  document.body.appendChild(bar);
+  refreshBar = bar;
+}
+
+function closePanel() {
+  panel?.remove();
+  panel = null;
+}
+
+function openPanel() {
+  if (panel) { closePanel(); return; }
+  const p = document.createElement("div");
+  p.id = "updates-panel";
+  Object.assign(p.style, {
+    position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)", zIndex: "7",
+    width: "min(520px, 92vw)", maxHeight: "80vh", overflowY: "auto", boxSizing: "border-box",
+    padding: "16px 18px", borderRadius: "14px", background: "rgba(20,16,12,.94)", color: "#fff",
+    font: "14px/1.45 system-ui, sans-serif", boxShadow: "0 6px 30px rgba(0,0,0,.6)",
+    border: "2px solid rgba(255,255,255,.15)",
+  } satisfies Partial<CSSStyleDeclaration>);
+  const head = document.createElement("div");
+  Object.assign(head.style, { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" });
+  const h = document.createElement("strong");
+  h.textContent = "What's new";
+  h.style.fontSize = "18px";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.tabIndex = -1;
+  close.textContent = "Close";
+  Object.assign(close.style, pill);
+  close.addEventListener("click", (e) => { e.stopPropagation(); closePanel(); });
+  head.append(h, close);
+  p.appendChild(head);
+  if (newerLive) {
+    const n = document.createElement("p");
+    n.textContent = "A newer version is live: refresh the page to get it.";
+    Object.assign(n.style, { margin: "4px 0 10px", color: "#9f9" });
+    p.appendChild(n);
+  }
+  for (const e of CHANGELOG) {
+    const t = document.createElement("div");
+    Object.assign(t.style, { margin: "12px 0 4px", fontWeight: "700", color: "#ffd75e" });
+    t.textContent = `${e.title} · ${e.date}`;
+    const ul = document.createElement("ul");
+    Object.assign(ul.style, { margin: "0", paddingLeft: "20px" });
+    for (const item of e.items) {
+      const li = document.createElement("li");
+      li.textContent = item;
+      ul.appendChild(li);
+    }
+    p.append(t, ul);
+  }
+  // clicks inside the panel are not the game's
+  p.addEventListener("pointerdown", (e) => e.stopPropagation());
+  p.addEventListener("click", (e) => e.stopPropagation());
+  document.body.appendChild(p);
+  panel = p;
+  if (CHANGELOG.length) writeSeen(CHANGELOG[0].id);
+  render();
+}

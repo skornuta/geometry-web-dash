@@ -4,6 +4,17 @@
  * menus. Its settings live in their own storage key, apart from the game save.
  */
 
+/** the colours the CPS counter can turn while the button is held (`cpsClickColor`) */
+export const CPS_CLICK_COLORS: readonly { name: string; rgb: [number, number, number] }[] = [
+  { name: "Green", rgb: [0.3, 1, 0.4] },
+  { name: "Red", rgb: [1, 0.3, 0.3] },
+  { name: "Blue", rgb: [0.35, 0.6, 1] },
+  { name: "Yellow", rgb: [1, 0.9, 0.3] },
+  { name: "Cyan", rgb: [0.3, 1, 1] },
+  { name: "Pink", rgb: [1, 0.45, 0.85] },
+  { name: "Off (white)", rgb: [1, 1, 1] },
+];
+
 export const GIGAHACK_DEFAULTS = {
   // --- level ---
   noclip: false,
@@ -49,6 +60,7 @@ export const GIGAHACK_DEFAULTS = {
   lblCheat: true,
   lblFps: true,
   lblCps: true,
+  cpsClickColor: 0,
   lblAttempts: true,
   lblBest: false,
   lblPercent: false,
@@ -233,6 +245,7 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "lblCheat", label: "Cheat Indicator", hint: "Green while the attempt is legit, red once a cheat was used" },
       { kind: "toggle", id: "lblFps", label: "FPS Counter", hint: "Frames drawn per second" },
       { kind: "toggle", id: "lblCps", label: "CPS Counter", hint: "Clicks in the last second, and the most so far" },
+      { kind: "select", id: "cpsClickColor", label: "Click colour", options: CPS_CLICK_COLORS.map((c) => c.name), sub: true, hint: "The colour the CPS counter turns while the button is held" },
       { kind: "toggle", id: "lblBest", label: "Best Run", hint: "The longest stretch survived this session" },
       { kind: "toggle", id: "lblNoclip", label: "Noclip Accuracy", hint: "With noclip on: how much of the run was clean" },
       { kind: "toggle", id: "lblNoclipDeaths", label: "Noclip Deaths", hint: "With noclip on: the deaths skipped" },

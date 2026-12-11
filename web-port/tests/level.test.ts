@@ -56,3 +56,12 @@ test("the header's background (kA6) and ground (kA7) art are parsed, 0 reading a
     }
   }
 });
+
+test("a level string with trailing whitespace still decodes (Day N Nite)", async () => {
+  const data = "kS38,1_0_2_0;1,1,2,15,3,15;";
+  const gz = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  // padded base64, then a space after the padding, as the download has it
+  const b64 = btoa(String.fromCharCode(...gz)).replace(/\+/g, "-").replace(/\//g, "_");
+  const level = await decodeLevelString(b64 + " ");
+  assert.equal(level.objects.length, 1);
+});

@@ -67,9 +67,8 @@ export function resolveView(canvasW: number, canvasH: number): {
   return { scale, viewW: canvasW / scale, viewH: canvasH / scale };
 }
 
-/** `cam.y = clampf(cam.y, 0.0f, 1140.f - winSize.height)` */
+/** the camera's floor: `cam.y` never below GD 0 (the cap above is per level, see `setLevelHeightCap`) */
 export const CAM_MIN_Y = 0 - GD_Y_OFFSET;
-export const CAM_MAX_Y = 1140 - VIEW_H - GD_Y_OFFSET;
 
 /** cube deadzone: the player may sit this far from the view's bottom / top */
 const DEAD_BOTTOM = 120;
@@ -258,20 +257,29 @@ export function cameraBottomTarget(
       camY = playerY - viewH + top;
     }
   }
-  // `clampf(cam.y, 0, 1140 - winSize.height)`, shifted into our space
+  // `clampf(cam.y, 0, maxGameplayY - 150 - winSize.height)`, shifted into our space
   return clampCamY(camY, viewH);
 }
 
 /**
- * The level's height cap in GD units: 1140, unless the level sets **Dynamic
- * Level Height** (kA37, `LevelSettingsObject` +0x1c5 — the editor text: "Increases
- * max level height dynamically (the same way as max length)"). Dash sets it
- * and climbs to y≈2700, where the fixed cap froze the camera. APPROXIMATION
- * A41: the dynamic cap is taken as the highest object + one view, its exact
- * rule is not decoded.
+ * The highest the view's top may go, in GD units: `PlayLayer` +0x36a8 less
+ * 150 (`updateCamera` win 0x23bedd-0x23bf01: the camera's bottom is capped at
+ * `maxGameplayY - 150 - winSize.height / zoom`).
+ *
+ * `updateMaxGameplayY` (win 0x23aec0) sets `maxGameplayY` to a flat **2790**,
+ * or, with **Dynamic Level Height** (kA37), to `max(1200, highest y) + 90 +
+ * 300`. The old 1140 was the pre-2.2 limit: B plays at y 900-1350 and the
+ * capped camera sat below the player, never following a jump.
+ * APPROXIMATION A41: the game takes the highest of one object list (PlayLayer
+ * +0xdb8), not decoded; the port takes every object.
  */
-let levelHeightCap = 1140;
-export function setLevelHeightCap(gdHeight: number) { levelHeightCap = Math.max(1140, gdHeight); }
+export const DEFAULT_MAX_GAMEPLAY_Y = 2790;
+let levelHeightCap = DEFAULT_MAX_GAMEPLAY_Y - 150;
+/** `maxGameplayY` for a level: flat, or from its highest object (GD space) */
+export function maxGameplayY(dynamic: boolean, highestGdY: number): number {
+  return dynamic ? Math.max(1200, highestGdY) + 90 + 300 : DEFAULT_MAX_GAMEPLAY_Y;
+}
+export function setLevelHeightCap(maxY: number) { levelHeightCap = maxY - 150; }
 
 /** `clampf(cam.y, 0, maxHeight - winSize.height)`, shifted into our space */
 export function clampCamY(camY: number, viewH: number = DESIGN_H): number {

@@ -36,6 +36,7 @@ function worldOf(objs: { id: number; x: number; y: number; props?: Map<number, s
     483: { w: 30, h: 30 },  // 45-degree slope (blockOutline_14)
     493: { w: 60, h: 30 },  // 2:1 slope (blockOutline_15)
     1: { w: 30, h: 30 },    // block
+    1755: { w: 30, h: 30 }, // D block
     2866: { w: 30, h: 30 }, // F block (blockOutline_01, not in the hitbox table)
   };
   return new CollisionWorld(level, (id) => sizes[id] ?? null);
@@ -1404,4 +1405,19 @@ test("the sim counts its steps (m_currentProgress), and a checkpoint rewinds the
   assert.equal(s.steps, 150);
   restoreSim(s, snap);
   assert.equal(s.steps, 100);
+});
+
+test("a mini wave lands on a D-blocked floor at every speed instead of dying on it", () => {
+  // Childlike / Shiver: the 6x6 mini wave's inner box reached the block on the
+  // landing step, and the port killed it before letting it land
+  for (const sp of [0, 1, 2, 3, 4]) for (let off = 0; off < 6; off += 0.5) {
+    const objs: { id: number; x: number; y: number }[] = [];
+    for (let x = 300; x < 600; x += 30) objs.push({ id: 1, x, y: 105 }, { id: 1755, x, y: 105 });
+    const world = worldOf(objs);
+    const s = createSim(250, SPEEDS[sp]);
+    s.player.mode = "wave"; s.player.mini = true; s.player.y = 200 + off; s.player.onGround = false;
+    while (s.player.x < 500 && !s.dead) simStep(s, world, STEP, false);
+    assert.equal(s.dead, false, `speed ${sp} offset ${off}: ${JSON.stringify(s.deathCause)}`);
+    assert.ok(Math.abs(s.player.y - 123) < 1e-3, `rests 3 above the floor, y=${s.player.y}`);
+  }
 });

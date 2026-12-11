@@ -1,6 +1,7 @@
 import { Renderer } from "./engine/renderer.ts";
 import { startLevelView } from "./scenes/levelView.ts";
 import { mountBugReport } from "./bugReport.ts";
+import { mountUpdates } from "./updates.ts";
 import { startPlayLevel } from "./scenes/playLevel.ts";
 import { startMainMenu } from "./scenes/mainMenu.ts";
 import { startMenu } from "./scenes/menu.ts";
@@ -61,6 +62,7 @@ const start = custom
 // pause menu shows it again.
 const inGameplay = !!custom || (params.has("level") && !params.has("static"));
 mountBugReport(canvas, !inGameplay);
+mountUpdates(!inGameplay);
 
 // A phone or tablet held upright shows the "rotate your device" cover
 // (index.html). The level underneath must not keep running blind, so entering

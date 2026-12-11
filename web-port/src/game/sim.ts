@@ -1601,7 +1601,10 @@ function stepCore(
   // block tops); the *hitbox* that kills shrinks per gamemode.
   // the spider's box is 27, not 30 — see `SPIDER_SIZE`
   const half = HALF0 * sizeScale * (player.mode === "spider" ? SPIDER_SIZE : 1);
-  const hitScale = sizeScale * hitboxScale(player.mode);
+  // the spider's one rect is 27 (`SPIDER_SIZE`), for hazards as for solids:
+  // B x 5581, a spider sent off a ceiling pad died on a spike 16 units behind
+  // it that only a 30-unit box reaches
+  const hitScale = sizeScale * (player.mode === "spider" ? SPIDER_SIZE : hitboxScale(player.mode));
   const modeHalf = HALF0 * hitScale;
   // The landing tolerance shrinks with the player: Clubstep f9604, a mini
   // ball lands from 9.33 inside a block's top — within 2·9 − 10·0.6 = 12,
@@ -1960,9 +1963,21 @@ function stepCore(
     // ...clamped like the ship, whose tighter inset puts the bump ahead of the
     // inner box; and an H block turns a head hit into a bump for every mode
     const wave = player.mode === "wave";
-    const { result, landY } = resolveSolid(
+    let { result, landY } = resolveSolid(
       player.x, player.y, player.yVel, c, g, wave ? 2 * sizeScale : inset, sizeScale * (player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1),
       bump || hitHead || flipOnHit || wave, world.isDynamic(c.index));
+    // A sliding wave measures against where it was **last step** too: the
+    // landing test is run on the edge both now and one step back (the edge
+    // less this step's Δy, `collidedWithObjectInternal` win 0x391ef4 /
+    // 0x391f44, compared at 0x3923df-0x3923e6). A fast mini wave moves 4.8 a
+    // step against a 6-unit box, so it can enter a D-blocked floor deeper
+    // than the current-position window; it came from above, so it lands.
+    if (wave && result === "death") {
+      const wh = 5 * sizeScale;
+      const floor = g > 0 ? c.y + c.hh : c.y - c.hh, ceil = g > 0 ? c.y - c.hh : c.y + c.hh;
+      if (player.yVel * g <= 0 && (preY - g * wh - floor) * g >= -1e-6) { result = "land"; landY = floor + g * wh; }
+      else if (player.yVel * g > 0 && (ceil - (preY + g * wh)) * g >= -1e-6) { result = "bump"; landY = ceil - g * wh; }
+    }
     // a slope the player may be riding onto hides the block face tucked
     // under it (`collidedWithObjectInternal`'s potential-slope scan): ToE 2
     // f21032, the real cube falls past the block beneath a ramp's tall end

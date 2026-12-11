@@ -55,6 +55,10 @@ export async function decodeLevelString(b64: string): Promise<Level> {
   let norm = b64
     .replace(/[\x00-\x1f]/g, "") // strip control chars (22.txt is wrapped in NULs)
     .replace(/-/g, "+").replace(/_/g, "/");
+  // whitespace is not data, and counted it breaks the padding: Day N Nite
+  // (82486863) ends `...==` and a space, which made it 4n+1 long and threw
+  norm = norm.replace(/\s+/g, "");
+  if (norm.length % 4 === 1) norm = norm.slice(0, -1);
   norm += "=".repeat((4 - (norm.length % 4)) % 4);
   // a very old online level is stored as the plain string, not compressed
   if (/^kS\d+,|^kA\d+,/.test(b64)) return parseLevelString(b64);

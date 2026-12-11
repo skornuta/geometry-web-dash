@@ -68,8 +68,24 @@ const gdRelay = (): Plugin => ({
 
 // `GD_BASE=./ npm run build` for a GitHub Pages project site that works under any
 // repo name (what `scripts/deploy-demo.sh` uses); "/" otherwise.
+/**
+ * Each production build gets an id, baked into the page and written to
+ * `version.json`: an open page polls the file and offers a refresh once the
+ * live id is no longer its own (src/updates.ts). The dev server stays "dev".
+ */
+const BUILD_ID = process.env.npm_lifecycle_event === "build" || process.argv.includes("build")
+  ? new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14) : "dev";
+const versionFile = (): Plugin => ({
+  name: "version-file",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD_ID }) });
+  },
+});
+
 export default defineConfig({
   base: process.env.GD_BASE ?? "/",
   server: { port: 3222 },
-  plugins: [gdRelay()],
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
+  plugins: [gdRelay(), versionFile()],
 });
