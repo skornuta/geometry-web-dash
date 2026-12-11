@@ -1158,10 +1158,6 @@ function centreOfPoints(
   return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 }
 
-function groupCentre(level: Level, group: number): { x: number; y: number } | null {
-  return centreOfPoints(groupMembers(level, group));
-}
-
 /** every trigger in the level, sorted by x so firing is a single moving index */
 /** `GJBaseGameLayer::getItemValue` (win 0x2341c0): 1 item, 2 timer, 3 points, 4 level time, 5 attempts */
 function itemValue(rt: TriggerRuntime, type: number, id: number): number {
@@ -1280,7 +1276,6 @@ function advMembers(level: Level, group: number): { g: number; pt: GroupPoint; r
 
 export function buildTriggers(level: Level): Trigger[] {
   const out: Trigger[] = [];
-  const centres = new Map<number, { x: number; y: number } | null>();
   const members = new Map<number, GroupPoint[]>();
   for (const o of level.objects) {
     if (!isTrigger(o.id)) continue;
@@ -1299,11 +1294,11 @@ export function buildTriggers(level: Level): Trigger[] {
       if (lead) centre = { x: lead.x, y: lead.y };
     }
     if (o.id === 2067) {
-      const g = propInt(o.props, P.SECONDARY_GROUP_ID, -1);
-      if (g > 0) {
-        if (!centres.has(g)) centres.set(g, groupCentre(level, g));
-        centre = centres.get(g) ?? undefined;
-      }
+      // the pivot is the centre group's main object — its parent, or its
+      // only member; several with no parent is no centre at all, and the
+      // objects scale in place (`processTransformActions` win 0x22c680)
+      const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
+      if (lead) centre = { x: lead.x, y: lead.y };
     }
     let moveTo: GroupPoint[] | undefined;
     let moveFrom: GroupPoint[] | undefined;
@@ -3782,8 +3777,9 @@ export function updateTriggers(
     } else if (w.kind === "scale") {
       // factors compound: the group is at 1 + (f-1)·k of its start
       const s = groupState(rt, w.group);
-      // (a negative factor passes through 0 on the way: never divide by it)
-      const m = (f: number, q: number) => (1 + (f - 1) * q) || 1e-6;
+      // (a negative factor passes through 0 on the way: the game holds the
+      // running factor at least 0.01 from 0, and 0 itself at +0.01)
+      const m = (f: number, q: number) => { const v = 1 + (f - 1) * q; return Math.abs(v) < 0.01 ? (v < 0 ? -0.01 : 0.01) : v; };
       s.sx *= m(w.fx, k) / m(w.fx, w.kPrev);
       s.sy *= m(w.fy, k) / m(w.fy, w.kPrev);
       w.kPrev = k;
