@@ -48,6 +48,8 @@ export interface GroupState {
   cx: number; cy: number;
   /** key 70: the objects orbit the centre but keep their own facing */
   lockRot: boolean;
+  /** the groups of the object the rotation turns about — see `orbitGroups` */
+  pivotGroups?: readonly number[];
   /**
    * A Rotate trigger with no pivot turns each object about itself: radians
    * CCW, added to the object's own rotation and never to its position
@@ -94,7 +96,7 @@ export interface Trigger {
    * A rotate trigger's centre of rotation, resolved at build time from the
    * group named by key 71. Static level data, so it never needs recomputing.
    */
-  centre?: { x: number; y: number };
+  centre?: { x: number; y: number; groups?: readonly number[] };
   /**
    * A move trigger in "target pos" mode (key 100). `moveTo` is the members of
    * the group named by key 71 — where the move lands — and `moveFrom` the
@@ -1375,17 +1377,13 @@ function followLeader(level: Level, group: number): GroupPoint | undefined {
 
 /** where a placed point is now: scaled and turned about its groups' centres, then moved */
 function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
-  let x = p.x, y = p.y, dx = 0, dy = 0;
+  let x = p.x, y = p.y;
   for (const g of p.groups) {
     const s = groupState(rt, g);
-    dx += s.dx; dy += s.dy;
     if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) { x = s.scx + (x - s.scx) * s.sx; y = s.scy + (y - s.scy) * s.sy; }
-    if (s.rot) {
-      const ca = Math.cos(s.rot), sa = Math.sin(s.rot), px = x - s.cx, py = y - s.cy;
-      x = s.cx + px * ca - py * sa; y = s.cy + px * sa + py * ca;
-    }
   }
-  return { x: x + dx, y: y + dy };
+  const o = orbitGroups(rt, p.groups, x, y);
+  return { x: o.x + o.dx, y: o.y + o.dy };
 }
 
 function advRefs(level: Level, o: LevelObject): Map<number, GroupPoint> | undefined {
@@ -1409,7 +1407,7 @@ export function buildTriggers(level: Level): Trigger[] {
   const members = new Map<number, GroupPoint[]>();
   for (const o of level.objects) {
     if (!isTrigger(o.id)) continue;
-    let centre: { x: number; y: number } | undefined;
+    let centre: { x: number; y: number; groups?: readonly number[] } | undefined;
     const membersOf = (g: number) => {
       if (!(g > 0)) return undefined;
       if (!members.has(g)) members.set(g, groupMembers(level, g));
@@ -1421,7 +1419,7 @@ export function buildTriggers(level: Level): Trigger[] {
       // member; a group of several with no parent gives no pivot (win
       // 0x22b972-0x22b9c4).
       const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
-      if (lead) centre = { x: lead.x, y: lead.y };
+      if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups };
     }
     if (o.id === 2067) {
       // the pivot is the centre group's main object — its parent, or its
@@ -1788,6 +1786,53 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
   // the copies above, not the originals, are what the clone resolves against
   reindexPulses(out);
   return out;
+}
+
+/**
+ * Where a point of an object in `groups` is turned to by the groups' centred
+ * rotations, and what is left of their moves to add on top.
+ *
+ * The game turns each object a step at a time about the pivot object's
+ * **current** position (win 0x22b940-0x22c04b). When the pivot rides with
+ * another of the object's groups — ReTraY's chain link swings about its ball
+ * while the whole crane, ball included, swings about the top — those steps
+ * add up to the inner group's whole turn about the pivot where it was placed,
+ * followed by the outer group's. So the rotating groups apply innermost first
+ * (a group before any group its pivot belongs to), each followed by its own
+ * move. One rotating group is the plain case: turn, then all the moves.
+ * APPROXIMATION: a pivot moved by groups the object is not in stays put.
+ */
+export function orbitGroups(
+  rt: TriggerRuntime, groups: readonly number[], x: number, y: number,
+): { x: number; y: number; rot: number; face: number; dx: number; dy: number } {
+  let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, lockRot = false, turning = 0;
+  for (const g of groups) {
+    const s = groupState(rt, g);
+    dx += s.dx; dy += s.dy;
+    if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; lockRot = s.lockRot; turning++; }
+  }
+  if (turning < 2) {
+    if (rot) {
+      const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
+      x = cx + px * ca - py * sa;
+      y = cy + px * sa + py * ca;
+    }
+    return { x, y, rot, face: lockRot ? 0 : rot, dx, dy };
+  }
+  const left = groups.filter((g) => groupState(rt, g).rot !== 0);
+  let face = 0;
+  dx = 0; dy = 0;
+  for (const g of groups) { const s = groupState(rt, g); if (!s.rot) { dx += s.dx; dy += s.dy; } }
+  while (left.length) {
+    let i = left.findIndex((g) => !left.some((f) => f !== g && groupState(rt, f).pivotGroups?.includes(g)));
+    if (i < 0) i = 0;
+    const s = groupState(rt, left.splice(i, 1)[0]);
+    const ca = Math.cos(s.rot), sa = Math.sin(s.rot), px = x - s.cx, py = y - s.cy;
+    x = s.cx + px * ca - py * sa + s.dx;
+    y = s.cy + px * sa + py * ca + s.dy;
+    if (!s.lockRot) face += s.rot;
+  }
+  return { x, y, rot, face, dx, dy };
 }
 
 export function groupState(rt: TriggerRuntime, group: number): GroupState {
@@ -3089,6 +3134,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       s.cx = t.centre.x;
       s.cy = t.centre.y;
       s.lockRot = lockRot;
+      s.pivotGroups = t.centre.groups;
       if (dur <= 0) {
         s.rot += delta;
         return;

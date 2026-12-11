@@ -39,7 +39,7 @@ import {
   type EnterTrigger,
 } from "../gd/enterEffect.ts";
 import {
-  buildTriggers, groupState, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
+  buildTriggers, groupState, orbitGroups, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
   resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup } from "../gd/triggers.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
@@ -1823,14 +1823,15 @@ export class LevelScene {
       // group transform first: a moved sprite has to be culled where it is now
       let dx = 0, dy = 0, alpha = 1;
       if (up) { const uo = this.objAt(it.obj); if (uo) { dx = up.x - uo.x; dy = up.y - uo.y; } }
-      let rot = 0, cx = 0, cy = 0, lockRot = false, spin = 0;
+      let rot = 0, spin = 0, gdx = 0, gdy = 0;
       let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true;
       if (rt && it.groups.length) {
         let hidden = false;
         for (const g of it.groups) {
           const gs = groupState(rt, g);
           dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
-          if (gs.rot) { rot += gs.rot; cx = gs.cx; cy = gs.cy; lockRot = gs.lockRot; }
+          gdx += gs.dx; gdy += gs.dy;
+          rot += gs.rot;
           spin += gs.spin;
           if (gs.sx !== 1 || gs.sy !== 1) {
             gsx *= gs.sx; gsy *= gs.sy;
@@ -1919,12 +1920,13 @@ export class LevelScene {
         iy = ay + (iy - ay) * gsy;
         iw *= gsx; ih *= gsy;
       }
-      if (rot) {
-        const ca = Math.cos(rot), sa = Math.sin(rot);
-        const px = ix - cx, py = iy - cy;
-        ix = cx + px * ca - py * sa;
-        iy = cy + px * sa + py * ca;
-        if (!lockRot && this.turns(it.obj)) irot += rot;
+      if (rot && rt) {
+        // (nested rotations included — `orbitGroups`; its moves replace the
+        // groups' share of dx, dy)
+        const o = orbitGroups(rt, it.groups, ix, iy);
+        ix = o.x; iy = o.y;
+        dx += o.dx - gdx; dy += o.dy - gdy;
+        if (this.turns(it.obj)) irot += o.face;
       }
       if (spin && this.turns(it.obj)) irot += spin;
       let x = ix + dx;

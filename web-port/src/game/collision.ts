@@ -7,7 +7,7 @@ import type { Level } from "../gd/level.ts";
 import { OBJECT_DEFS, type ObjectKind } from "../gd/objects.ts";
 import { HITBOXES, HITBOX_RADII } from "../gd/hitboxes.ts";
 import { P, propFloat, propInt, propBool } from "../gd/props.ts";
-import { parseGroups, groupState, type TriggerRuntime } from "../gd/triggers.ts";
+import { parseGroups, groupState, orbitGroups, type TriggerRuntime } from "../gd/triggers.ts";
 
 export type ColliderKind = "solid" | "hazard";
 
@@ -180,13 +180,11 @@ export const SPECIAL_BLOCKS: ReadonlyMap<number, SpecialBlock> = new Map([
 function placeInGroups(
   x0: number, y0: number, groups: number[], rt?: TriggerRuntime,
 ): { x: number; y: number; rot: number; face: number; sx: number; sy: number } | null {
-  let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, lockRot = false, spin = 0;
+  let spin = 0;
   let sx = 1, sy = 1, scx = 0, scy = 0, scaled = false;
   if (rt) {
     for (const g of groups) {
       const s = groupState(rt, g);
-      dx += s.dx; dy += s.dy;
-      if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; lockRot = s.lockRot; }
       spin += s.spin;
       if (s.sx !== 1 || s.sy !== 1) {
         sx *= s.sx; sy *= s.sy;
@@ -199,16 +197,12 @@ function placeInGroups(
   // a Scale trigger with a centre spreads the objects about it; without one
   // each object only grows in place
   if (scaled) { x = scx + (x - scx) * sx; y = scy + (y - scy) * sy; }
-  if (rot) {
-    // orbit the group's centre, then apply any move offset on top
-    const ca = Math.cos(rot), sa = Math.sin(rot);
-    const px = x - cx, py = y - cy;
-    x = cx + px * ca - py * sa;
-    y = cy + px * sa + py * ca;
-  }
-  // `face` is how far the object itself has turned: the orbit's angle unless
-  // locked, plus any rotation in place
-  return { x: x + dx, y: y + dy, rot, face: (lockRot ? 0 : rot) + spin, sx, sy };
+  if (!rt) return { x, y, rot: 0, face: 0, sx, sy };
+  // orbit the groups' centres (`orbitGroups`), then the moves on top; `face`
+  // is how far the object itself has turned — the orbits unless locked,
+  // plus any rotation in place
+  const o = orbitGroups(rt, groups, x, y);
+  return { x: o.x + o.dx, y: o.y + o.dy, rot: o.rot, face: o.face + spin, sx, sy };
 }
 
 /**
