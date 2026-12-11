@@ -2515,13 +2515,16 @@ export function simStep(
   }
   // a Player Control trigger let go of the button: held input does not count
   // again until it has really been released
-  if (trt?.jumpCut) {
-    if (!holding) trt.jumpCut = false;
+  // (per player: its P1 / P2 flags choose whose button it lets go of)
+  const cut = trt?.jumpCut;
+  if (cut && (cut[0] || cut[1])) {
+    if (!holding) cut[0] = cut[1] = false;
     else {
-      holding = false;
-      for (const p of s.dual ? [s.player, s.dual.player] : [s.player]) p.queuedHold = p.justHeld = false;
+      if (cut[0]) s.player.queuedHold = s.player.justHeld = false;
+      if (cut[1] && s.dual) s.dual.player.queuedHold = s.dual.player.justHeld = false;
     }
   }
+  const held = (i: 0 | 1) => holding && !cut?.[i];
   const hadDual = s.dual;
   s.player.inDual = !!s.dual;
   if (s.dual) s.dual.player.inDual = true;
@@ -2535,7 +2538,7 @@ export function simStep(
   const speedAtStart = s.run.speed;
   // controls switched off by an Options trigger (2899) read as released
   const off = s.triggers?.rt.controlsOff;
-  stepOne(s, world, dt, holding && !off?.[0], onDual, false);
+  stepOne(s, world, dt, held(0) && !off?.[0], onDual, false);
   const dual = s.dual;
   // A partner the portal spawned during this step already stands where
   // player 1 ended it — it is not stepped again: Deadlocked f17088, native p2
@@ -2549,7 +2552,7 @@ export function simStep(
     // — both keep the same x (the port's partner ran 0.314 ahead ever after).
     const speedAfterP1 = s.run.speed;
     s.run.speed = speedAtStart;
-    stepOne(dual, world, dt, holding && !off?.[1], undefined, true, s);
+    stepOne(dual, world, dt, held(1) && !off?.[1], undefined, true, s);
     if (s.run.speed === speedAtStart) s.run.speed = speedAfterP1;
     // either player dying ends the attempt
     if (dual.dead) {
