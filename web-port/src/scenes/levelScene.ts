@@ -14,7 +14,7 @@ import {
 import { SHEET_FILES, HD } from "../gd/sheets.ts";
 import { P, propInt, propFloat, propBool, propText } from "../gd/props.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
-import { parseHSV, transformColor } from "../gd/color.ts";
+import { parseHSV, transformColor, isNoHSV, type HSV } from "../gd/color.ts";
 import {
   CUSTOM_GLOW_HSV, INVISIBLE_IDS, TINTED_GLOW_IDS, GLOW_OFF_KEYS, glowFrameFor,
 } from "../gd/glow.ts";
@@ -165,6 +165,15 @@ interface DrawItem {
   ch: number;
   /** drawn from the object's detail slot; a pulse's main-only/detail-only reads it */
   detail: boolean;
+  /**
+   * The object's own HSV shift for this sprite's slot (keys 41/43 main, 42/44
+   * detail), laid over the live channel colour every frame, as
+   * `GameObject::updateMainColor` / `updateSecondaryColor` pass the channel
+   * colour through `GameToolbox::transformColor` when `m_usesHSV` is set.
+   * `hsvKey` is its raw string, the cache key.
+   */
+  hsv?: HSV;
+  hsvKey?: string;
   /** the object's own sprite, as opposed to a child or its glow (tooling reads it) */
   main?: boolean;
   /**
@@ -441,6 +450,40 @@ export class LevelScene {
     return out;
   }
   private rgbaCache = new Map<number, Rgba>();
+
+  /**
+   * The HSV shift the current object applies to a sprite coloured `col`: the
+   * main slot's (41/43), or the detail slot's (42/44) for a detail sprite of
+   * a two-colour object. A one-colour object keeps its colour in key 21
+   * whatever its type, and its HSV in 43 with it. The fixed black parts of an
+   * object's art are not a colour slot and take none.
+   */
+  private objectHsv(col: Rgba): { hsv: HSV; key: string } | undefined {
+    if (col.ch < 0 || this.curObj < 0) return undefined;
+    const o = this.level.objects[this.curObj];
+    if (!o) return undefined;
+    const two = (OBJECT_DEFS.get(o.id)?.secondaryCh ?? -1) >= 0;
+    const detail = col.detail === true && two;
+    if (col.ch === 1010 && propInt(o.props, detail ? P.SECONDARY_COLOR : P.MAIN_COLOR, 0) !== 1010) return undefined;
+    if (!propBool(o.props, detail ? P.SECONDARY_HSV_ENABLED : P.MAIN_HSV_ENABLED)) return undefined;
+    const key = o.props.get(detail ? P.SECONDARY_HSV : P.MAIN_HSV);
+    if (!key) return undefined;
+    const hsv = parseHSV(key);
+    return isNoHSV(hsv) ? undefined : { hsv, key };
+  }
+
+  /** `col` through an object's HSV; cached per channel and shift until the colours change */
+  private hsvShift(col: Rgba, hsv: HSV, key: string): Rgba {
+    const ck = `${col.ch}|${col.r}|${col.g}|${col.b}|${key}`;
+    const hit = this.hsvCache.get(ck);
+    if (hit) return hit;
+    const t = transformColor({ r: col.r * 255, g: col.g * 255, b: col.b * 255 }, hsv);
+    const out: Rgba = { ...col, r: t.r / 255, g: t.g / 255, b: t.b / 255 };
+    if (this.hsvCache.size > 20000) this.hsvCache.clear();
+    this.hsvCache.set(ck, out);
+    return out;
+  }
+  private hsvCache = new Map<string, Rgba>();
   private rgbaCacheRt: TriggerRuntime | null = null;
   private rgbaCacheTime = NaN;
 
@@ -763,10 +806,13 @@ export class LevelScene {
     const outlineFrames = outline && this.curAnim
       ? this.animFrameList(sheetName, sheet, frameName.replace(/^secretCoin_/, "secretCoin_b_"), this.curAnim.frames)
       : undefined;
+    const hsv = this.objectHsv(col);
+    const hc = hsv && col.ch !== -1 ? this.hsvShift(col, hsv.hsv, hsv.key) : col;
     this.items.push({
       tex: sheet.tex, texW: sheet.texW, texH: sheet.texH, frame,
       x, y, w, h, rot: spriteRotCCW,
-      r: col.r, g: col.g, b: col.b, a: col.a, blend: col.blend,
+      r: hc.r, g: hc.g, b: hc.b, a: col.a, blend: col.blend,
+      hsv: hsv?.hsv, hsvKey: hsv?.key,
       flipX, flipY,
       cull: Math.max(Math.abs(w), Math.abs(h)) * 0.75 + 30,
       ch: col.ch, detail: col.detail === true, main: this.curMain || undefined,
@@ -1939,6 +1985,8 @@ export class LevelScene {
       let col = it.ch >= 0
         ? this.liveRgba(it.ch, it as unknown as Rgba)
         : (it as unknown as Rgba);
+      // the item's own r/g/b already carry the shift; a live channel does not
+      if (it.hsv && col !== (it as unknown as Rgba)) col = this.hsvShift(col, it.hsv, it.hsvKey!);
       if (enterTints) col = this.enterTint(col, enterTints, it.detail === true);
       // Area Tint (3010): toward the tint channel by (1 − v)·amount
       if (rt && rt.areaTints.length && o) {
