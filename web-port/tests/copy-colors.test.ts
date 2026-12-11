@@ -158,3 +158,14 @@ test("even a neutral (0,1,1) copy HSV loses a unit to truncation", () => {
   rt.colors.get(7)!.copyHSV = { h: 0, s: 1, v: 1, sAbsolute: false, vAbsolute: false };
   assert.deepEqual([resolveColor(rt, 7).r], [110]);
 });
+
+test("1010 is always black and 1011 always white, whatever the table holds", () => {
+  const rt = empty();
+  ch(rt, 1010, { r: 255, g: 255, b: 255 });
+  ch(rt, 1011, { r: 12, g: 0, b: 0 });
+  ch(rt, 7, { copyChannel: 1010 });
+  const rgb = (c: { r: number; g: number; b: number }) => [c.r, c.g, c.b];
+  assert.deepEqual(rgb(resolveColor(rt, 1010)), [0, 0, 0]);
+  assert.deepEqual(rgb(resolveColor(rt, 1011)), [255, 255, 255]);
+  assert.deepEqual(rgb(resolveColor(rt, 7)), [0, 0, 0]);
+});

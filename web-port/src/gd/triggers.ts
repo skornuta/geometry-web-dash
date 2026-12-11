@@ -1971,6 +1971,13 @@ export function applyGroupPulses(
  */
 function playerChannel(rt: TriggerRuntime, ch: number): ColorState {
   const self = colorState(rt, ch);
+  // `activeColorForIndex` answers 1010 (Black) and 1011 (White) before any
+  // table lookup, so a header entry or colour trigger on them changes
+  // nothing — and a channel copying them copies the fixed colour
+  if (ch === 1010 || ch === 1011) {
+    const v = ch === 1010 ? 0 : 255;
+    return self.r === v && self.g === v && self.b === v ? self : { ...self, r: v, g: v, b: v };
+  }
   if (ch !== 1005 && ch !== 1006) return self;
   const pc = rt.playerColors[ch - 1005];
   // …and they **blend** (additive batch) by default:
