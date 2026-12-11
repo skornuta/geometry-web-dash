@@ -73,6 +73,8 @@ export interface Trigger {
   touch: boolean;
   /** key 87: a touch trigger may fire again on a later touch */
   multi: boolean;
+  /** the spawn remap this copy was fired under (Event triggers only) */
+  inRemap?: ReadonlyMap<number, number>;
   /** key 284 (`[0x6dc]`): both players share one touch instead of one each */
   singleTouch?: boolean;
   /** half-width / half-height of the trigger's object rect (30x30 x scale) */
@@ -864,7 +866,7 @@ export interface TriggerRuntime {
    * is material·10000 + player) the groups to spawn; and the step each key
    * last fired on, since a key fires once a step
    */
-  eventListeners: Map<string, { group: number; src?: number[]; ctl?: number; paused?: boolean }[]>;
+  eventListeners: Map<string, { group: number; src?: number[]; ctl?: number; paused?: boolean; remap?: ReadonlyMap<number, number> }[]>;
   eventFired: Map<string, number>;
   areaTints: { target: number; centerGroup: number; length: number; deadzone: number; tintCh: number;
     amount: number; inbound: boolean; detailOnly: boolean; t0: number; dur: number }[];
@@ -2277,7 +2279,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (!(ev > 0)) continue;
       const key = `${ev}:${extra}`, list = rt.eventListeners.get(key);
       if (propBool(t.props, 431)) { if (list) rt.eventListeners.set(key, list.filter((l) => l.group !== g)); }
-      else rt.eventListeners.set(key, [...(list ?? []), { group: g, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined }]);
+      else rt.eventListeners.set(key, [...(list ?? []), { group: g, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, remap: t.inRemap }]);
     }
     return;
   }
@@ -3419,6 +3421,11 @@ function spawnRemap(props: Map<number, string>): ReadonlyMap<number, number> | u
 
 /** `t` with its target groups passed through a spawn remap */
 function remapped(t: Trigger, remap: ReadonlyMap<number, number>): Trigger {
+  // an Event trigger keeps its own group 51 and stores a copy of the remap
+  // it was spawned with, which its listener applies when the event spawns
+  // the group (`triggerObject` win 0x4b88c0 passes it to
+  // `activateEventTrigger`, which copies it into the entry at 0x2322f8)
+  if (t.id === 3604) return { ...t, inRemap: remap };
   let props: Map<number, string> | null = null;
   for (const key of [P.TARGET_GROUP_ID, P.SECONDARY_GROUP_ID]) {
     const g = propInt(t.props, key, -1);
@@ -3842,7 +3849,7 @@ export function gameEvent(rt: TriggerRuntime, event: number, material = 0, playe
   if (rt.eventFired.get(key) !== rt.advTick) {
     rt.eventFired.set(key, rt.advTick);
     for (const l of rt.eventListeners.get(key) ?? []) {
-      if (l.group > 0 && !l.paused) spawnNow(rt, { group: l.group, src: l.src });
+      if (l.group > 0 && !l.paused) spawnNow(rt, { group: l.group, src: l.src, remap: l.remap });
     }
   }
   if (player !== 0) gameEvent(rt, event, material, 0);
