@@ -2329,7 +2329,12 @@ function stepCore(
         // `m_touchedRingObject`: the collision pass only **records** the ring.
         // `ringJump` runs from `updateJump`, so the jump itself happens at the
         // top of the next step, *before* the player moves — see `fireTouchedOrb`.
-        if (!s.usedOrbs.has(it.index)) s.touchedOrb = it;
+        // A press takes one ring of each kind (`PlayerObject::ringJump`, win
+        // 0x398c00: flags [0x98b] jump rings, [0x98c] toggle orbs — type 36 —
+        // and [0x98d] teleport orbs), and the first `ringJump` reached takes
+        // it. Orbit x 810 stacks two toggle orbs on one spot; only the first
+        // spawns the group that moves the spikes away.
+        if (!s.usedOrbs.has(it.index) && !(it.id === 1594 && s.touchedOrb?.id === 1594)) s.touchedOrb = it;
         break;
       case "pad":
         anyPad = true;

@@ -321,6 +321,8 @@ export async function startGarage(renderer: Renderer) {
   const loadVisibleIcons = () => {
     const first = page * PER_PAGE + 1;
     const want: [IconMode, number][] = [[previewMode, previewSelected()]];
+    // the colour page shows the kit's icon for every gamemode
+    if (popup) for (const rm of ROW_MODES) want.push([rm, clampIcon(rm, kit[rm] ?? 1)]);
     const m = mode();
     if (isIconTab(m)) {
       want.push([m, selected()]);

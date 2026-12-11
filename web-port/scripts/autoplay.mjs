@@ -44,6 +44,9 @@ const substepsAt = (x) => (FINE.length === 2 && x >= FINE[0] && x <= FINE[1] ? 1
 const BEAM = parseInt(flag("beam", "128"), 10);
 const outFile = flag("out", null);
 const quiet = args.includes("--quiet");
+// --no-ceiling drops the fly-over pruning below: a level that starts the player
+// high in the air (a spawn group, kA36) is above every ceiling it computes
+const noCeiling = args.includes("--no-ceiling");
 // --probe-x=19600,20500 reports, at each listed x, how the surviving beam is
 // made up: altitude spread, and the count per gamemode. This is what diagnosed
 // level 19 — the reported death was a straggler wall thousands of units past
@@ -187,7 +190,7 @@ for (; t < MAX_TICKS && beam.length; t++) {
         continue;
       }
       // inhuman fly-over — a world-y test, so not while gameplay runs vertically
-      if (!s.player.sideways && s.player.y > ceilingAt(s.player.x)) continue;
+      if (!noCeiling && !s.player.sideways && s.player.y > ceilingAt(s.player.x)) continue;
       next.push({ sim: s, holding, parent: node });
     }
   }

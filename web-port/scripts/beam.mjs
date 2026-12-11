@@ -63,6 +63,9 @@ export function key(s) {
     + `${Math.round(lat(p) / 3)}|${Math.round(p.yVel / 30)}|${p.onGround ? 1 : 0}|`
     + `${Math.round(s.run.speed)}`
     + robotKey(p) + snapKey(p)
+    // a toggle orb moves nothing of the player's but changes the level, and a
+    // press still waiting for an orb is not the same as no press
+    + `|O${s.usedOrbs?.size ?? 0}|Q${p.queuedHold ? 1 : 0}`
     + (d ? `|D${Math.round(d.y / 3)}|${Math.round(d.yVel / 30)}|${d.onGround ? 1 : 0}${robotKey(d)}${snapKey(d)}` : "");
 }
 
