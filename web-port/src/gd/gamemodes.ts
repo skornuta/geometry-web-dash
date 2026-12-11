@@ -54,7 +54,18 @@ export interface PlayerState extends CubeState {
    * last collision pass: a held button no longer re-jumps off the ground, only
    * a press not yet spent (`queuedHold`) does.
    */
-  noAutoJump: boolean;
+  /**
+   * The special-block flags (`m_stateNoAutoJump`, `m_stateDartSlide`,
+   * `m_stateHitHead`, `m_stateFlipGravity`) are **countdowns**: touching the
+   * block sets 2 (`collisionCheckObjects` win 0x215aa6-0x215ba1) and
+   * `PlayerObject::update` takes 1 off each after `updateJump` (win 0x389f32),
+   * so a block keeps working for one step after the player leaves it — the
+   * jump sees J for two more steps. Raised while > 0.
+   */
+  noAutoJump: number;
+  dartSlideT?: number;
+  hitHeadT?: number;
+  flipOnHitT?: number;
   /**
    * The spider orb took this press: a held button does not re-jump the cube
    * until it is let go. Dash f10382-10414: sent onto the ceiling by the orb,
@@ -201,7 +212,7 @@ export function freshPlayer(x: number, y: number): PlayerState {
     slopeTime: 0, slopeVelocity: 0,
     cameraYCenter: DEFAULT_CAMERA_Y_CENTER,
     mode: "cube", mini: false, holdTime: 0, jumping: false, dash: 0,
-    noAutoJump: false, usedCustomRing: false,
+    noAutoJump: 0, usedCustomRing: false,
     snapObject: -1, snapObjectX: 0, snapObjectY: 0, snapOffset: 0,
     groundGrace: 0, sideways: false, reversed: false,
   };
@@ -473,7 +484,7 @@ function stepCube(
   let consumed = false;
   /** a held button jumps after the frame's gravity — see `StepInput.pressed` */
   let afterGravity = false;
-  if (input.holding && !p.holdSpent && (p.onGround || p.groundGrace > 0) && (!p.noAutoJump || p.queuedHold)) {
+  if (input.holding && !p.holdSpent && (p.onGround || p.groundGrace > 0) && (!(p.noAutoJump > 0) || p.queuedHold)) {
     p.groundGrace = 0;
     p.yVel = speedConstants(speed).jump * (p.mini ? MINI_VEL : 1) * g;
     applySlopeBoost(p, g);

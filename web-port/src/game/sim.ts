@@ -1745,14 +1745,19 @@ function stepCore(
   // Special blocks (1755 D, 1813 J, 1829 S, 1859 H — see `SPECIAL_BLOCKS`):
   // invisible, never solid, and read against the full box before the solids
   // are resolved, because D and H change how this step's solids treat you.
-  let dartSlide = false, hitHead = false, noAutoJump = false, flipOnHit = false;
+  // Each is a countdown (see `PlayerState.noAutoJump`): the step's jump has
+  // already read it, so it drops by one here, and a touch sets it back to 2.
+  player.noAutoJump = Math.max(0, player.noAutoJump - 1);
+  player.dartSlideT = Math.max(0, (player.dartSlideT ?? 0) - 1);
+  player.hitHeadT = Math.max(0, (player.hitHeadT ?? 0) - 1);
+  player.flipOnHitT = Math.max(0, (player.flipOnHitT ?? 0) - 1);
   for (const it of world.nearInteractives(b, s.triggers?.rt)) {
     if (it.kind !== "special" || !touchesRect(b, it)) continue;
     switch (SPECIAL_BLOCKS.get(it.id)) {
-      case "D": dartSlide = true; break;
-      case "H": hitHead = true; break;
-      case "F": flipOnHit = true; break;
-      case "J": noAutoJump = true; break;
+      case "D": player.dartSlideT = 2; break;
+      case "H": player.hitHeadT = 2; break;
+      case "F": player.flipOnHitT = 2; break;
+      case "J": player.noAutoJump = 2; break;
       case "S":
         // the S block takes the press with the dash: a button held through it
         // does not re-jump on landing until it is let go (Dash f2253, USER-12)
@@ -1762,8 +1767,7 @@ function stepCore(
         break;
     }
   }
-  // J is read by the *next* step's jump, as the original reads last frame's flag
-  player.noAutoJump = noAutoJump;
+  const dartSlide = player.dartSlideT > 0, hitHead = player.hitHeadT > 0, flipOnHit = player.flipOnHitT > 0;
 
   // **Pads fire before the solids are resolved.** The game applies a pad
   // inside the same collision pass, so a pad reached on the frame the player

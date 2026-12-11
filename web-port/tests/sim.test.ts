@@ -1032,6 +1032,24 @@ test("a D block lets the wave slide along a solid instead of dying on it", () =>
   assert.ok(slid.player.x > 300, "past the block");
 });
 
+test("a special block keeps working for one step after the player leaves it (countdown 2)", () => {
+  // collisionCheckObjects win 0x215ab6 sets m_stateDartSlide = 2;
+  // PlayerObject::update win 0x389f39 takes one off every step
+  const world = worldOf([{ id: 1755, x: 300, y: 300 }, { id: 1813, x: 300, y: 300 }]);
+  const s = createSim(300, SPEEDS[1]);
+  s.player.mode = "wave";
+  s.player.y = 300;
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.dartSlideT, 2);
+  assert.equal(s.player.noAutoJump, 2);
+  s.player.x = 600; // well clear of both blocks
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.dartSlideT, 1, "still sliding the step after");
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.dartSlideT, 0);
+  assert.equal(s.player.noAutoJump, 0);
+});
+
 test("solids are resolved before hazards: a landing lifts the player clear of a spike's tip", () => {
   // Can't Let Go frame 2437, native: the cube drops past the spike at
   // (3165, 15) while its right edge overlaps the next block by 0.74 units;
