@@ -99,7 +99,7 @@ import {
 import { EndSequence } from "../gd/endSequence.ts";
 import { GhostTrail, ghostIcon, type GhostPose } from "../gd/ghostTrail.ts";
 import { easedValue } from "../gd/easing.ts";
-import { groupAnchor } from "../gd/triggers.ts";
+import { groupAnchor, moveWithCamera } from "../gd/triggers.ts";
 import { scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
 import type { CustomLevel } from "../gd/gmd.ts";
 import {
@@ -465,6 +465,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let offC: number | null = null;
   /** tooling: the last rendered view centre, world units */
   let lastView = { x: 0, y: 0 };
+  /** the view centre last frame, for Lock to Camera; null after a restart or restore */
+  let lockView: { x: number; y: number; rt: unknown } | null = null;
   /** the view's centre as drawn: `lastView` plus the camera offset (1916); what the harnesses read */
   let drawnView = { x: 0, y: 0 };
   /** the follow camera's centre y this frame (what a static's exit eases to), for the harnesses */
@@ -758,6 +760,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     bankProgress();
     bankJumps();
     resetSim(sim, startX, startSpeed, simStart());
+    lockView = null;
     cheated = cheating(gigaHack());
     frameBack.length = 0;
     hitboxTrail.length = 0;
@@ -1342,6 +1345,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       e.preventDefault();
       const f = frameBack.pop()!;
       restoreSim(sim, f.snap);
+      lockView = null;
       camY = f.camY;
       deadFor = 0;
       return;
@@ -2050,6 +2054,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     lastView = { x: sX, y: sY };
     const vX = sX + offX, vY = sY + offY;
     drawnView = { x: vX, y: vY };
+    // Lock to Camera moves follow the view centre (see `moveWithCamera`); a
+    // restarted or restored run has a new trigger runtime, and no movement
+    if (rtc) {
+      if (lockView && lockView.rt === rtc && !paused) moveWithCamera(rtc, vX - lockView.x, vY - lockView.y);
+      lockView = { x: vX, y: vY, rt: rtc };
+    }
     renderer.camera = { x: vX + shake.x + camShake.x, y: vY + shake.y + camShake.y, scale: scale * zoom,
       mirrorX: run.mirrored, flipScale: 1 - 2 * flipK, rotation: angle };
     // the screen shaders (2919–2923) post-process the world, not the HUD

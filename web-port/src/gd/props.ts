@@ -60,6 +60,9 @@ export const P = {
   GROUP_IDS: 57,      // "." separated
   LOCK_TO_PLAYER_X: 58,
   LOCK_TO_PLAYER_Y: 59,
+  /** `m_lockToCameraX` / `m_lockToCameraY` (Move) */
+  LOCK_TO_CAMERA_X: 141,
+  LOCK_TO_CAMERA_Y: 142,
   COPY_OPACITY: 60,
   EDITOR_LAYER_2: 61,
   SPAWN_TRIGGERED: 62,

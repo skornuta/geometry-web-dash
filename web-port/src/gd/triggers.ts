@@ -448,6 +448,13 @@ type Tween = Eased & (
      * `atX`/`atY` are where the player was when it started.
      */
     lockX: boolean; lockY: boolean; atX: number; atY: number;
+    /**
+     * Keys 141 / 142 — the axis follows the camera's movement instead
+     * (`prepareMoveActions` win 0x25f64b-0x25f710: the player lock is tested
+     * first, so an axis locked to both follows the player). Fed by
+     * `moveWithCamera`.
+     */
+    camX: boolean; camY: boolean;
     /** keys 143 / 144: the share of the player's movement the lock passes on (a 0 key is 1.0) */
     modX: number; modY: number;
     /** eased progress and player position at the last step, so each move can
@@ -2840,6 +2847,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
           toX: dx, toY: dy, t: 0, dur, ...ease,
           lockX: propBool(t.props, P.LOCK_TO_PLAYER_X),
           lockY: propBool(t.props, P.LOCK_TO_PLAYER_Y),
+          camX: propBool(t.props, P.LOCK_TO_CAMERA_X), camY: propBool(t.props, P.LOCK_TO_CAMERA_Y),
           atX: playerX, atY: playerY,
           // `runMoveCommand` (m1 0x447558, 0x4475cc..0x4475dc): a modifier of 0 becomes 1.0
           modX: lockModifier(t.props, 143), modY: lockModifier(t.props, 144),
@@ -3487,6 +3495,28 @@ function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, pl
  * y delta it hands the lock-to-player moves when it differs from the
  * player's own expected movement by more than 16 substeps' worth.
  */
+/**
+ * Lock to Camera (Move keys 141 / 142): carry each running locked move by the
+ * camera's movement times its modifier (keys 143 / 144); the y share is
+ * rounded to float32, as the game's is (win 0x25f6f4).
+ *
+ * The game measures the movement of the camera's centre (`m_cameraPosition`
+ * plus half the window over the zoom, win 0x23e4e9-0x23e595) once a physics
+ * step and the moves use the previous step's (0x2382ba-0x2382ee).
+ * APPROXIMATION: the port places its camera once a frame, outside the
+ * simulation, so the scene hands this the whole frame's movement right after
+ * placing it, and a headless run (no camera) never moves these groups.
+ */
+export function moveWithCamera(rt: TriggerRuntime, dx: number, dy: number) {
+  if (dx === 0 && dy === 0) return;
+  for (const w of rt.tweens) {
+    if (w.kind !== "move" || (!w.camX && !w.camY)) continue;
+    const s = groupState(rt, w.group);
+    if (w.camX && !w.lockX) s.dx += w.modX * dx;
+    if (w.camY && !w.lockY) s.dy += Math.fround(w.modY * dy);
+  }
+}
+
 export function updateTriggers(
   rt: TriggerRuntime, triggers: Trigger[], playerX: number, dt: number, playerY = 0,
   teleported = false,
