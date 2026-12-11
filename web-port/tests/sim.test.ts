@@ -1354,6 +1354,22 @@ test("a force block pushes after the clamp, scaled by the mode's gravity", () =>
   assert.ok(Math.abs(s.player.yVel - (810 + 4.2 * 0.9 * 54 / 4)) < 0.01, `861.03, got ${s.player.yVel}`);
 });
 
+test("a gravity pad flips the dual partner too (GJBaseGameLayer::flipGravity, win 0x2159f2)", () => {
+  const world = worldOf([{ id: 286, x: 300, y: 135 }, { id: 67, x: 400, y: 3 }]);
+  const s = createSim(285, SPEEDS[1]);
+  s.player.y = 135;
+  s.player.onGround = false;
+  for (let i = 0; i < Math.round(0.2 / STEP) && !s.dead && !s.dual; i++) simStep(s, world, STEP, false);
+  assert.ok(s.dual);
+  s.player.x = 400; s.player.y = 15; s.player.yVel = 0; s.player.onGround = true;
+  s.dual.player.x = 400; s.dual.player.y = 200;
+  assert.equal(s.player.gravityFlipped, false);
+  assert.equal(s.dual.player.gravityFlipped, true);
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.gravityFlipped, true, "the pad turned player 1 over");
+  assert.equal(s.dual.player.gravityFlipped, false, "and player 2 with it");
+});
+
 test("a dual has a ground and a ceiling for every mode (updateDualGround / destroyFromHitHead)", () => {
   // centre 135, two cubes: the grounds sit 135 either side
   const world = worldOf([{ id: 286, x: 300, y: 135 }]);

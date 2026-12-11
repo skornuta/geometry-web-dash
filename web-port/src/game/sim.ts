@@ -1121,6 +1121,24 @@ function spawnDual(s: SimState, portalY: number): SimState {
  * a position on F + 2. One frame of a 600 u/s flip is 2.5 units, and it was
  * enough to clip a solid the real run passes.
  */
+/**
+ * `GJBaseGameLayer::flipGravity` (win 0x212b00): when a flip changes the
+ * player and the two dual players are in the same mode, the other one gets
+ * `flipGravity(!flip)` too — unless an Options trigger unlinked them (key 160,
+ * layer+0x860). The gravity portals (win 0x214cd1/0x214d8e/0x214e53), the
+ * gravity pad (type 10, `collisionCheckObjects` win 0x2159f2) and the rings
+ * (`ringJump`, win 0x3990e7 and five more) all flip through it. Windy
+ * Landscape x 13995: the blue pad turns player 1 over and player 2 drops from
+ * the ceiling onto the plank, as the showcase shows.
+ */
+function linkDualGravity(s: SimState, root: SimState, player: PlayerState, wasFlipped: boolean) {
+  const partner = s === root ? root.dual : root;
+  if (partner && player.gravityFlipped !== wasFlipped
+    && partner.player.mode === player.mode && !root.triggers?.rt.options.unlinkDualGravity) {
+    flipGravity(partner.player, !player.gravityFlipped);
+  }
+}
+
 function fireTouchedOrb(
   s: SimState, holding: boolean, root: SimState, world?: WorldView,
   slot: 0 | 1 = s === root ? 0 : 1,
@@ -1153,10 +1171,12 @@ function fireTouchedOrb(
   }
   // 2.2's spider orb (3004, `GameObjectType` SpiderOrb) flips the player to
   // the surface along its gravity, as the spider's own jump does
+  const wasFlipped = player.gravityFlipped;
   if (it.id === 3004 && world) {
     spiderOrbJump(player, world, s.triggers?.rt, it.props);
     player.holdSpent = true;
   } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
+  linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
   root.jumps++;
   // the scene's activation wave — pushed here rather than diffed out of
@@ -1781,7 +1801,9 @@ function stepCore(
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
     if (it.id === 67 && !gravityPadFaces(it, player)) continue;
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
+      const wasFlipped = player.gravityFlipped;
       activatePad(it.id, player);
+      linkDualGravity(s, root, player, wasFlipped);
       spendPad(s, it);
       note(s, `pad ${it.id}`);
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
@@ -2358,7 +2380,9 @@ function stepCore(
         // facing test above is the game's whole guard (see `gravityPadFaces`),
         // so a pad on the opposite surface fires while the first is still touched.
         if (!padsFired.has(it.index) && !was && !padSpent(s, it)) {
+          const wasFlipped = player.gravityFlipped;
           activatePad(it.id, player);
+          linkDualGravity(s, root, player, wasFlipped);
           root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           spendPad(s, it);
           note(s, `pad ${it.id}`);
@@ -2447,7 +2471,9 @@ function stepCore(
       seen.add(o.index);
       if (o.kind === "pad" && !padSpent(s, o) && (o.id !== 67 || gravityPadFaces(o, player))) {
         nowTouching.add(o.index);
+        const wasFlipped = player.gravityFlipped;
         activatePad(o.id, player);
+        linkDualGravity(s, root, player, wasFlipped);
         spendPad(s, o);
         root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: o.obj, id: o.id, index: o.index, ...toWorld(player, o.x, o.y) });
         note(s, `pad ${o.id} at teleport exit`);
