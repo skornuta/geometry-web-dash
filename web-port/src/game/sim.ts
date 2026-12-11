@@ -2262,8 +2262,10 @@ function stepCore(
             s.ground = null;
           }
           const partner = s === root ? root.dual : root;
+          // (not once an Options trigger has unlinked dual gravity, key 160:
+          // `flipGravity` win 0x212b3f reads layer+0x860 first)
           if ((it.id === 10 || it.id === 11) && partner && player.gravityFlipped !== wasFlipped
-            && partner.player.mode === player.mode) {
+            && partner.player.mode === player.mode && !root.triggers?.rt.options.unlinkDualGravity) {
             flipGravity(partner.player, !player.gravityFlipped);
             // The partner then meets the portal on its own pass this frame
             // and, being on the other gravity now, flips back — flipping player

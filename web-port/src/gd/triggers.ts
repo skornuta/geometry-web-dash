@@ -3559,8 +3559,8 @@ function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, pl
  * ground (161, `toggleGroundVisibility`), the middleground (195), player 1 or 2
  * (162 / 163), the attempt count (532); the trail drawn additive (159); a
  * respawn delay in seconds (573 / 574, 0 = the game's own); the music kept on
- * death (575) and the death sound skipped (576). Unlink dual gravity (160) and
- * boost slide (593) change the players' physics and are recorded only.
+ * death (575) and the death sound skipped (576); unlink dual gravity (160)
+ * stops a flip carrying over to the partner. Boost slide (593) is recorded only.
  */
 export interface LevelOptions {
   streakAdditive: boolean; unlinkDualGravity: boolean;
