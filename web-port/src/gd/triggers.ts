@@ -770,6 +770,10 @@ export interface TriggerRuntime {
   ghost: boolean;
   /** Hide / Show player triggers (1612 / 1613): the icons are not drawn while set */
   playerHidden: boolean;
+  /** the Options trigger's (2899) switches; see `freshOptions` */
+  options: LevelOptions;
+  /** set by the sim each step: a second player exists (`[layer + 0x422]`) */
+  dualActive?: boolean;
   /** BG Effect Off (1818) is in force: the flying modes' glitter is stopped until BG Effect On (1819) */
   bgEffectOff: boolean;
   /**
@@ -1415,7 +1419,7 @@ function has22Changes(level: Level): boolean {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], activated: new Set(), spawnGuard: new Set(), uid22: has22Changes(level), time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, bgEffectOff: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: false, wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1452,6 +1456,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.endHit = false;
   rt.ghost = false;
   rt.playerHidden = false;
+  rt.options = freshOptions();
   rt.bgEffectOff = false;
   rt.controlsOff = [false, false];
   rt.bgIndex = null;
@@ -1543,6 +1548,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.endHit = snap.endHit;
   rt.ghost = snap.ghost;
   rt.playerHidden = snap.playerHidden;
+  rt.options = { ...snap.options };
   rt.bgEffectOff = snap.bgEffectOff;
   rt.controlsOff = [...snap.controlsOff];
   rt.bgIndex = snap.bgIndex;
@@ -1605,7 +1611,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -3009,12 +3015,28 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (bg > 0) rt.bgIndex = bg;
       return;
     }
-    case 2899: { // options: only the two control switches are modelled
-      const set = (k: number, i: 0 | 1) => {
+    case 2899: { // options (`processOptionsTrigger` win 0x223d50)
+      // each setting is 0 = leave as it is, 1 = on, anything else = off
+      const set = (k: number, apply: (on: boolean) => void) => {
         const v = propInt(t.props, k, 0);
-        if (v !== 0) rt.controlsOff[i] = v === 1;
+        if (v !== 0) apply(v === 1);
       };
-      set(165, 0); set(199, 1);
+      const o = rt.options;
+      set(165, (on) => { rt.controlsOff[0] = on; });
+      set(199, (on) => { rt.controlsOff[1] = on; });
+      set(159, (on) => { o.streakAdditive = on; });
+      set(160, (on) => { o.unlinkDualGravity = on; });
+      set(161, (on) => { o.hideGround = on; });
+      set(195, (on) => { o.hideMG = on; });
+      set(162, (on) => { o.hideP1 = on; });
+      // player 2 only while there is one (0x223e25)
+      set(163, (on) => { if (rt.dualActive) o.hideP2 = on; });
+      set(532, (on) => { o.hideAttempts = on; });
+      set(575, (on) => { o.audioOnDeath = on; });
+      set(576, (on) => { o.noDeathSFX = on; });
+      set(593, (on) => { o.boostSlide = on; });
+      // key 574 clamped to 1..10 s when on; off puts the default back (0x223efa-0x223f2c)
+      set(573, (on) => { o.respawnTime = on ? Math.min(10, Math.max(1, propFloat(t.props, 574, 0))) : 0; });
       return;
     }
     case 2904: { // shader setup: key 192 resets every screen shader
@@ -3528,6 +3550,27 @@ function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, pl
  * simulation, so the scene hands this the whole frame's movement right after
  * placing it, and a headless run (no camera) never moves these groups.
  */
+/**
+ * The Options trigger's settings, as `GJBaseGameLayer` keeps them: hide the
+ * ground (161, `toggleGroundVisibility`), the middleground (195), player 1 or 2
+ * (162 / 163), the attempt count (532); the trail drawn additive (159); a
+ * respawn delay in seconds (573 / 574, 0 = the game's own); the music kept on
+ * death (575) and the death sound skipped (576). Unlink dual gravity (160) and
+ * boost slide (593) change the players' physics and are recorded only.
+ */
+export interface LevelOptions {
+  streakAdditive: boolean; unlinkDualGravity: boolean;
+  hideGround: boolean; hideMG: boolean; hideP1: boolean; hideP2: boolean; hideAttempts: boolean;
+  audioOnDeath: boolean; noDeathSFX: boolean; boostSlide: boolean;
+  respawnTime: number;
+}
+export function freshOptions(): LevelOptions {
+  return {
+    streakAdditive: false, unlinkDualGravity: false, hideGround: false, hideMG: false, hideP1: false, hideP2: false,
+    hideAttempts: false, audioOnDeath: false, noDeathSFX: false, boostSlide: false, respawnTime: 0,
+  };
+}
+
 export function moveWithCamera(rt: TriggerRuntime, dx: number, dy: number) {
   if (dx === 0 && dy === 0) return;
   for (const w of rt.tweens) {

@@ -113,7 +113,9 @@ const RESPAWN_DELAY = 0.8;
 /** Giga-Hack Instant Respawn skips the wait */
 /** Giga-Hack No Camera Zoom: zoom triggers are ignored */
 const ghZoom = (zoom: number | undefined) => gigaHack().noCameraZoom ? 1 : zoom ?? 1;
-const respawnDelay = () => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds : RESPAWN_DELAY;
+/** Giga-Hack first, then an Options trigger's respawn time (2899 keys 573/574), then the game's 0.8 s */
+const respawnDelay = (levelTime = 0) => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds
+  : levelTime > 0 ? levelTime : RESPAWN_DELAY;
 /** practice mode's on-screen checkpoint buttons, in design units from the screen's centre (see the HUD block) */
 const CHECKPOINT_BTN_Y = -120.6;
 const CHECKPOINT_PLACE_X = -28.2;
@@ -1125,7 +1127,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let pressUnseen = false;
   let releaseAfterStep = false;
   const press = () => {
-    if (sim.dead && deadFor >= respawnDelay()) retryRequested = true;
+    if (sim.dead && deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime)) retryRequested = true;
     if (!sim.dead && !paused && !completed) {
       const nowMs = performance.now();
       info.clicks.push(nowMs);
@@ -1456,9 +1458,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA) — ordinary alpha — and only
         // swaps in (GL_SRC_ALPHA, GL_ONE) when the layer's streak-blend flag
         // (`[0x32c]`) is on. That flag is zero-initialised and the only thing
-        // that sets it is a 2.2 options trigger, which none of the 22 levels
-        // carries, so the classic levels draw the trail with plain alpha.
-        renderer.drawQuadRaw(t.tex, "normal",
+        // that sets it is a 2.2 options trigger (2899 key 159), which none of
+        // the 22 levels carries, so the classic levels draw it with plain alpha.
+        renderer.drawQuadRaw(t.tex, sim.triggers?.rt.options.streakAdditive ? "additive" : "normal",
           px0, py0, 0, pv, pa, q.x0, q.y0, 0, q.v, q.alpha,
           q.x1, q.y1, 1, q.v, q.alpha, px1, py1, 1, pv, pa,
           col[0] / 255, col[1] / 255, col[2] / 255);
@@ -1703,7 +1705,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     } else if (sim.dead) {
       deadFor += frame;
       // `Auto-Retry` off: the player restarts with a press once the death has played out
-      if (deadFor >= respawnDelay() && (save.settings().autoRetry || retryRequested)) {
+      if (deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime) && (save.settings().autoRetry || retryRequested)) {
         retryRequested = false;
         if (practice && checkpoints.length) respawnAtCheckpoint();
         else reset();
@@ -1813,8 +1815,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       pfx1?.stopAll();
       pfx2?.stopAll();
       if (!gh.noDeathEffect) shake.add(DEATH_SHAKE);
-      audio.stopMusic();
-      void audio.playSfx(SFX.death);
+      // Options trigger 575 keeps the music going, 576 skips the death sound
+      const opts = sim.triggers?.rt.options;
+      if (!opts?.audioOnDeath) audio.stopMusic();
+      if (!opts?.noDeathSFX) void audio.playSfx(SFX.death);
     }
     if (!sim.dead) deathPlayed = false;
 
@@ -2287,7 +2291,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     scene.drawBackground(vX, vY, zvW, zvH);
     layerClose(1);
     layerOpen(2);
-    if (!gigaHack().showLayout) scene.drawMiddleground(vX, vY, zvW, zvH, zoom);
+    if (!gigaHack().showLayout && !sim.triggers?.rt.options.hideMG) scene.drawMiddleground(vX, vY, zvW, zvH, zoom);
     layerClose(2);
     // breakable blocks the player has smashed stop being drawn as well as
     // colliding; the set is per-attempt and cleared by resetSim
@@ -2654,8 +2658,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         }
         drawEndWorld(renderer, endSeq, endTex, { p1: P1, p2: P2 }, viewW, viewH);
       } else if (!sim.triggers?.rt.playerHidden) { // Hide Player (1612) until Show Player (1613)
-        drawPlayerIcon(player);
-        if (sim.dual) drawPlayerIcon(sim.dual.player);
+        const opts = sim.triggers?.rt.options;
+        if (!opts?.hideP1) drawPlayerIcon(player);
+        if (sim.dual && !opts?.hideP2) drawPlayerIcon(sim.dual.player);
       }
     } else if (boom && boomFrames.length && explode) {
       // `playDeathEffect` +280..740: frames (1 or 2)..11 at `delay` each, the
@@ -2688,7 +2693,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const centre = sim.dual
         ? (player.cameraYCenter + sim.dual.player.cameraYCenter) / 2
         : player.cameraYCenter;
-      if (edge > 0) scene.drawGround(vX, vY, zvW, zvH, Math.max(0, centre - edge), centre + edge);
+      // Options trigger 161 hides the ground (`toggleGroundVisibility`)
+      if (sim.triggers?.rt.options.hideGround) { /* hidden */ }
+      else if (edge > 0) scene.drawGround(vX, vY, zvW, zvH, Math.max(0, centre - edge), centre + edge);
       else scene.drawGround(vX, vY, zvW, zvH);
     }
     layerClose(13);
@@ -2790,7 +2797,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // a second variable of its own (0134), which the port does not expose, so
     // in practice the counter shows as it does by default (`updateAttempts`,
     // win 0x3b9d0f-0x3b9db7)
-    if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts && !gigaHack().hideAttempts) {
+    if (font && attemptLabel && !paused && !completed && !save.settings().hideAttempts && !gigaHack().hideAttempts
+      && !sim.triggers?.rt.options.hideAttempts) {
       font.draw(renderer, `Attempt ${gigaHack().totalAttempts && scoredBase ? save.levelStats(levelNum).attempts : attempts}`, attemptLabel.x, attemptLabel.y,
         0.32, 1, 1, 1, 0.85, 0);
     }

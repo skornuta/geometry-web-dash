@@ -1359,6 +1359,7 @@ function stepOneCore(
   // reached is already applied when collision runs this step.
   if (s.triggers && !skipTriggers) {
     // playerY matters for move triggers that lock to the player (key 59)
+    s.triggers.rt.dualActive = !!s.dual;
     updateTriggers(s.triggers.rt, s.triggers.list, player.x, dt * Math.min(1, s.triggers.rt.timeWarp), player.y, !!s.teleportedStep);
     s.teleportedStep = false;
     // the blocks have just moved with their groups, so the collision triggers
