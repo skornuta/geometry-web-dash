@@ -886,7 +886,10 @@ export class LevelScene {
         const w = gl.w * scale, h = gl.h * scale;
         // glyph centre in the text's own unrotated frame, then rotated onto it
         const lx = penX + gl.xoffset * scale + w / 2;
-        const ly = baseY + (font.font.base - gl.yoffset - gl.h) * scale + h / 2;
+        // CCLabelBMFont::createFontChars: glyph centre `commonHeight - yoffset -
+        // h/2` above the label's bottom (lineHeight, not the font's base), the
+        // label anchored at its centre — ReTraY's counter box at x 9553
+        const ly = baseY + (font.font.lineHeight - gl.yoffset - gl.h) * scale + h / 2;
         this.items.push({
           tex: font.tex, texW: sheet.texW, texH: sheet.texH,
           frame: {
@@ -2267,7 +2270,8 @@ export class LevelScene {
         if (gl.w > 0 && gl.h > 0) {
           const w = gl.w * c.scale, h = gl.h * c.scale;
           const lx = penX + gl.xoffset * c.scale + w / 2;
-          const ly = baseY + (font.font.base - gl.yoffset - gl.h) * c.scale + h / 2;
+          // (as text objects: `commonHeight - yoffset - h/2`, centred)
+          const ly = baseY + (font.font.lineHeight - gl.yoffset - gl.h) * c.scale + h / 2;
           r.draw(font.tex, font.font.scaleW, font.font.scaleH,
             { x: gl.x, y: gl.y, w: gl.w, h: gl.h, rotated: false,
               offsetX: 0, offsetY: 0, sourceW: gl.w, sourceH: gl.h },
