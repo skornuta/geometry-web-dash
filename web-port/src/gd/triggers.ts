@@ -118,6 +118,8 @@ export interface Trigger {
   adv?: { g: number; pt: GroupPoint; rot: number }[];
   /** the main object of an Advanced Follow trigger's direction reference group (key 565) */
   advRefs?: Map<number, GroupPoint>;
+  /** an SFX / Song trigger's proximity sources, group 51's objects */
+  proxSrc?: GroupPoint[];
   /** a Follow Player Y trigger's (1814) target members: the first is where the group is measured from */
   followYOf?: GroupPoint[];
   /** an Animate Keyframe trigger's (3033) animations, resolved at build time */
@@ -297,6 +299,8 @@ export interface SongRequest {
   start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; prep: boolean;
   /** key 400: start the request prepared on `channel` */
   loadPrep?: boolean;
+  /** the trigger whose proximity volume (group 51 > 0) scales this sound — see `proximityVolume` */
+  prox?: Trigger;
   /** an Edit Song trigger (3605) instead: stop the channel, or ease its volume / speed over `dur` seconds */
   edit?: { stop: boolean; volume?: number; speed?: number; dur: number };
   /**
@@ -1208,6 +1212,64 @@ export function counterText(
   return `${t < 0 ? "-" : ""}${sec}.${String(cc).padStart(2, "0")}`;
 }
 
+/**
+ * An SFX / Song trigger's proximity volume, `GJBaseGameLayer::
+ * volumeForProximityEffect` (win 0x2425f0) with `getMinDistance` (0x2429c0).
+ * The listener is the camera centre (key 428), player 1 (138, and the nearer
+ * of both under 200 in a dual), player 2 (200), else group 71's main object;
+ * the sources are group 51's objects that are not toggled off. Keys 424-426
+ * are three stacked distances (×3 units) and 421-423 the volumes at them,
+ * linear between in single precision; 458 picks the distance: 0 straight
+ * line, 1 |dx|, 2 dx, 3 −dx, 4 |dy|, 5 dy, 6 −dy.
+ */
+export function proximityVolume(
+  rt: TriggerRuntime, t: Trigger,
+  at: { p1: { x: number; y: number }; p2: { x: number; y: number } | null; cam: { x: number; y: number } },
+): number {
+  const f = Math.fround;
+  const objs = t.proxSrc;
+  if (!objs || !objs.length) return 1;
+  const p = t.props;
+  let L: { x: number; y: number } | null = null, both = false;
+  if (propBool(p, 428)) L = at.cam;
+  else if (propBool(p, 138)) { L = at.p1; both = propBool(p, 200) && !!at.p2; }
+  else if (propBool(p, 200)) L = at.p2 ?? at.p1;
+  else if (t.followLeader) L = pointNow(t.followLeader, rt);
+  if (!L) return 1;
+  const k = (key: number) => Math.max(0, propInt(p, key, 0));
+  const a = f(3 * k(424)), b = f(f(3 * k(425)) + a), c = f(f(3 * k(426)) + b);
+  const mode = propInt(p, 458, 0);
+  const minDist = (l: { x: number; y: number }) => {
+    let m = 2147483648;
+    if (mode < 0 || mode > 6) return m;
+    for (const o of objs) {
+      if (o.groups.some((g) => !groupState(rt, g).enabled)) continue;
+      const q = pointNow(o, rt);
+      const dx = f(q.x - l.x), dy = f(q.y - l.y);
+      const v = mode === 0 ? f(Math.hypot(dx, dy)) : mode === 1 ? Math.abs(dx) : mode === 2 ? dx
+        : mode === 3 ? f(l.x - q.x) : mode === 4 ? Math.abs(dy) : mode === 5 ? dy : f(l.y - q.y);
+      m = Math.min(v, m);
+      if (m <= a) break;
+    }
+    return m;
+  };
+  let d = minDist(L);
+  if (both && d > a) { const d2 = minDist(at.p2!); if (!(d2 > d)) d = d2; }
+  const vN = propFloat(p, 421, 0), vM = propFloat(p, 422, 0), vF = propFloat(p, 423, 0);
+  let lo = vN, hi = vF, tt: number;
+  if (d <= a) tt = 0;
+  else if (d >= c) tt = 1;
+  else {
+    let s0 = a, e = c;
+    if (b > 0) {
+      if (d >= b) { lo = vM; hi = vF; s0 = b; }
+      else { lo = vN; hi = vM; e = b; }
+    }
+    tt = s0 === e ? 0 : f(f(d - s0) / f(e - s0));
+  }
+  return f(f(f(f(hi) - f(lo)) * tt) + f(lo));
+}
+
 /** `GJBaseGameLayer::getItemValue` (win 0x2341c0): 1 item, 2 timer, 3 points, 4 level time, 5 attempts */
 function itemValue(rt: TriggerRuntime, type: number, id: number): number {
   switch (type) {
@@ -1380,7 +1442,8 @@ export function buildTriggers(level: Level): Trigger[] {
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
       centre, moveTo, moveFrom, moveToLead, moveFromLead,
-      followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
+      followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 || o.id === 1934 || o.id === 3602 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
+      proxSrc: (o.id === 1934 || o.id === 3602) && propInt(o.props, P.TARGET_GROUP_ID, 0) > 0 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, 0)) : undefined,
       advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
       adv: o.id === 3016 || o.id === 3660 ? advMembers(level, propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
       followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
@@ -2846,14 +2909,16 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: propBool(t.props, 399),
+        prox: t.proxSrc ? t : undefined,
       });
       return;
     }
     case 3602: {
       // **SFX** (win 0x241c50): the library sound of key 392 plays with the
       // trigger's volume, pitch, window, fades and loop; with key 415 the
-      // sound already playing under the unique id (416) stops first.
-      // APPROXIMATION: the proximity volume (group 51) is not applied.
+      // sound already playing under the unique id (416) stops first. Its
+      // proximity volume (`prox`) is applied by the scene, which also holds
+      // back a sound that would start at ≤ 0.
       const id = propInt(t.props, 392, 0);
       if (id > 0) rt.songs.push({
         song: id, channel: -1,
@@ -2862,6 +2927,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: false,
         sfx: { groups: t.groups, sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: propBool(t.props, 415), byGroup: 0 },
+        prox: t.proxSrc ? t : undefined,
       });
       return;
     }

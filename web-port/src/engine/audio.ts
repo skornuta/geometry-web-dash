@@ -198,7 +198,7 @@ export class AudioEngine {
    */
   async playChannel(
     channel: number, url: string | string[],
-    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean },
+    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; proxKey?: string; proxGain?: number },
   ) {
     this.ensure();
     const request = this.channelRequest;
@@ -224,7 +224,7 @@ export class AudioEngine {
       gain.gain.linearRampToValueAtTime(0, now + span);
     }
     src.connect(gain);
-    gain.connect(this.musicGain!);
+    gain.connect(this.proxNode(o, this.musicGain!));
     if (o.loop) src.start(0, from); else src.start(0, from, Math.max(0, to - from));
     this.channels.set(channel, { src, gain });
   }
@@ -254,13 +254,34 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * A sound with a proximity volume goes through a gain of its own, the
+   * game's per-channel multiplier: the scene sets it every frame
+   * (`setProximity`), apart from the trigger's volume that Edit triggers ease.
+   * A new sound on the same key replaces the old one's entry.
+   */
+  private prox = new Map<string, GainNode>();
+  private proxNode(o: { proxKey?: string; proxGain?: number }, bus: GainNode): AudioNode {
+    if (!o.proxKey) return bus;
+    const mod = this.ctx!.createGain();
+    mod.gain.value = o.proxGain ?? 1;
+    mod.connect(bus);
+    this.prox.set(o.proxKey, mod);
+    return mod;
+  }
+  setProximity(key: string, v: number) {
+    const mod = this.prox.get(key);
+    if (mod) mod.gain.value = Number.isFinite(v) ? v : 0;
+  }
+  clearProximity() { this.prox.clear(); }
+
   /** SFX trigger sounds still playing, with what an Edit SFX trigger finds them by */
   private sounds: { src: AudioBufferSourceNode; gain: GainNode; groups: number[]; sfxGroup: number; uniqueId: number }[] = [];
 
   /** an SFX trigger's sound (`sub_17bcc0`): like `playChannel`, through the effects volume */
   async playSound(
     url: string | string[],
-    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean },
+    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; proxKey?: string; proxGain?: number },
     tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean },
   ) {
     this.ensure();
@@ -286,7 +307,7 @@ export class AudioEngine {
       gain.gain.linearRampToValueAtTime(0, now + span);
     }
     src.connect(gain);
-    gain.connect(this.sfxGain!);
+    gain.connect(this.proxNode(o, this.sfxGain!));
     const entry = { src, gain, groups: tag.groups, sfxGroup: tag.sfxGroup, uniqueId: tag.uniqueId };
     src.onended = () => { this.sounds = this.sounds.filter((x) => x !== entry); };
     if (o.loop) src.start(0, from); else src.start(0, from, Math.max(0, to - from));

@@ -99,7 +99,7 @@ import {
 import { EndSequence } from "../gd/endSequence.ts";
 import { GhostTrail, ghostIcon, type GhostPose } from "../gd/ghostTrail.ts";
 import { easedValue } from "../gd/easing.ts";
-import { groupAnchor, moveWithCamera, type SongRequest } from "../gd/triggers.ts";
+import { groupAnchor, moveWithCamera, proximityVolume, type SongRequest, type Trigger } from "../gd/triggers.ts";
 import { scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
 import type { CustomLevel } from "../gd/gmd.ts";
 import {
@@ -693,13 +693,20 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let musicStarted = false;
   /** Song triggers' prepared requests (key 399) by channel, for a load-prep trigger (400) */
   const prepared = new Map<number, { url: string[]; q: SongRequest }>();
+  /** the sounds with a proximity volume, by the game's (channel, type) key */
+  const proxEffects = new Map<string, Trigger>();
+  const proxListeners = () => ({
+    p1: { x: sim.player.x, y: sim.player.y },
+    p2: sim.dual ? { x: sim.dual.player.x, y: sim.dual.player.y } : null,
+    cam: lastView,
+  });
   const startMusic = () => {
     if (!music) return;
     musicStarted = true;
     // Sample after decoding: this clock also rewinds with practice checkpoints.
     void audio.playMusic(music, () => songOffset + (sim.triggers?.rt.time ?? 0));
   };
-  const restartMusic = () => { prepared.clear(); if (musicStarted) startMusic(); };
+  const restartMusic = () => { prepared.clear(); proxEffects.clear(); audio.clearProximity(); if (musicStarted) startMusic(); };
   // The music pulse the orbs and pulsing balls beat with (`gd/audioPulse.ts`):
   // an official song's audio string drives `AudioEffectsLayer`; a song without
   // one (Dash) pulses from the music's own peak level (`updateMetering`).
@@ -2117,7 +2124,17 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       for (const q of songs) {
         if (q.sfx) {
           if (q.edit) audio.editSounds(q.sfx, q.edit);
-          else if (musicStarted) void audio.playSound(sfxSources(q.song, ASSET, RELAY), q, q.sfx);
+          else if (musicStarted) {
+            if (q.prox) {
+              // the start test (`activateSFXTrigger` win 0x241ced): a sound
+              // whose proximity volume is ≤ 0 is not started, unless key 489
+              const v = proximityVolume(sim.triggers!.rt, q.prox, proxListeners());
+              if (q.prox.props.get(489) !== "1" && v <= 0) continue;
+              const key = `s:${q.sfx.uniqueId || q.prox.index}`;
+              proxEffects.set(key, q.prox);
+              void audio.playSound(sfxSources(q.song, ASSET, RELAY), { ...q, proxKey: key, proxGain: v }, q.sfx);
+            } else void audio.playSound(sfxSources(q.song, ASSET, RELAY), q, q.sfx);
+          }
           continue;
         }
         if (q.edit) { audio.editChannel(q.channel, q.edit); continue; }
@@ -2129,9 +2146,20 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         }
         const url = songSources(q.song, ASSET, RELAY);
         if (q.prep) { audio.prepare(url); prepared.set(q.channel, { url, q }); }
-        else if (musicStarted) void audio.playChannel(q.channel, url, q);
+        else if (musicStarted) {
+          if (q.prox) {
+            const key = `m:${q.channel}`;
+            proxEffects.set(key, q.prox);
+            void audio.playChannel(q.channel, url, { ...q, proxKey: key, proxGain: proximityVolume(sim.triggers!.rt, q.prox, proxListeners()) });
+          } else void audio.playChannel(q.channel, url, q);
+        }
       }
       songs.length = 0;
+    }
+    // `updateProximityVolumeEffects` (win 0x242320): every frame
+    if (proxEffects.size && sim.triggers) {
+      const at = proxListeners();
+      for (const [key, t] of proxEffects) audio.setProximity(key, proximityVolume(sim.triggers.rt, t, at));
     }
     function applyShader() {
       if (!sh || !rtc) return;
