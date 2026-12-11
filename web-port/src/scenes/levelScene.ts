@@ -265,6 +265,16 @@ interface CounterLabel {
   obj: number;
 }
 
+/** trigger-moved sprites sharing one set of moving groups, by x */
+interface MovingCluster {
+  groups: number[];
+  items: Int32Array;
+  /** each sprite's x (its orbit centre if it spins), ascending */
+  xs: Float64Array;
+  /** the widest any of them reaches from that x */
+  reach: number;
+}
+
 interface Rgba {
   r: number; g: number; b: number; a: number; blend: BlendMode; ch: number;
   /** came from the object's *detail* slot — a pulse's key 65/66 select on this */
@@ -330,7 +340,7 @@ export class LevelScene {
    * walked every one of its sprites each frame — 11 ms of a 120 fps frame's
    * 8.3 ms (USER-07).
    */
-  private xIndex: { buckets: Map<number, number[]>; dynamic: number[] }[] | null = null;
+  private xIndex: { buckets: Map<number, number[]>; dynamic: number[]; clusters: MovingCluster[] }[] | null = null;
   private seenStamp: Int32Array | null = null;
   private stampNo = 0;
   /** level objects by group id, for gradient edge objects (built lazily) */
@@ -1576,8 +1586,9 @@ export class LevelScene {
   }
 
   private buildXIndex(runs: { z: number; index: number }[]) {
-    const out: { buckets: Map<number, number[]>; dynamic: number[] }[] = [];
+    const out: { buckets: Map<number, number[]>; dynamic: number[]; clusters: MovingCluster[] }[] = [];
     const moving = positionedGroups(buildTriggers(this.level));
+    const reachOf = (it: DrawItem) => it.cull * 1.25 + (it.spin ? Math.hypot(it.x - it.spinCX, it.y - it.spinCY) : 0);
     for (let run = 0; run < runs.length; run++) {
       const end = run + 1 < runs.length ? runs[run + 1].index : this.items.length;
       const buckets = new Map<number, number[]>();
@@ -1595,7 +1606,29 @@ export class LevelScene {
           list.push(ii);
         }
       }
-      out.push({ buckets, dynamic });
+      // Trigger-moved sprites, grouped by the moving groups they share: they
+      // all shift by the same offset, so one binary search per group set
+      // finds the ones on screen. A level like Grief has 140 000 of them;
+      // walking them all, twice a layer, every frame held it near 30 fps.
+      const byKey = new Map<string, { groups: number[]; list: number[] }>();
+      for (const ii of dynamic) {
+        const it = this.items[ii];
+        const gs = it.groups.filter((g) => moving.has(g));
+        const key = gs.join(".");
+        let c = byKey.get(key);
+        if (!c) byKey.set(key, c = { groups: gs, list: [] });
+        c.list.push(ii);
+      }
+      const clusters: MovingCluster[] = [];
+      for (const { groups, list } of byKey.values()) {
+        const cx = (ii: number) => { const it = this.items[ii]; return it.spin ? it.spinCX : it.x; };
+        list.sort((a, b) => cx(a) - cx(b));
+        let reach = 0;
+        const xs = new Float64Array(list.length);
+        for (let k = 0; k < list.length; k++) { xs[k] = cx(list[k]); reach = Math.max(reach, reachOf(this.items[list[k]])); }
+        clusters.push({ groups, items: Int32Array.from(list), xs, reach });
+      }
+      out.push({ buckets, dynamic, clusters });
     }
     this.seenStamp = new Int32Array(this.items.length);
     return out;
@@ -1630,7 +1663,26 @@ export class LevelScene {
     const stamp = ++this.stampNo;
     const seen = this.seenStamp!;
     const out: number[] = [];
-    for (const ii of ix.dynamic) { seen[ii] = stamp; out.push(ii); }
+    const rt = this.rt;
+    for (const c of ix.clusters) {
+      let dx = 0, whole = false;
+      if (rt) for (const g of c.groups) {
+        const gs = groupState(rt, g);
+        dx += gs.dx;
+        // turned or scaled: where its sprites are is no longer a plain shift
+        if (gs.rot || gs.spin || gs.sx !== 1 || gs.sy !== 1) whole = true;
+      }
+      let a = 0, b = c.items.length;
+      if (!whole) {
+        const from = lo - dx - c.reach, to = hi - dx + c.reach;
+        let l = 0, h = c.xs.length;
+        while (l < h) { const m = (l + h) >> 1; if (c.xs[m] < from) l = m + 1; else h = m; }
+        a = l; h = c.xs.length;
+        while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
+        b = l;
+      }
+      for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; out.push(ii); }
+    }
     const b0 = Math.floor(lo / X_BUCKET), b1 = Math.floor(hi / X_BUCKET);
     for (let b = b0; b <= b1; b++) {
       const list = ix.buckets.get(b);
