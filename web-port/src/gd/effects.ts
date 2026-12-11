@@ -430,15 +430,39 @@ export class PlayerEffects {
 /* ---------------- the wave trail (HardStreak) ---------------- */
 
 /**
- * `HardStreak` (`updateStroke` m1 `0x8da3c`): the wave's solid trail, a
- * `CCDrawNode` redrawn every frame as quads between the points where the wave
- * changed direction (`addPoint` from `PlayerObject`) and the player's current
- * position, in two passes — the first wider and opaque, the second narrower
- * at 0.65 opacity — and cleared behind the camera.
- * APPROXIMATION: the pass widths (6 then 2, times the wave size) are read
- * as half-widths, the colour is colour 1, and the music pulse
- * (`m_pulseSize`) is not modelled.
+ * `HardStreak` (`updateStroke` win 0x2b8ef0, m1 `0x8da3c`): the wave's solid
+ * trail, a `CCDrawNode` redrawn every frame as quads between the points where
+ * the wave changed direction (`addPoint` from `PlayerObject`) and the player's
+ * current position, cleared behind the camera. Two passes:
+ *
+ * - the first `m_waveSize * 6` wide in the node's own colour and opacity;
+ * - the second `m_waveSize * 2` wide, white (`ccWHITE`, 0x140529afc) at 0.65
+ *   of the node's opacity (0x140622b5c).
+ *
+ * Each width is then multiplied by `m_pulseSize` (+0x1b4) and **halved**
+ * (0x140622b08) into the quad's offset from the line, so the half-widths are
+ * 3 and 1 times `m_waveSize * m_pulseSize`. A width under 1.0 before the
+ * halving draws nothing (the offset is `CCPointZero`).
+ *
+ * `m_waveSize` (+0x1b0) is 1.0 from `HardStreak::create` (win 0x2b8d92) and is
+ * only ever copied (`createDuplicate`): nothing sets it for a mini wave, so a
+ * mini trail is as wide as a full one.
+ *
+ * `m_pulseSize` is set every `PlayerObject::update` (win 0x38983a) from the
+ * player's music value (+0xaac, which `PlayLayer::updateVisibility` copies
+ * from the same audio scale the pulsing objects use):
+ * `(audio - 0.1) * 2.1 + 0.4`.
+ *
+ * The node's colour is the icon's main colour, or the glow colour when the
+ * player's "switch wave trail colour" flag (+0x82a) is set
+ * (`updateGlowColor` win 0x39d85f); the port has only the first.
  */
+export function waveTrailHalfWidths(audio: number): [number, number] {
+  const pulse = (audio - 0.1) * 2.1 + 0.4;
+  const outer = 6 * pulse, inner = 2 * pulse;
+  return [outer < 1 ? 0 : outer / 2, inner < 1 ? 0 : inner / 2];
+}
+
 export class WaveTrail {
   private readonly xs = new Float32Array(512);
   private readonly ys = new Float32Array(512);
@@ -448,8 +472,6 @@ export class WaveTrail {
   active = false;
   headX = 0;
   headY = 0;
-  size = 1;
-
   reset() {
     this.count = 0;
     this.lastDir = 0;
@@ -469,7 +491,6 @@ export class WaveTrail {
 
   update(p: PlayerView, _speed: number, _dt: number) {
     if (p.mode !== "wave") { this.active = false; return; }
-    this.size = p.mini ? 0.6 : 1;
     const dir = Math.sign(p.yVel);
     if (!this.active) {
       this.active = true;

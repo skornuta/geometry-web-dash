@@ -28,7 +28,7 @@ import {
   PlayerEffects, EffectPool, loadEffectLibrary, particleColors, deathExplosion, deathVehicleScale,
   DEATH_WAVES, DEATH_FRAME_DELAY, DEATH_FRAME_DELAY_VAR, DEATH_SCALE, DEATH_SCALE_VAR,
   DEATH_ROTATION_VAR, DEATH_LAST_FRAME, GLITTER_MODES, glitterEmitter, objectEmitter, oneShot, orbWaveColor, orbWaveFrom,
-  ORB_WAVE_TO, ORB_WAVE_DURATION, speedEffectFor, Shake, DEATH_SHAKE, type WaveTrail,
+  ORB_WAVE_TO, ORB_WAVE_DURATION, speedEffectFor, Shake, DEATH_SHAKE, type WaveTrail, waveTrailHalfWidths,
   CameraShake,
 } from "../gd/effects.ts";
 import {
@@ -1507,9 +1507,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     w.clearBehind(player.x - resolveView(renderer.canvas.width, renderer.canvas.height).viewW);
     const c = w.color;
     const k = gigaHack().waveTrailSize;
+    const [outer, inner] = waveTrailHalfWidths(scene.audioPulse ?? 0.5);
     const passes: [number, number, number, number, number][] = [
-      [6 * w.size * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
-      [2 * w.size * k, 0.65, 1, 1, 1],
+      [outer * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
+      [inner * k, 0.65, 1, 1, 1],
     ];
     if (gigaHack().solidWaveTrail) passes.length = 1;
     for (const [half, a, r, g, b] of passes) {
