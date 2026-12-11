@@ -1398,6 +1398,13 @@ function stepOneCore(
     }
     rt.resets.length = 0;
   }
+  // Player Control stop slide (543): the push's lift of the ship/UFO clamp
+  // ends (`[0x952] = 0`, win 0x2176d1)
+  if (rt && (rt.slideStop[0] || rt.slideStop[1])) {
+    if (rt.slideStop[0]) s.player.noClamp = false;
+    if (rt.slideStop[1] && s.dual) s.dual.player.noClamp = false;
+    rt.slideStop = [false, false];
+  }
   if (rt?.camModes.length) {
     // `updateCameraMode`'s fields, as a gamemode portal's keys 111-114 set them
     for (const c of rt.camModes) {

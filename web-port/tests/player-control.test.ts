@@ -25,3 +25,14 @@ test("P1 alone and P2 alone stop only that player", () => {
   assert.deepEqual(cut({ 138: "1" }), [true, false]);
   assert.deepEqual(cut({ 200: "1" }), [false, true]);
 });
+
+test("stop slide (543) follows the same P1/P2 choice", () => {
+  const level = {
+    colors: new Map(), bgColorChannel: 0, groundColorChannel: 0, lineColorChannel: 0, rawHeader: "",
+    objects: [{ id: 1932, x: 100, y: 0, props: new Map([[543, "1"], [200, "1"]]) }],
+  } as unknown as Level;
+  const rt = createRuntime(level);
+  updateTriggers(rt, buildTriggers(level), 200, 0, 0);
+  assert.deepEqual(rt.slideStop, [false, true]);
+  assert.deepEqual(rt.jumpCut, [false, false]);
+});

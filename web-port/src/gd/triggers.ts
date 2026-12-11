@@ -984,6 +984,8 @@ export interface TriggerRuntime {
   resets: number[];
   /** a Player Control trigger (1932) released player 1's / player 2's jump button: ignored until it is let go */
   jumpCut: [boolean, boolean];
+  /** Player Control stop slide for player 1 / 2, taken by the sim this step */
+  slideStop: [boolean, boolean];
   /** the level has an Instant Collision trigger (3609): keep the pairs current without listeners */
   wantPairs: boolean;
   /** BG / MG scroll rates set by 3606 / 3612 (null: the defaults, never changed) */
@@ -1427,7 +1429,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
-    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: [false, false], wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
+    items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: [false, false], slideStop: [false, false], wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
     onDeath: [], touched: new Set(), animated: new Map(),
   };
   resetRuntime(rt, level);
@@ -1495,6 +1497,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.songs = [];
   rt.resets = [];
   rt.jumpCut = [false, false];
+  rt.slideStop = [false, false];
   rt.gameplayOffset = null;
   rt.collidingPairs.clear();
   rt.onDeath.length = 0;
@@ -1595,6 +1598,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.touchActions = snap.touchActions.map((a) => ({ ...a }));
   rt.touchHeld = snap.touchHeld;
   rt.jumpCut = [...snap.jumpCut];
+  rt.slideStop = [...snap.slideStop];
   rt.bgSpeed = snap.bgSpeed && [...snap.bgSpeed];
   rt.mgSpeed = snap.mgSpeed && [...snap.mgSpeed];
   rt.gameplayOffset = snap.gameplayOffset && { ...snap.gameplayOffset };
@@ -1633,7 +1637,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     items: new Map(rt.items), persistItems: new Set(rt.persistItems), persistTimers: new Set(rt.persistTimers),
     counters: rt.counters.map((c) => ({ ...c })),
     collisions: rt.collisions.map((c) => ({ ...c })),
-    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], songs: [], resets: [], jumpCut: [...rt.jumpCut], wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
+    collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], songs: [], resets: [], jumpCut: [...rt.jumpCut], slideStop: [...rt.slideStop], wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
     animated: new Map(rt.animated),
@@ -2509,13 +2513,13 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // "stop jump" (540) lets go of the jump button — the held state is
       // dropped (ending a dash too) and stays off until the next real press.
       // Its players: P1 (138) alone player 1, P2 (200) alone player 2, both
-      // or neither both (0x2174f6-0x217535). Stop move (541, platformer),
-      // stop rotation (542) and stop slide (543) are not modelled.
-      if (propBool(t.props, 540)) {
-        const p1 = propBool(t.props, 138), p2 = propBool(t.props, 200);
-        if (p1 || !p2) rt.jumpCut[0] = true;
-        if (p2 || !p1) rt.jumpCut[1] = true;
-      }
+      // or neither both (0x2174f6-0x217535). Stop slide (543) ends a
+      // push's lift of the ship/UFO clamp. Stop move (541, platformer) and
+      // stop rotation (542, player +0x668/+0x720/+0x728) are not modelled.
+      const p1 = propBool(t.props, 138), p2 = propBool(t.props, 200);
+      const who = [p1 || !p2, p2 || !p1];
+      if (propBool(t.props, 540)) for (const i of [0, 1]) if (who[i]) rt.jumpCut[i] = true;
+      if (propBool(t.props, 543)) for (const i of [0, 1]) if (who[i]) rt.slideStop[i] = true;
       return;
     }
     case 1595: {
