@@ -1450,7 +1450,11 @@ export function buildTriggers(level: Level): Trigger[] {
       keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
     });
   }
-  out.sort((a, b) => a.x - b.x);
+  // `orderSpawnObjects` (win 0x245d70, comparator 0x324c80): by
+  // trunc(x) as a float, then creation order, which is file order
+  // (Array.prototype.sort is stable). APPROXIMATION: ORD (key 115), the
+  // primary key there, and the per-channel blocking cursor are not modelled.
+  out.sort((a, b) => Math.trunc(Math.fround(a.x)) - Math.trunc(Math.fround(b.x)));
   out.forEach((t, i) => { t.index = i; });
   return out;
 }
