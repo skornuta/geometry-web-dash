@@ -596,8 +596,11 @@ async function main() {
       // A child of ours that is already an overlay of *some* colour is
       // OpenGD's model of this same node — 453's was `d_link_b_02_color`
       // where the game draws `d_link_c_01_color` — so replace it rather than
-      // stack a second overlay on top.
-      const dupe = d.children.findIndex((c) => c.frame.includes("_color"));
+      // stack a second overlay on top. Where the dump shows the object with
+      // no child nodes at all, OpenGD's lone detail child is that model too
+      // under another name (207–212 carried `block005b_05`, the game draws
+      // `lightsquare_01_NN_color` and nothing else).
+      const dupe = d.children.findIndex((c) => c.frame.includes("_color") || (ours.length === 0 && c.color === "detail"));
       if (dupe >= 0) d.children[dupe] = { ...d.children[dupe], ...child };
       else { d.children.push(child); colorAdded++; }
     }
