@@ -99,7 +99,7 @@ import {
 import { EndSequence } from "../gd/endSequence.ts";
 import { GhostTrail, ghostIcon, type GhostPose } from "../gd/ghostTrail.ts";
 import { easedValue } from "../gd/easing.ts";
-import { groupAnchor, moveWithCamera } from "../gd/triggers.ts";
+import { groupAnchor, moveWithCamera, type SongRequest } from "../gd/triggers.ts";
 import { scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
 import type { CustomLevel } from "../gd/gmd.ts";
 import {
@@ -691,13 +691,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   setLevelHeightCap(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader)
     ? scene.level.objects.reduce((m, o) => Math.max(m, o.y), -Infinity) + GD_Y_OFFSET + VIEW_H : 1140);
   let musicStarted = false;
+  /** Song triggers' prepared requests (key 399) by channel, for a load-prep trigger (400) */
+  const prepared = new Map<number, { url: string[]; q: SongRequest }>();
   const startMusic = () => {
     if (!music) return;
     musicStarted = true;
     // Sample after decoding: this clock also rewinds with practice checkpoints.
     void audio.playMusic(music, () => songOffset + (sim.triggers?.rt.time ?? 0));
   };
-  const restartMusic = () => { if (musicStarted) startMusic(); };
+  const restartMusic = () => { prepared.clear(); if (musicStarted) startMusic(); };
   // The music pulse the orbs and pulsing balls beat with (`gd/audioPulse.ts`):
   // an official song's audio string drives `AudioEffectsLayer`; a song without
   // one (Dash) pulses from the music's own peak level (`updateMetering`).
@@ -2119,8 +2121,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           continue;
         }
         if (q.edit) { audio.editChannel(q.channel, q.edit); continue; }
+        if (q.loadPrep) {
+          // the request a prep trigger stored on this channel starts now
+          const held = prepared.get(q.channel);
+          if (held && musicStarted) { prepared.delete(q.channel); void audio.playChannel(q.channel, held.url, held.q); }
+          continue;
+        }
         const url = songSources(q.song, ASSET, RELAY);
-        if (q.prep) audio.prepare(url);
+        if (q.prep) { audio.prepare(url); prepared.set(q.channel, { url, q }); }
         else if (musicStarted) void audio.playChannel(q.channel, url, q);
       }
       songs.length = 0;

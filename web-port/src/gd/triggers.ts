@@ -286,11 +286,15 @@ export interface AreaFx {
  * A Song trigger's request (`SongTriggerGameObject`): keys 392 the song id,
  * 432 the channel, 406 volume, 404 speed in semitones, 408 / 410 the start and
  * end in milliseconds, 409 / 411 the fades, 413 loop. Key 399 only prepares
- * the song for a later trigger.
+ * the song for a later trigger; key 400 (`m_loadPrep`, +0x7ea) instead starts
+ * the request prepared on its channel, whatever its own song id
+ * (`activateSongTrigger` win 0x241663 looks it up by the channel).
  */
 export interface SongRequest {
   song: number; channel: number; volume: number; speed: number;
   start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; prep: boolean;
+  /** key 400: start the request prepared on `channel` */
+  loadPrep?: boolean;
   /** an Edit Song trigger (3605) instead: stop the channel, or ease its volume / speed over `dur` seconds */
   edit?: { stop: boolean; volume?: number; speed?: number; dur: number };
   /**
@@ -2792,6 +2796,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // of key 392 starts on its channel through `FMODAudioEngine::playMusic`
       // with the trigger's volume, pitch, window, fades and loop
       const song = propInt(t.props, 392, 0);
+      if (propBool(t.props, 400)) {
+        rt.songs.push({ song: 0, channel: propInt(t.props, 432, 0), volume: 1, speed: 0, start: 0, end: 0, fadeIn: 0, fadeOut: 0, loop: false, prep: false, loadPrep: true });
+        return;
+      }
       if (song > 0) rt.songs.push({
         song, channel: propInt(t.props, 432, 0),
         volume: t.props.has(406) ? propFloat(t.props, 406, 1) : 1, speed: propInt(t.props, 404, 0),
