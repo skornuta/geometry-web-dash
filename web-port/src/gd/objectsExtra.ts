@@ -1594,7 +1594,6 @@ const PLAIN: [number, string, SheetName, number, number, number, number, string]
   [3002,"d_animWave_03b_001.png","fire",7,3,9,1004,""],
   [3005,"spiderBump_001.png","game",7,3,12,1004,""],
   [3027,"teleportRing_001.png","game",7,3,12,1004,""],
-  [3032,"keyframeIcon_001.png","game02",7,1,0,1004,""],
   [3034,"gdh_spike_01_001.png","game02",2,1,5,1004,""],
   [3035,"gdh_spike_02_001.png","game02",2,1,5,1004,""],
   [3036,"gdh_spike_03_001.png","game02",2,1,5,1004,""],
