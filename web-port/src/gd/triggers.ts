@@ -3863,6 +3863,11 @@ function wrapAngle(a: number, half: number): number {
  */
 function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY: number) {
   const tick = rt.advTick;
+  // `updateAdvancedFollow` (win 0x22f0e0) sorts the instances once one is
+  // added: higher priority (key 365, trigger+0x81c) first, the tie key
+  // (+0x820) is never written, so equal priorities keep their order (the
+  // list is short enough for MSVC's sort to be an insertion sort)
+  if (rt.advFollow.length > 1) rt.advFollow.sort((a, b) => propInt(b.t.props, 365, 0) - propInt(a.t.props, 365, 0));
   for (const inst of rt.advFollow) {
     const p = inst.t.props;
     const f = (k: number) => propFloat(p, k, 0);
@@ -3984,6 +3989,10 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
       }
     }
   }
+  // then every physics entry no follower updated this frame is erased
+  // (0x22f1f1: entry+0x3c below the frame counter), so a follower that stops
+  // being moved starts from rest the next time
+  for (const [g, ph] of rt.advPhys) if (ph.last < tick) rt.advPhys.delete(g);
 }
 
 /** `sub_22e950`: key 563 is degrees clockwise from up, turned by the reference object's bearing */
