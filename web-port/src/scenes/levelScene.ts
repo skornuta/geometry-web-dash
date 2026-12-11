@@ -22,7 +22,7 @@ import { invisibleFade } from "../gd/invisible.ts";
 import { AUDIO_SCALE, KEY_NO_AUDIO_SCALE, audioScaleFactor } from "../gd/audioPulse.ts";
 import { CCEmitter } from "../engine/ccparticles.ts";
 import { portalBackId } from "../gd/portalBacks.ts";
-import { rodBallFor, rodBallFrame } from "../gd/rodBalls.ts";
+import { rodBallFor, rodBallFrame, rodAsDrawn } from "../gd/rodBalls.ts";
 import { pitFrames } from "../gd/pits.ts";
 import { BEASTS } from "../gd/beasts.ts";
 import {
@@ -974,7 +974,7 @@ export class LevelScene {
       if (b) { balls.push({ o: b, i: nObj + this.synth.length }); this.synth.push(b); }
     }
     const ordered = this.level.objects
-      .map((o, i) => ({ o, i }))
+      .map((o, i) => ({ o: rodAsDrawn(o), i }))
       .concat(backs)
       .concat(balls)
       .sort((a, b) => {

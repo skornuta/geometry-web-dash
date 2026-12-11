@@ -16,6 +16,14 @@
 // level dump share a frame, and two dumps of the same level differ — the game
 // picks one at random when the level loads. The port picks one per level
 // deterministically (`rodBallFrame`) so a replay draws the same every time.
+//
+// **The colour is the rod's.** Where the game builds the ball (win
+// 0x1403ae2f4-0x1403ae388) it hands the ball the rod's base colour channel
+// unless that is the default Obj (1004), and then sets the rod's own channel
+// to 0 — its default. So a rod coloured 2 draws a red ball on a default-coloured
+// pole: Bloodbath's red balls on black poles (x 3000, the 2.11 recording at
+// 12.3 s), drawn as white dots on red poles before. In the main levels every
+// rod is on 1004, so the balls there stay white, as the captures show.
 import { OBJECT_DEFS, type ObjectDef } from "./objects.ts";
 import type { LevelObject } from "./level.ts";
 import { P } from "./props.ts";
@@ -33,7 +41,7 @@ export const ROD_BALL_Z_ORDER = 10;
 
 for (let n = 1; n <= 3; n++) {
   const def: ObjectDef = {
-    frame: `rod_ball_0${n}_001.png`, sheet: "game", type: 7, kind: "deco", color: "none",
+    frame: `rod_ball_0${n}_001.png`, sheet: "game", type: 7, kind: "deco", color: "base",
     primaryCh: 0, secondaryCh: -1, zLayer: 1, zOrder: ROD_BALL_Z_ORDER,
   };
   OBJECT_DEFS.set(ROD_BALL_ID_BASE + n, def);
@@ -72,5 +80,22 @@ export function rodBallFor(o: LevelObject, frame: number): LevelObject | null {
   const groups = o.props.get(57);
   if (groups !== undefined) props.set(57, groups);
   props.set(P.SCALE, String(ROD_BALL_REST_SCALE));
+  const ch = rodChannel(o);
+  if (ch !== undefined) props.set(P.MAIN_COLOR, String(ch));
   return { id: ROD_BALL_ID_BASE + frame, x: o.x + along * Math.sin(a), y: o.y + along * Math.cos(a), props };
+}
+
+/** the rod's own base channel when it is not the default (1004), which its ball takes */
+export function rodChannel(o: LevelObject): number | undefined {
+  if (!ROD_BALL_DY.has(o.id)) return undefined;
+  const ch = parseInt(o.props.get(P.MAIN_COLOR) ?? "0", 10) || 0;
+  return ch > 0 && ch !== 1004 ? Math.min(ch, 1101) : undefined;
+}
+
+/** the rod as drawn: its channel handed to the ball, its own reset to the default */
+export function rodAsDrawn(o: LevelObject): LevelObject {
+  if (rodChannel(o) === undefined) return o;
+  const props = new Map(o.props);
+  props.delete(P.MAIN_COLOR);
+  return { ...o, props };
 }

@@ -43,7 +43,8 @@ import { starsFor } from "../gd/levels.ts";
 import { RunRecorder, submitRun } from "../gd/account.ts";
 import { P, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
-import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign } from "../gd/physics.ts";
+import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign, hitboxScale } from "../gd/physics.ts";
+import { SPIDER_SIZE } from "../gd/interactives.ts";
 import { setGamemode, type Gamemode, type PlayerState } from "../gd/gamemodes.ts";
 import { isTrigger, movableGroups, resolveColor as channelColor } from "../gd/triggers.ts";
 
@@ -111,6 +112,16 @@ import { ASSET, BASE } from "../assetBase.ts";
 /** solid objects' debug colour (`updateDebugDraw`, win 0x210800: 0x1406242b0) */
 const SOLID = [0, 0.25, 1] as const;
 /** the debug boxes turn with a spinning cube or ball (radians CCW; the state is CW degrees) */
+/**
+ * The half-size of the box a hazard kills the player with, as the sim sizes
+ * it (`sim.ts` \`modeHalf\` / \`half\`): the wave's is a quarter of the cube's
+ * and the spider's is 27 — a wave drew as a full cube box before.
+ */
+function hitboxHalf(p: { mode: string; mini: boolean }): number {
+  const k = p.mini ? MINI_SCALE : 1;
+  return (PLAYER_SIZE / 2) * k * (p.mode === "spider" ? SPIDER_SIZE : hitboxScale(p.mode));
+}
+
 function hitboxSpin(p: { mode: string; rotation: number }): number {
   return p.mode === "cube" || p.mode === "ball" ? (-p.rotation * Math.PI) / 180 : 0;
 }
@@ -389,7 +400,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const startSpeed = startSpeed0;
   let startX = startPos ? startPos.x : startX0;
 
-  const half0 = PLAYER_SIZE / 2;
   const player = sim.player;
   const run = sim.run;
   /**
@@ -1754,7 +1764,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         }
         if (gh.hitboxTrail) {
           const k = player.mini ? MINI_SCALE : 1;
-          hitboxTrail.push({ x: player.x, y: player.y, half: half0 * k, inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
+          hitboxTrail.push({ x: player.x, y: player.y, half: hitboxHalf(player), inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
           while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
         } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
@@ -2831,7 +2841,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // otherwise: the white one is what a hazard kills you with, the magenta
       // one is what a solid block kills you with (a block you only touch with
       // the white box pushes you up instead).
-      const ph = half0 * (player.mini ? MINI_SCALE : 1);
+      const ph = hitboxHalf(player);
       // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
       if (gigaHack().hitboxTrail) {
         // every step's outline, the outer box red and the inner box blue, as the
