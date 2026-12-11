@@ -36,3 +36,26 @@ test("stop slide (543) follows the same P1/P2 choice", () => {
   assert.deepEqual(rt.slideStop, [false, true]);
   assert.deepEqual(rt.jumpCut, [false, false]);
 });
+
+// `playerTouchedTrigger` (win 0x217f50): one touch per (trigger, player);
+// Single P Touch (284) shares one between the players.
+import { fireTouchTriggers } from "../src/gd/triggers.ts";
+function touchTwice(single: boolean) {
+  const props = new Map([[11, "1"], [1, "1"], [10, "0"]]);
+  if (single) props.set(284, "1");
+  const level = {
+    colors: new Map(), bgColorChannel: 0, groundColorChannel: 0, lineColorChannel: 0, rawHeader: "",
+    objects: [{ id: 899, x: 100, y: 100, props }],
+  } as unknown as Level;
+  const rt = createRuntime(level);
+  const list = buildTriggers(level);
+  const box = { x: 100, y: 100, hw: 15, hh: 15 };
+  rt.activator = 1; fireTouchTriggers(rt, list, box);
+  rt.activator = 2; fireTouchTriggers(rt, list, box);
+  return [...rt.touched].sort();
+}
+
+test("each player of a dual touches a touch trigger once; single P touch shares it", () => {
+  assert.deepEqual(touchTwice(false), [-1, 0]);
+  assert.deepEqual(touchTwice(true), [0]);
+});

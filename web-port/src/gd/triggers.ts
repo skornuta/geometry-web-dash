@@ -73,6 +73,8 @@ export interface Trigger {
   touch: boolean;
   /** key 87: a touch trigger may fire again on a later touch */
   multi: boolean;
+  /** key 284 (`[0x6dc]`): both players share one touch instead of one each */
+  singleTouch?: boolean;
   /** half-width / half-height of the trigger's object rect (30x30 x scale) */
   hw: number;
   hh: number;
@@ -1324,6 +1326,7 @@ export function buildTriggers(level: Level): Trigger[] {
       // a state block (3640) is a block the player touches, never passes
       touch: propBool(o.props, P.TOUCH_TRIGGERED) || o.id === 3640,
       multi: propBool(o.props, P.MULTI_TRIGGER),
+      singleTouch: propBool(o.props, 284),
       hw: 15 * sx, hh: 15 * sy,
       spawnTriggered: propBool(o.props, P.SPAWN_TRIGGERED),
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
@@ -3417,10 +3420,15 @@ function remapped(t: Trigger, remap: ReadonlyMap<number, number>): Trigger {
  * object whose `m_isTouchTriggered` is set, and it keeps a (player, object)
  * pair list so one touch fires it once.
  *
- * APPROXIMATION: the re-arm. This port re-arms a **multi trigger** (key 87)
- * when the player leaves it and never re-arms any other; the original's
- * `canBeActivatedByPlayer` (`0x1000cc`) keeps a std::map keyed by that pair
- * with a stored value that was not decoded.
+ * The pair is (trigger, player) — each player of a dual fires it once — or
+ * (trigger, 0) under Single P Touch, key 284 (win 0x217f99-0x217fb8). In
+ * `touched` player 1's (and a shared) pair is the trigger's index, player
+ * 2's is −(index + 1).
+ *
+ * APPROXIMATION: the re-arm. A **multi trigger** (key 87) re-arms when its
+ * player leaves it (the game re-arms a pair not touched on the previous
+ * frame, the map at layer+0x4f0); a shared pair re-arms when player 1 is
+ * off it, whatever player 2 does.
  */
 export function fireTouchTriggers(
   rt: TriggerRuntime, triggers: Trigger[],
@@ -3442,19 +3450,22 @@ export function fireTouchTriggers(
     if (t.x - t.hw > box.x + box.hw) break; // sorted by x
     if (t.x + t.hw < box.x - box.hw) continue;
     if (Math.abs(t.y - box.y) > t.hh + box.hh) continue;
-    if (rt.touched.has(t.index)) continue;
-    rt.touched.add(t.index);
+    const key = t.singleTouch || rt.activator !== 2 ? t.index : -(t.index + 1);
+    if (rt.touched.has(key)) continue;
+    rt.touched.add(key);
     fire(rt, t, box.x, box.y);
   }
   // a multi trigger re-arms once the player is off it; the set is tiny, so
   // this is cheaper than widening the scan
-  for (const i of rt.touched) {
+  for (const key of rt.touched) {
+    if (rt.activator === 2 ? key >= 0 : key < 0) continue;
+    const i = key < 0 ? -key - 1 : key;
     const t = triggers[i];
     if (!t || !(t.multi || t.id === 3640)) continue;
     const on = Math.abs(t.x - box.x) <= t.hw + box.hw
       && Math.abs(t.y - box.y) <= t.hh + box.hh;
     if (on) continue;
-    rt.touched.delete(i);
+    rt.touched.delete(key);
     // a state block no longer touched this tick spawns its "off" group, key
     // 71, and is dropped from the layer's list (the loop at win 0x238880)
     if (t.id === 3640) {
