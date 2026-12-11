@@ -2211,7 +2211,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           const waves = 22 / Math.max(sh.swWave, 0.001);
           let cx = 0.5 + 0.5 * sh.swOffX, cy = 0.5 + 0.5 * sh.swOffY;
           const tg = sh.swTarget > 0 && sim.triggers ? groupAnchor(sim.triggers.level, rtc, sh.swTarget) : null;
-          if (tg) { cx = (tg.x - vX) / zvW + 0.5 + 0.5 * sh.swOffX; cy = (tg.y - vY) / zvH + 0.5 + 0.5 * sh.swOffY; }
+          // a target's centre takes no screen offset (`updateEffectOffsets`)
+          if (tg) { cx = (tg.x - vX) / zvW + 0.5; cy = (tg.y - vY) / zvH + 0.5; }
           return {
             time: front * waves, waves, strength: sh.swStrength * 0.1,
             maxDist: sh.swMax === 0 ? 0 : 1 / (sh.swMax * 0.5),
@@ -2223,7 +2224,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           const th = sh.slThick > 0.001 ? sh.slThick * 0.2 : 0.0002;
           const fin = sh.slFadeIn * th, fout = sh.slFadeOut * th;
           let front = sh.slT + sh.slOffset * 0.1;
-          if (sh.slInvert) front -= (sh.slDual ? 0.5 : 1) * (th + fin + fout);
+          // invert reflects the front (`preShockLineShader` win 0x4850a0)
+          if (sh.slInvert) front = (sh.slDual ? 0.5 : 1) * (th + fin + fout) - front;
           const back = front - fin;
           const waves = 22 / Math.max(sh.slWave, 0.001);
           return {

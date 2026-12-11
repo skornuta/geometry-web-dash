@@ -3207,8 +3207,11 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const zMin = propInt(t.props, 196, 0), zMax = propInt(t.props, 197, 0);
       rt.shaderZ = [Math.max(1, zMin), zMax < 1 ? 15 : zMax];
       if (propBool(t.props, 192)) {
+        // the reset runs after the range is set and puts it back to 1..15
+        // (`ShaderLayer::resetAllShaders`, win 0x489550)
         rt.tweens = rt.tweens.filter((w) => w.kind !== "shader");
         rt.shader = freshShaderState();
+        rt.shaderZ = [1, 15];
       }
       return;
     }
@@ -3293,8 +3296,9 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
           else { rt.tweens = rt.tweens.filter((w) => !(w.kind === "shader" && w.field === field)); sh[field] = v; }
         };
         set("swSpeed", f(175)); set("swThick", f(180)); set("swStrength", f(176)); set("swWave", f(179));
-        set("swFadeIn", f(181)); set("swFadeOut", f(182)); set("swInner", 0); set("swOuter", f(191));
-        set("swMax", 0); set("swTimeOff", f(177)); set("swOffX", f(290)); set("swOffY", f(291));
+        set("swFadeIn", f(181)); set("swFadeOut", f(182)); set("swInner", f(183)); set("swOuter", f(191));
+        // `triggerShockwave`: 183 the inner size, 512 the max size
+        set("swMax", f(512)); set("swTimeOff", f(177)); set("swOffX", f(290)); set("swOffY", f(291));
       } else if (t.id === 2907) {
         // a non-animated (key 513) trigger restarts the line and sets its
         // fields at once; an animated one keeps the clock and eases them
@@ -3309,8 +3313,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
           else { rt.tweens = rt.tweens.filter((w) => !(w.kind === "shader" && w.field === field)); sh[field] = v; }
         };
         set("slSpeed", f(175)); set("slThick", f(180)); set("slStrength", f(176)); set("slWave", f(179));
-        set("slFadeIn", f(181)); set("slFadeOut", f(182)); set("slCenter", f(177)); set("slOffset", f(290));
-        set("slMax", f(183));
+        set("slFadeIn", f(181)); set("slFadeOut", f(182)); set("slCenter", f(290)); set("slOffset", f(177));
+        // `triggerShockLine` (win 0x4849f0): 177 is the time offset, 290 the
+        // screen offset (one value for both axes), 512 the max size (0x2212c7)
+        set("slMax", f(512));
       } else if (t.id === 2916) {
         ease2("bulge", f(176)); ease2("bulgeRadius", f(180));
       } else if (t.id === 2914) {
