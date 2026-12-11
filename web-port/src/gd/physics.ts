@@ -232,7 +232,13 @@ export const MINI_SCALE = 0.6;
  */
 export function hitboxScale(mode: string): number {
   switch (mode) {
-    case "wave": return 0.25;
+    // **Now the game's own rect**: `toggleDartMode` (m1 0x38cf84) sets the
+    // wave's `m_width = m_height = 10` (+0x2fc/+0x300), and hazards are tested
+    // against `getObjectRect()` like everything else, so 10/30 — inside the
+    // 0.340 the real runs allow. The 0.25 above let a wave sliding a floor pass
+    // through the 6 x 12 box of a spike standing on it (9 above the floor, the
+    // wave's top at 10), which no real wave survives.
+    case "wave": return 1 / 3;
     default: return 1; // cube, ball, robot, spider, ship, UFO, swing
   }
 }

@@ -1421,3 +1421,36 @@ test("a mini wave lands on a D-blocked floor at every speed instead of dying on 
     assert.ok(Math.abs(s.player.y - 123) < 1e-3, `rests 3 above the floor, y=${s.player.y}`);
   }
 });
+
+test("a wave sliding a floor dies on a spike standing on it (its rect is 10 x 10)", () => {
+  // `toggleDartMode` sets the wave's 10 x 10; the spike's 6 x 12 box reaches 9
+  // above the floor, so a sliding wave (top at 10) touches it
+  const objs: { id: number; x: number; y: number }[] = [{ id: 8, x: 615, y: 315 }];
+  for (let x = 15; x < 1200; x += 30) objs.push({ id: 1, x, y: 285 }, { id: 1755, x, y: 285 });
+  const world = worldOf(objs);
+  const s = createSim(400, SPEEDS[1]);
+  s.player.mode = "wave"; s.player.y = 340; s.player.onGround = false;
+  for (let i = 0; i < 300 && !s.dead; i++) simStep(s, world, STEP, false);
+  assert.equal(s.dead, true);
+  assert.equal(s.deathCause?.reason, "hazard");
+});
+
+test("ship, UFO, wave and swing take an orb only with a click on it; a cube takes it held", () => {
+  // the collision pass's `ringJump` skips those four (win 0x217ef7-0x217f2d);
+  // they reach it only from `pushButton`, on the rings already touched
+  for (const mode of ["cube", "ship", "ufo", "wave", "swing"] as const) {
+    const world = worldOf([{ id: 36, x: 300, y: 200 }]);
+    const s = createSim(200, SPEEDS[1]);
+    s.player.mode = mode; s.player.y = 200; s.player.onGround = false; s.player.yVel = 0;
+    simPress(s, world);
+    let fired = false;
+    for (let i = 0; i < 120 && !s.dead; i++) {
+      if (mode !== "wave") { if (s.player.x < 280) { s.player.y = 200; s.player.yVel = 0; } }
+      else if (s.player.x < 280) s.player.y = 200;
+      const n = s.events?.length ?? 0;
+      simStep(s, world, STEP, true);
+      if ((s.events ?? []).slice(n).some((e) => e.what.startsWith("orb"))) fired = true;
+    }
+    assert.equal(fired, mode === "cube", `${mode} held into a yellow orb`);
+  }
+});

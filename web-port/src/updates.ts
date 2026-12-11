@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-11c",
+    date: "11 Dec 2026",
+    title: "Wave hitbox and orb clicks",
+    items: [
+      "The wave's hitbox is its real size (a third of a block). It used to be smaller, so a wave sliding along a floor could slip through a spike standing on it.",
+      "Ship, UFO, wave and swing only take an orb when you click while touching it, as in the game. Holding no longer uses it up for nothing, so a wave held into a cube portal with an orb inside (Childlike) jumps off the orb as a cube.",
+      "Spiked slopes (Cataclysm's wave) are drawn once, along the slope, instead of twice at two angles.",
+    ],
+  },
+  {
     id: "2026-12-11b",
     date: "11 Dec 2026",
     title: "Fixes from your reports",

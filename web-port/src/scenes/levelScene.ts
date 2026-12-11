@@ -71,7 +71,10 @@ const DEG = Math.PI / 180;
  * such slope. TO CONFIRM against an on-screen `sprites` dump in the next
  * native session (main hidden, or rotated onto the child — the same pixels).
  */
-const RAMP_STRIP_ONLY: ReadonlySet<number> = new Set([366, 367]);
+// 363 and 364 are the same pair in the pit_01 art (Cataclysm's wave): one
+// object type, the same `customSetup` ramp offset (`OFFSET4_IDS`), and drawn
+// twice they show a second row of spikes standing off the slope
+const RAMP_STRIP_ONLY: ReadonlySet<number> = new Set([363, 364, 366, 367]);
 
 /** key 19 (legacy colour) → channel, as native dumps show it */
 /** the x index's bucket width, world units */

@@ -1146,6 +1146,16 @@ function fireTouchedOrb(
   const it = s.touchedOrb;
   const { player } = s;
   if (!it || !holding || !player.queuedHold || s.usedOrbs.has(it.index)) return false;
+  // **Ship, UFO, wave and swing take an orb only with a press made on it.**
+  // The collision pass that touches a ring calls `ringJump` with the held,
+  // queued click only when `m_isShip`, `m_isBird`, `m_isDart` and `m_isSwing`
+  // are all clear (win 0x217ef7-0x217f2d); those four reach `ringJump` solely
+  // from `pushButton`, which runs it on the rings already touched when the
+  // button goes down (win 0x398067-0x398193). So a wave held into Childlike's
+  // cube portal at x 2355 leaves the orb inside it for the cube it becomes,
+  // where it used to be spent, for nothing, a step before the portal.
+  if (!player.freshPress && (player.mode === "ship" || player.mode === "ufo"
+    || player.mode === "wave" || player.mode === "swing")) return false;
   // The **toggle orb** (1594, a `CustomRing`) is not a jump: `ringJump`
   // +616..652 sends it to `activateCustomRing` and returns without touching the
   // velocity, and +560..596 skips the flag that consumes the press — so an
