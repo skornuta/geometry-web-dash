@@ -1173,6 +1173,34 @@ function centreOfPoints(
 }
 
 /** every trigger in the level, sorted by x so firing is a single moving index */
+/**
+ * A counter label's (1615) text. Decoded from `updateCounters` (win
+ * 0x233ec0), `updateTimerLabels` (0x235240) and `refreshCounterLabels`
+ * (0x2355b0):
+ * - an item count prints as an integer, at most 999999999;
+ * - a timer (key 466) prints `[-]S.CC`, CC the hundredths rounded (a rounded
+ *   100 carries into S); with seconds-only (389) it is `S`, without a sign;
+ * - a special value (390 < 0) is only kept live in a platformer level; in a
+ *   classic one the reset leaves it showing item 0's count.
+ *
+ * APPROXIMATION: every label is treated as a classic level's, and the text is
+ * read every frame rather than queued on change (the same string either way).
+ */
+export function counterText(
+  rt: TriggerRuntime,
+  c: { item: number; timer: boolean; secondsOnly: boolean; special: number },
+): string {
+  if (c.special < 0) return String(Math.min(itemCount(rt, 0), 999999999));
+  if (!c.timer) return String(Math.min(itemCount(rt, c.item), 999999999));
+  const t = rt.timers.get(c.item)?.t ?? 0;
+  const a = Math.abs(t);
+  let sec = Math.floor(a);
+  if (c.secondsOnly) return String(sec);
+  let cc = Math.round(Math.fround(a - sec) * 100);
+  if (cc >= 100) { sec++; cc -= 100; }
+  return `${t < 0 ? "-" : ""}${sec}.${String(cc).padStart(2, "0")}`;
+}
+
 /** `GJBaseGameLayer::getItemValue` (win 0x2341c0): 1 item, 2 timer, 3 points, 4 level time, 5 attempts */
 function itemValue(rt: TriggerRuntime, type: number, id: number): number {
   switch (type) {

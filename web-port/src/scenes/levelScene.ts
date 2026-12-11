@@ -39,7 +39,7 @@ import {
   type EnterTrigger,
 } from "../gd/enterEffect.ts";
 import {
-  buildTriggers, groupState, isTrigger, itemCount, parseGroups, positionedGroups, type TriggerRuntime,
+  buildTriggers, groupState, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
   resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup } from "../gd/triggers.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
@@ -246,6 +246,16 @@ interface DrawItem {
 interface CounterLabel {
   /** key 80 — which item's count to print */
   item: number;
+  /** key 466: print timer `item`'s time instead */
+  timer: boolean;
+  /** key 389: a timer shows whole seconds only */
+  secondsOnly: boolean;
+  /** key 390: a negative value names a special value instead of the item */
+  special: number;
+  /** key 391: 1 left edge, 2 right edge on the object, else centred */
+  align: number;
+  /** key 488: extra font pixels before and after every glyph */
+  kern: number;
   x: number; y: number;
   /** world units per font pixel */
   scale: number;
@@ -1051,6 +1061,9 @@ export class LevelScene {
       if (this.font) {
         this.counters.push({
           item: propInt(o.props, P.ITEM_ID, 0),
+          timer: propBool(o.props, 466), secondsOnly: propBool(o.props, 389),
+          special: propInt(o.props, 390, 0), align: propInt(o.props, 391, 0),
+          kern: propInt(o.props, 488, 0),
           x: o.x, y: o.y,
           scale: propFloat(o.props, P.SCALE, 1) * TEXT_SCALE,
           rot: -propFloat(o.props, P.ROTATION, 0) * DEG,
@@ -2137,12 +2150,12 @@ export class LevelScene {
       }
       const cx = c.x + dx;
       if (cx + 120 < left || cx - 120 > right) continue;
-      const text = String(rt ? itemCount(rt, c.item) : 0);
+      const text = rt ? counterText(rt, c) : "0";
       const col = c.col.ch >= 0 ? this.liveRgba(c.col.ch, c.col) : c.col;
       const cos = Math.cos(c.rot), sin = Math.sin(c.rot);
-      const width = font.measure(text) * c.scale;
+      const width = (font.measure(text) + [...text].length * c.kern) * c.scale;
       const lineH = font.font.lineHeight * c.scale;
-      let penX = -width / 2;
+      let penX = c.align === 1 ? 0 : c.align === 2 ? -width : -width / 2;
       const baseY = -lineH / 2;
       let prev = -1;
       for (const ch of text) {
@@ -2150,6 +2163,7 @@ export class LevelScene {
         const gl = font.font.glyphs.get(id);
         if (!gl) { prev = id; continue; }
         if (prev >= 0) penX += (font.font.kernings.get(`${prev},${id}`) ?? 0) * c.scale;
+        penX += c.kern * c.scale;
         if (gl.w > 0 && gl.h > 0) {
           const w = gl.w * c.scale, h = gl.h * c.scale;
           const lx = penX + gl.xoffset * c.scale + w / 2;
