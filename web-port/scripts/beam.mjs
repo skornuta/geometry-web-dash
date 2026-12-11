@@ -52,6 +52,17 @@ export function snapKey(p) {
  * Buckets a state so that near-identical candidates collapse into one. The
  * resolution is deliberately coarse: two runs 2 units apart in y play the same.
  */
+/** a rounded fingerprint of every group's offset, to tell levels apart */
+function groupsKey(rt) {
+  if (!rt) return 0;
+  let h = 0;
+  for (const [g, st] of rt.groups) {
+    if (st.dx || st.dy) h = (h + g * Math.round(st.dx) * 31 + g * Math.round(st.dy) * 17 + (st.enabled ? 0 : g)) | 0;
+    else if (!st.enabled) h = (h + g) | 0;
+  }
+  return h;
+}
+
 export function key(s) {
   const p = s.player;
   const d = s.dual?.player;
@@ -63,9 +74,11 @@ export function key(s) {
     + `${Math.round(lat(p) / 3)}|${Math.round(p.yVel / 30)}|${p.onGround ? 1 : 0}|`
     + `${Math.round(s.run.speed)}`
     + robotKey(p) + snapKey(p)
-    // a toggle orb moves nothing of the player's but changes the level, and a
-    // press still waiting for an orb is not the same as no press
-    + `|O${s.usedOrbs?.size ?? 0}|Q${p.queuedHold ? 1 : 0}`
+    // a toggle orb moves nothing of the player's but changes the level (Orbit
+    // x 810: its spikes only move away once it is tapped), so where the groups
+    // stand is part of the state; and a press still waiting for an orb is not
+    // the same as no press
+    + `|G${groupsKey(s.triggers?.rt)}|Q${p.queuedHold ? 1 : 0}`
     + (d ? `|D${Math.round(d.y / 3)}|${Math.round(d.yVel / 30)}|${d.onGround ? 1 : 0}${robotKey(d)}${snapKey(d)}` : "");
 }
 

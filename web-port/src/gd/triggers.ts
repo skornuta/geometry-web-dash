@@ -490,6 +490,8 @@ type Tween = Eased & (
   | {
     kind: "keyframe"; group: number; anim: KeyframeAnim; t: number; dur: number;
     timeMod: number; modX: number; modY: number; modRot: number; modSX: number; modSY: number;
+    /** the parent's main object (key 71); without one each object turns and scales in place */
+    centre?: { x: number; y: number };
     lastX: number; lastY: number; lastRot: number; lastSX: number; lastSY: number;
   }
   | {
@@ -1414,7 +1416,7 @@ export function buildTriggers(level: Level): Trigger[] {
       const m = members.get(g)!;
       return m.length ? m : undefined;
     };
-    if (o.id === 1346) {
+    if (o.id === 1346 || o.id === 3033) {
       // The pivot is one object: the centre group's parent, or its only
       // member; a group of several with no parent gives no pivot (win
       // 0x22b972-0x22b9c4).
@@ -3165,7 +3167,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         rt.tweens.push({
           kind: "keyframe", group: anim.target, anim, t: 0, dur: anim.T[anim.T.length - 1] * timeMod, timeMod,
           modX: propFloat(t.props, 521, 1), modY: propFloat(t.props, 545, 1), modRot: propFloat(t.props, 522, 1),
-          modSX: propFloat(t.props, 523, 1), modSY: propFloat(t.props, 546, 1),
+          modSX: propFloat(t.props, 523, 1), modSY: propFloat(t.props, 546, 1), centre: t.centre,
           lastX: 0, lastY: 0, lastRot: 0, lastSX: 1, lastSY: 1, ease: 0, rate: 0, src: t.groups.length ? t.groups : undefined,
         });
       }
@@ -3939,20 +3941,27 @@ export function updateTriggers(
       if (cap > 0) d = Math.max(-cap, Math.min(cap, d));
       groupState(rt, w.group).dy += d;
     } else if (w.kind === "keyframe") {
-      // the pose is relative to keyframe 0: its position is the pivot the
-      // group turns and scales about, and the path's offset moves it on top
+      // The pose is relative to keyframe 0; the path's offset moves the
+      // group. It turns and scales about its parent: `playKeyframeAnimation`
+      // (win 0x217bc0) hands `createKeyframeCommand` `tryGetMainObject` of the
+      // trigger's centre group (+0x5cc, key 71), and with none — null — each
+      // object turns and scales in place, as with the Rotate and Scale
+      // triggers. Keyframe 0's own spot is only where the editor markers sit
+      // (Orbit's black orb at x 3990: its keyframes are at x 34187, and
+      // scaling about them threw the orb hundreds of units off its path).
+      // APPROXIMATION: the pivot is where the parent was placed.
       const p = keyframePose(w.anim, (done ? w.dur : w.t) / w.timeMod);
       const s = groupState(rt, w.group);
       const x = p.x * w.modX, y = p.y * w.modY, r = p.rot * w.modRot;
       const fx = 1 + (p.sx - 1) * w.modSX, fy = 1 + (p.sy - 1) * w.modSY;
       s.dx += x - w.lastX; s.dy += y - w.lastY;
       if (r !== w.lastRot) {
-        s.rot -= (r - w.lastRot) * Math.PI / 180; // key 6 is degrees clockwise
-        s.cx = w.anim.x[0]; s.cy = w.anim.y[0]; s.lockRot = false;
+        const d = -(r - w.lastRot) * Math.PI / 180; // key 6 is degrees clockwise
+        if (w.centre) { s.rot += d; s.cx = w.centre.x; s.cy = w.centre.y; s.lockRot = false; } else s.spin += d;
       }
       if (fx !== w.lastSX || fy !== w.lastSY) {
         s.sx *= fx / w.lastSX; s.sy *= fy / w.lastSY;
-        s.scx = w.anim.x[0]; s.scy = w.anim.y[0]; s.scaleOwn = false;
+        if (w.centre) { s.scx = w.centre.x; s.scy = w.centre.y; s.scaleOwn = false; } else s.scaleOwn = true;
       }
       w.lastX = x; w.lastY = y; w.lastRot = r; w.lastSX = fx; w.lastSY = fy;
     } else if (w.kind === "zoom") {
