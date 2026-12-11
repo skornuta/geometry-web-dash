@@ -245,9 +245,10 @@ export function iconFrames(mode: IconMode, idx: number, limb = 1): IconLayers {
 export function playerGlow(
   kitGlow: boolean, col1: readonly [number, number, number],
   strong: readonly [number, number, number],
+  custom?: readonly [number, number, number],
 ): { visible: boolean; r: number; g: number; b: number } {
   const isBlack = (c: readonly number[]) => c[0] === 0 && c[1] === 0 && c[2] === 0;
-  const c = isBlack(strong) ? [255, 255, 255] : strong;
+  const c = custom ?? (isBlack(strong) ? [255, 255, 255] : strong);
   return { visible: kitGlow || isBlack(col1), r: c[0] / 255, g: c[1] / 255, b: c[2] / 255 };
 }
 

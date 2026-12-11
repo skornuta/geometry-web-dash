@@ -163,6 +163,8 @@ export interface IconKit {
   col1: number;
   col2: number;
   glow: boolean;
+  /** the glow's own colour (the colour page's Glow mode); unset until one is picked */
+  glowCol?: number;
 }
 
 export interface SaveData {
@@ -234,6 +236,7 @@ function migrate(raw: unknown): SaveData {
     if (isIndex(ic.col1, 0, PLAYER_COLORS.length - 1)) out.icons.col1 = ic.col1;
     if (isIndex(ic.col2, 0, PLAYER_COLORS.length - 1)) out.icons.col2 = ic.col2;
     out.icons.glow = ic.glow === true;
+    if (isIndex(ic.glowCol, 0, PLAYER_COLORS.length - 1)) out.icons.glowCol = ic.glowCol;
   }
   out.keybinds = migrateKeybinds(o.keybinds);
   // fullscreen's default moved from F to F11: a save still on the old

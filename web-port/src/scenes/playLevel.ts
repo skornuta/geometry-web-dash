@@ -340,7 +340,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     sim.triggers.rt.playerColors = [{ r: c1[0], g: c1[1], b: c1[2] }, { r: c2[0], g: c2[1], b: c2[2] }];
   }
   const GLOW = playerGlow(kit.glow, kitColor(kit.col1),
-    particleColors(kitColor(kit.col1), kitColor(kit.col2)).b);
+    particleColors(kitColor(kit.col1), kitColor(kit.col2)).b,
+    kit.glowCol === undefined ? undefined : kitColor(kit.glowCol));
 
   const iconIndex = (mode: Gamemode) => clampIcon(mode, kit[mode] ?? 1);
   /**

@@ -11,7 +11,7 @@ import { drawUiSprite, type UiFrame, type UiSprites } from "./sprites.ts";
 
 const kitColor = (i: number) => PLAYER_COLORS[Math.max(0, Math.min(PLAYER_COLORS.length - 1, i | 0))];
 
-export interface IconColors { col1: number; col2: number; glow: boolean }
+export interface IconColors { col1: number; col2: number; glow: boolean; glowCol?: number }
 type Rgb = { r: number; g: number; b: number };
 
 /**
@@ -68,7 +68,8 @@ export function drawPlayerIcon(
   };
   // the glow is `SimplePlayer::updateColors`': the same colour and rule as the
   // player's (`playerGlow`); explicit colours (the grid's grey icons) have none
-  const glow = kit ? playerGlow(kit.glow, kitColor(kit.col1), particleColors(kitColor(kit.col1), kitColor(kit.col2)).b) : null;
+  const glow = kit ? playerGlow(kit.glow, kitColor(kit.col1), particleColors(kitColor(kit.col1), kitColor(kit.col2)).b,
+    kit.glowCol === undefined ? undefined : kitColor(kit.glowCol)) : null;
   if ((m === "robot" || m === "spider") && drawLimbed(renderer, sprites, m, idx, x, y, scale, a, c1, c2, glow)) return;
   if (glow?.visible) put(n.glow, glow.r, glow.g, glow.b);
   // colour 2 sits behind the body, and the UFO dome behind that (`SimplePlayer::init`,

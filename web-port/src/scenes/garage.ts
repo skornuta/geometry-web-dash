@@ -189,9 +189,27 @@ const POPUP_H = 300;
 const POPUP_CLOSE_INSET = 10;
 const POPUP_CLOSE_SCALE = 0.8;
 const POPUP_CLOSE_SIZE_MULT = 1.6;
-/** the live preview inside the colour popup: centred above the swatches (units above the popup centre) */
-const POPUP_PREVIEW_DY = 78;
-const POPUP_PREVIEW_SCALE = 1.4;
+/**
+ * The row of the player's eight icons across the top of the popup — init
+ * (win 0x87f80): one `SimplePlayer` per gamemode at x `i * 52 - 182`, scale 1.15,
+ * on a `square02b_001` panel (width - 30) x 60, black at opacity 45, all 62
+ * below the popup's top. The robot sits 6 to the left and the spider 4.
+ */
+const ROW_DY = -62;
+const ROW_STEP = 52;
+const ROW_START = -182;
+const ROW_SCALE = 1.15;
+const ROW_MODES: readonly IconMode[] = ["cube", "ship", "ball", "ufo", "wave", "robot", "spider", "swing"];
+const ROW_NUDGE: Partial<Record<IconMode, number>> = { robot: -6, spider: -4 };
+const ROW_PANEL_W = POPUP_W - 30;
+const ROW_PANEL_H = 60;
+const ROW_PANEL_OPACITY = 45 / 255;
+/** the glow on/off box, bottom-left: `GJ_checkOn/Off_001` at (26, 23) from the corner, scale 0.6; "Glow" at +18, scale 0.45 */
+const GLOW_BOX_DX = 26;
+const GLOW_BOX_DY = 23;
+const GLOW_BOX_SCALE = 0.6;
+const GLOW_LABEL_DX = 18;
+const GLOW_LABEL_SCALE = 0.45;
 /** swatch grid: 18 per row, step (24, -24), base `(winW/2 - 204 + 6, winH/2 - 59 + 96)` */
 const SWATCH_COLS = 18;
 const SWATCH_STEP_X = 24;
@@ -202,10 +220,9 @@ const SWATCH_BASE_DY = -59 + 96;
 const SWATCH_SCALE = 0.65;
 /** `offsetForIndex` returns a {0,1}x{-0.8,0,0.8} stagger, scaled by 12 */
 const SWATCH_STAGGER = 12;
-/** Col1 / Col2 / Glow run right to left from the panel's right edge — init +1620.. */
+/** Col1 / Col2 / Glow left to right, the first 137 in from the panel's right edge and 50 apart (init, win 0x87f80) */
 const MODE_BUTTON_DX = -137;
-/** Gap between neighbouring mode buttons; the sourced -137 pitch pushed Glow under the close button at this panel width. */
-const MODE_BUTTON_STEP = -112;
+const MODE_BUTTON_STEP = 50;
 const MODE_BUTTON_DY = -17;
 const MODE_BUTTON_SCALE = 0.85;
 /** `ButtonSprite::create(caption, 40, 0, 0.4, false, "bigFont.fnt", "GJ_button_01.png", 20)` */
@@ -218,6 +235,8 @@ const MODE_BUTTON_TEXT_SCALE = 0.4;
  * `0x100736368` mapping grid slot to palette index, with `-1` for the gaps that
  * shape the block. Decoded verbatim; do not "tidy" the -1s away.
  */
+/** which colour the popup edits: Col1, Col2 or the glow's own colour */
+type ColorMode = "col1" | "col2" | "glowCol";
 const COLOR_SLOTS: readonly number[] = [
   51, 19, 48, 9, 62, 63, 10, 29, -1, 70, 42, 11, 27, 72, 73, 0, 1, -1,
   37, 53, 54, 55, 26, 59, 60, 61, -1, 71, 14, 31, 45, 105, 28, 32, 20, -1,
@@ -258,7 +277,7 @@ const GARAGE_FRAMES = [
   "GJ_sideArt_001.png", "floorLine_001.png", "playerSquare_001.png",
   "gj_navDotBtn_on_001.png", "gj_navDotBtn_off_001.png",
   "GJ_arrow_03_001.png", PAGE_ARROW_FRAME, "GJ_paintBtn_001.png", "GJ_select_001.png",
-  "GJ_closeBtn_001.png", "GJ_starsIcon_001.png", "GJ_coinsIcon_001.png",
+  "GJ_closeBtn_001.png", "GJ_colorBtn_001.png", "GJ_checkOn_001.png", "GJ_checkOff_001.png", "GJ_starsIcon_001.png", "GJ_coinsIcon_001.png",
   "GJ_unlockTxt_001.png", "GJ_shardsBtn_001.png", "shopRope_001.png",
   ...Object.values(TAB_FRAMES).flat(),
 ] as const;
@@ -310,11 +329,12 @@ export async function startGarage(renderer: Renderer) {
     iconSheets.loadAll(want).catch((e) => console.error("icon sheets failed to load:", e));
   };
 
-  const [gradient, panelTex, popupTex, buttonTex] = await Promise.all([
+  const [gradient, panelTex, popupTex, buttonTex, rowTex] = await Promise.all([
     loadLoose(renderer, `${ASSET}GJ_gradientBG-hd.png`),
     loadLoose(renderer, `${ASSET}square02_001-hd.png`),
     loadLoose(renderer, `${ASSET}GJ_square05-hd.png`),
     loadLoose(renderer, `${ASSET}GJ_button_01-hd.png`),
+    loadLoose(renderer, `${ASSET}square02b_001-hd.png`),
   ]);
   const font = await LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`);
   const white = whiteTexture(renderer);
@@ -326,7 +346,7 @@ export async function startGarage(renderer: Renderer) {
   let tab = 0;
   let page = 0;
   /** the colour popup: null when closed, otherwise which channel it edits */
-  let popup: "col1" | "col2" | null = null;
+  let popup: ColorMode | null = null;
 
   const mode = (): GarageTab => GARAGE_TABS[tab];
   /** the tabs that hold layered player icons; trail and death effect hold single frames */
@@ -367,7 +387,7 @@ export async function startGarage(renderer: Renderer) {
     if (isIconTab(m)) previewMode = m;
   };
 
-  const setColor = (which: "col1" | "col2", idx: number) => {
+  const setColor = (which: ColorMode, idx: number) => {
     const v = Math.max(0, Math.min(PLAYER_COLORS.length - 1, idx));
     kit[which] = v;
     save.setIcons({ [which]: v } as Partial<typeof kit>);
@@ -395,7 +415,7 @@ export async function startGarage(renderer: Renderer) {
         const idx = COLOR_SLOTS[slot];
         if (idx < 0) continue;
         swatches.add(new MenuItem({
-          id: `swatch-${idx}`, frame: sprites.require("playerSquare_001.png"),
+          id: `swatch-${idx}`, frame: sprites.require("GJ_colorBtn_001.png"),
           spriteScale: SWATCH_SCALE,
           onActivate: () => { setColor(popup!, idx); },
         }));
@@ -412,13 +432,17 @@ export async function startGarage(renderer: Renderer) {
         onActivate: () => { popup = "col2"; rebuild(); },
       }));
       modeMenu.add(new MenuItem({
-        id: "glow", frame: sprites.require("playerSquare_001.png"),
-        onActivate: toggleGlow,
+        id: "glowCol", frame: sprites.require("playerSquare_001.png"),
+        onActivate: () => { popup = "glowCol"; rebuild(); },
       }));
       modeMenu.add(new MenuItem({
         id: "popupClose", frame: sprites.require("GJ_closeBtn_001.png"),
         spriteScale: POPUP_CLOSE_SCALE, sizeMult: POPUP_CLOSE_SIZE_MULT,
         onActivate: () => { popup = null; rebuild(); },
+      }));
+      modeMenu.add(new MenuItem({
+        id: "glowToggle", frame: sprites.require("GJ_checkOn_001.png"),
+        spriteScale: GLOW_BOX_SCALE, onActivate: toggleGlow,
       }));
       built.push(modeMenu);
     } else {
@@ -567,6 +591,8 @@ export async function startGarage(renderer: Renderer) {
         mm.items[2].x = right + MODE_BUTTON_DX + MODE_BUTTON_STEP * 2; mm.items[2].y = top + MODE_BUTTON_DY;
         mm.items[3].x = c.x - POPUP_W / 2 + POPUP_CLOSE_INSET;
         mm.items[3].y = top - POPUP_CLOSE_INSET;
+        mm.items[4].x = c.x - POPUP_W / 2 + GLOW_BOX_DX;
+        mm.items[4].y = c.y - POPUP_H / 2 + GLOW_BOX_DY;
       }
       return;
     }
@@ -721,8 +747,11 @@ export async function startGarage(renderer: Renderer) {
       // the live preview inside the popup, in the empty band between the mode
       // buttons and the swatches: the popup covers the garage's own preview, so
       // without this a colour change could not be seen until the popup closed
-      const pv = gd(viewW * 0.5, viewH * 0.5 + POPUP_PREVIEW_DY);
-      drawIcon(previewMode, previewSelected(), pv.x, pv.y, POPUP_PREVIEW_SCALE);
+      const rowY = c.y + POPUP_H / 2 + ROW_DY;
+      drawNineSlice(renderer, rowTex, c.x, rowY, ROW_PANEL_W, ROW_PANEL_H, { r: 0, g: 0, b: 0, a: ROW_PANEL_OPACITY });
+      ROW_MODES.forEach((m, i) => {
+        drawIcon(m, clampIcon(m, kit[m] ?? 1), c.x + ROW_START + i * ROW_STEP + (ROW_NUDGE[m] ?? 0), rowY, ROW_SCALE);
+      });
 
       const sw = menus.find((m) => m.id === "swatches");
       let n = 0;
@@ -731,9 +760,9 @@ export async function startGarage(renderer: Renderer) {
         if (idx < 0) continue;
         const item = sw!.items[n++];
         const col = PLAYER_COLORS[idx];
-        drawUiSprite(renderer, sprites.require("playerSquare_001.png"), item.x, item.y,
+        drawUiSprite(renderer, sprites.require("GJ_colorBtn_001.png"), item.x, item.y,
           { scale: SWATCH_SCALE * item.scale, r: col[0] / 255, g: col[1] / 255, b: col[2] / 255 });
-        if (idx === kit[popup]) {
+        if (idx === (popup === "glowCol" ? kit.glowCol : kit[popup])) {
           drawUiSprite(renderer, sprites.require("GJ_select_001.png"), item.x, item.y,
             { scale: SWATCH_SCALE * item.scale });
         }
@@ -747,10 +776,14 @@ export async function startGarage(renderer: Renderer) {
         const textW = font.measure(caption) * HD * MODE_BUTTON_TEXT_SCALE;
         const w = Math.max(MODE_BUTTON_W, textW + 16) * MODE_BUTTON_SCALE * item.scale;
         const h = MODE_BUTTON_H * MODE_BUTTON_SCALE * item.scale;
-        const active = i === 0 ? popup === "col1" : i === 1 ? popup === "col2" : kit.glow;
+        const active = popup === (["col1", "col2", "glowCol"] as const)[i];
         drawNineSlice(renderer, buttonTex, item.x, item.y, w, h, { a: active ? 1 : 0.6 });
         label(caption, item.x, item.y, MODE_BUTTON_TEXT_SCALE * MODE_BUTTON_SCALE * item.scale);
       });
+      const box = mm.items[4];
+      drawUiSprite(renderer, sprites.require(kit.glow ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png"), box.x, box.y,
+        { scale: GLOW_BOX_SCALE * box.scale });
+      label("Glow", box.x + GLOW_LABEL_DX, box.y, GLOW_LABEL_SCALE, -1);
       const close = mm.items[3];
       drawUiSprite(renderer, sprites.require("GJ_closeBtn_001.png"), close.x, close.y,
         { scale: POPUP_CLOSE_SCALE * close.scale });
