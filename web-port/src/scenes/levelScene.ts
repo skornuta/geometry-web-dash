@@ -24,7 +24,10 @@ import { CCEmitter } from "../engine/ccparticles.ts";
 import { portalBackId } from "../gd/portalBacks.ts";
 import { rodBallFor, rodBallFrame } from "../gd/rodBalls.ts";
 import { pitFrames } from "../gd/pits.ts";
-import { BEASTS, beastFrameIndex } from "../gd/beasts.ts";
+import { BEASTS } from "../gd/beasts.ts";
+import {
+  advanceBeast, beastPart, freshBeastState, playBeast, restPart, type BeastState,
+} from "../gd/beastAnim.ts";
 import {
   CUSTOM_PARTICLE_ID, KEY_ANIMATE_ON_TRIGGER, KEY_PARTICLE_DATA, KEY_QUICK_START, KEY_UNIFORM_OBJECT_COLOR, KEY_USE_OBJECT_COLOR,
   customParticleConfig, type ParticleStruct,
@@ -217,11 +220,12 @@ interface DrawItem {
    * the current frame out the way `emit` laid out the first one.
    */
   animBaseX?: number; animBaseY?: number; animKX?: number; animKY?: number;
-  /** a GJBeast part: re-posed every frame from its animation (`beastPose`) */
+  /** an animated monster's part, glow or extra: re-posed every frame (`beastPose`) */
   beast?: {
-    anim: import("../gd/beasts.ts").BeastAnim; part: string; glow: boolean;
-    /** which of the frame's same-named parts this is (the sludge has two of one frame) */
-    nth: number;
+    anim: import("../gd/beasts.ts").BeastAnim; objId: number; tag: number;
+    kind: "part" | "glow" | "extra";
+    /** a glow's own frame (a swapping glow follows the part's texture instead) */
+    glow?: { frame: string; swaps: boolean; sx: number; sy: number };
     objX: number; objY: number; rot: number; scale: number; fx: number; fy: number;
   };
   /**
@@ -1119,38 +1123,44 @@ export class LevelScene {
     const kidOffset = nativeKids
       ? new Map(kids.map((c, k) => [c, nativeKids[k]] as const)) : undefined;
     const [mx, my] = MAIN_SPRITE_FIX.get(o.id) ?? [0, 0];
-    // An animated monster (GJBeast01–05) is drawn as its parts, placed by
-    // its AnimDesc (`gd/beasts.ts`): the first frame of its default
-    // animation, each part's glow behind it in the detail colour.
-    // The parts are re-posed every frame in `drawObjects` (`beastPose`).
+    // An animated monster (`AnimatedGameObject`) is drawn as its parts, one
+    // per AnimDesc tag (`gd/beasts.ts`), re-posed every frame in
+    // `drawObjects` from what it is playing (`gd/beastAnim.ts`). The glows
+    // sit behind every part (z −1 under the animated sprite); the detail
+    // colour goes on the colour part(s) and 918's extra `_03` child, the
+    // main colour on the rest (`setChildColor` win 0x4a5830).
     const beast = BEASTS.get(o.id);
     if (beast) {
-      const parts = beast.frames[0];
-      const glowCol = this.resolveColor(o.props, "detail", def.primaryCh, def.secondaryCh);
-      const part = (frame: string, q: typeof parts[number], c: Rgba, nth = 0) => {
+      const detailCol = this.resolveColor(o.props, "detail", def.primaryCh, def.secondaryCh);
+      const sheet = beast.sheet ?? "fire";
+      const tags = [...Array(beast.tags).keys()]
+        .map((tag) => ({ tag, q: restPart(beast, tag) }))
+        .filter((p): p is { tag: number; q: NonNullable<typeof p.q> } => !!p.q)
+        .sort((a, b) => a.q.z - b.q.z || a.tag - b.tag);
+      const put = (frame: string, q: (typeof tags)[number]["q"], c: Rgba, b: Omit<NonNullable<DrawItem["beast"]>, "anim" | "objId" | "objX" | "objY" | "rot" | "scale" | "fx" | "fy">) => {
         const n = this.items.length;
-        this.emit(q.sheet ?? "fire", frame, q.x, q.y, o.x, o.y, objRotCCW, scale, fx, fy,
+        this.emit(sheet, frame, q.x, q.y, o.x, o.y, objRotCCW, scale, fx, fy,
           objRotCCW - q.rot * DEG * fx * fy, flipX !== q.flipX, flipY !== q.flipY, c, q.sx, q.sy, groups);
         if (this.items.length > n) {
-          this.items[n].beast = { anim: beast, part: q.frame, glow: frame !== q.frame, nth,
-            objX: o.x, objY: o.y, rot: objRotCCW, scale, fx, fy };
+          this.items[n].beast = { anim: beast, objId: o.id, objX: o.x, objY: o.y, rot: objRotCCW, scale, fx, fy, ...b };
         }
       };
-      // glows go in the additive glow batch
-      const glowAdd: Rgba = { ...glowCol, blend: "additive" };
-      for (const q of parts) if (q.glow) part(q.glow, q, glowAdd);
-      parts.forEach((q, k) => {
-        this.curMain = k === parts.length - 1;
-        // the nth part of this frame name (the black sludge draws one frame twice)
-        part(q.frame, q, col, parts.slice(0, k).filter((p) => p.frame === q.frame).length);
+      // glows go in the additive glow batch (APPROXIMATION: no animated-object
+      // code sets their colour or blend — the port keeps the detail tint)
+      const glowAdd: Rgba = { ...detailCol, blend: "additive" };
+      for (const g of beast.glows) {
+        const q = restPart(beast, g.tag);
+        if (q) put(g.frame, q, glowAdd, { tag: g.tag, kind: "glow", glow: { frame: g.frame, swaps: g.swaps, sx: q.sx, sy: q.sy } });
+      }
+      tags.forEach(({ tag, q }, k) => {
+        this.curMain = k === tags.length - 1;
+        put(q.frame, q, beast.detail.includes(tag) ? detailCol : col, { tag, kind: "part" });
       });
       this.curMain = false;
-      // the eye (\`<name>_03\`) is not an AnimDesc part: it rides on the head
-      // (the part that comes first in the texture list), in the detail colour
-      const head = parts.find((q) => q.frame.endsWith("_01_001.png"));
-      // only the monsters have one (`GJBeast0N_03`); the sludge has no eye
-      if (head && beast.name.startsWith("GJBeast")) part(`${beast.name}_03_001.png`, head, glowCol);
-      this.curMain = false;
+      if (beast.extra) {
+        const q = restPart(beast, beast.extra.tag);
+        if (q) put(beast.extra.frame, q, detailCol, { tag: beast.extra.tag, kind: "extra" });
+      }
       this.curSpin = 0;
       this.curAnim = null;
       this.curInvisibleHW = undefined;
@@ -1329,6 +1339,45 @@ export class LevelScene {
    * uniform colours; the system is additive when its string says so or the
    * object's main channel blends.
    */
+  /** each animated monster's playback, by object index */
+  private beasts = new Map<number, BeastState>();
+
+  /**
+   * What a monster plays now. Once per object per draw: a clock that stepped
+   * back (a new attempt, a checkpoint) starts it over on its default; coming
+   * back into view after a while off it is an activation — the default
+   * restarts at a random phase (`updateObjectAnimation` win 0x4a38a0), a
+   * triggered animation from its frame 1; an Animate fire on its groups not
+   * yet seen plays key 76's animation; and a finished animation hands over
+   * to the next (`animationFinished`). APPROXIMATION: "in view" stands for
+   * the game's active region, and a checkpoint replays the latest fire
+   * rather than the saved animation id.
+   */
+  private beastState(it: DrawItem, t: number, rt: TriggerRuntime | undefined): BeastState {
+    const b = it.beast!;
+    const now = performance.now();
+    let st = this.beasts.get(it.obj);
+    if (!st || t < st.lastT) {
+      st = freshBeastState(b.anim, t, Math.random());
+      this.beasts.set(it.obj, st);
+    } else if (now - st.pass > 250) {
+      if (st.seen > -Infinity) { st.start = t; st.from = null; }
+      else st.start = t - Math.random();
+    }
+    st.pass = now;
+    st.lastT = t;
+    if (rt) {
+      let at = -Infinity, id = 0;
+      for (const g of it.groups) {
+        const f = rt.animated.get(g);
+        if (f !== undefined && f > at && f <= t) { at = f; id = rt.animIds.get(g) ?? 0; }
+      }
+      if (at > st.seen) { st.seen = at; playBeast(b.objId, st, id, at); }
+    }
+    advanceBeast(b.objId, b.anim, st, t, Math.random);
+    return st;
+  }
+
   /**
    * `tryGetMainObject` (win 0x224520): a group's parent (key 34), else its
    * object when it has exactly one; `any` takes the first member instead
@@ -1663,8 +1712,10 @@ export class LevelScene {
       let iw = it.w, ih = it.h, ix = it.x, iy = it.y;
       let irot = it.rot;
       if (it.beast) {
-        const bp = beastPose(it.beast, it.frame, t);
-        if (bp) { ix = bp.x; iy = bp.y; iw = bp.w; ih = bp.h; irot = bp.rot; }
+        const st = this.beastState(it, t, rt);
+        const bp = beastPose(it.beast, st, t, this.sheets.get(it.beast.anim.sheet ?? "fire")!.atlas);
+        if (!bp) continue;
+        frame = bp.frame; ix = bp.x; iy = bp.y; iw = bp.w; ih = bp.h; irot = bp.rot;
       }
       const animFrames = already ? it.outlineFrames : it.animFrames;
       if (animFrames) {
@@ -2166,27 +2217,35 @@ interface CustomParticle {
 }
 
 /**
- * Where a GJBeast part sits at level time `t`: the default animation loops at
- * its own delay (\`objectDefinitions.plist\`), and the part — matched by its
- * texture; the eye follows the head — takes that frame's AnimDesc transform,
- * placed the same way \`emit\` places it.
+ * Where a monster's part (or its glow, or 918's extra child) is this frame:
+ * the part's pose from `beastPart`, placed the way `emit` places a sprite,
+ * with the frame it shows now — the part's own texture swaps frame by frame
+ * where the AnimDesc says so, and a swapping glow follows it. A part the
+ * frame leaves out is hidden, its glow with it. A glow that does not take
+ * its part's scale (918) keeps the scale it was set up with.
  */
 function beastPose(
-  b: NonNullable<DrawItem["beast"]>, frame: SpriteFrame, t: number,
-): { x: number; y: number; w: number; h: number; rot: number } | null {
-  const a = b.anim;
-  const q = a.frames[beastFrameIndex(a, t)].filter((p) => p.frame === b.part)[b.nth];
+  b: NonNullable<DrawItem["beast"]>, st: BeastState, t: number, atlas: Map<string, SpriteFrame>,
+): { frame: SpriteFrame; x: number; y: number; w: number; h: number; rot: number } | null {
+  const q = beastPart(b.anim, st, b.tag, t);
   if (!q) return null;
+  const name = b.kind === "part" ? q.frame
+    : b.kind === "extra" ? b.anim.extra!.frame
+    : b.glow!.swaps ? q.frame.replace(/_001\.png$/, "_glow_001.png") : b.glow!.frame;
+  const frame = atlas.get(name);
+  if (!frame) return null;
+  const sx = b.kind === "glow" && !b.anim.followScale ? b.glow!.sx : q.sx;
+  const sy = b.kind === "glow" && !b.anim.followScale ? b.glow!.sy : q.sy;
   const lx = q.x * b.fx * b.scale, ly = q.y * b.fy * b.scale;
   const cos = Math.cos(b.rot), sin = Math.sin(b.rot);
   let x = b.objX + lx * cos - ly * sin;
   let y = b.objY + lx * sin + ly * cos;
-  const kx = HD * b.scale * q.sx, ky = HD * b.scale * q.sy;
+  const kx = HD * b.scale * sx, ky = HD * b.scale * sy;
   const rot = b.rot - q.rot * DEG * b.fx * b.fy;
   const fxs = (b.fx < 0) !== q.flipX ? -1 : 1, fys = (b.fy < 0) !== q.flipY ? -1 : 1;
   const tox = frame.offsetX * kx * fxs, toy = frame.offsetY * ky * fys;
   const sc = Math.cos(rot), ss = Math.sin(rot);
   x += tox * sc - toy * ss;
   y += tox * ss + toy * sc;
-  return { x, y, w: frame.w * kx, h: frame.h * ky, rot };
+  return { frame, x, y, w: frame.w * kx, h: frame.h * ky, rot };
 }

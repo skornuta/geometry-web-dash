@@ -1006,6 +1006,11 @@ export interface TriggerRuntime {
    * Presentation only: every target measured in FIDELITY §4.2 is decoration.
    */
   animated: Map<number, number>;
+  /**
+   * The key-76 animation of that latest fire: an `AnimatedGameObject` in the
+   * group plays `animationForID(key 76)` (`playAnimation` win 0x4a5200).
+   */
+  animIds: Map<number, number>;
 }
 
 /**
@@ -1430,7 +1435,7 @@ export function createRuntime(level: Level): TriggerRuntime {
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: [false, false], slideStop: [false, false], wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
-    onDeath: [], touched: new Set(), animated: new Map(),
+    onDeath: [], touched: new Set(), animated: new Map(), animIds: new Map(),
   };
   resetRuntime(rt, level);
   return rt;
@@ -1503,6 +1508,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.onDeath.length = 0;
   rt.touched.clear();
   rt.animated.clear();
+  rt.animIds.clear();
   for (const [ch, c] of level.colors) {
     rt.colors.set(ch, {
       r: c.r, g: c.g, b: c.b, opacity: c.opacity, blending: c.blending,
@@ -1608,6 +1614,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   for (const i of snap.touched) rt.touched.add(i);
   rt.animated.clear();
   for (const [k, v] of snap.animated) rt.animated.set(k, v);
+  rt.animIds = new Map(snap.animIds);
 }
 
 /** deep copy so an autopilot branch cannot write into its parent's state */
@@ -1640,7 +1647,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     collidingPairs: new Set(rt.collidingPairs), touchActions: rt.touchActions.map((a) => ({ ...a })), touchHeld: rt.touchHeld, teleports: [], songs: [], resets: [], jumpCut: [...rt.jumpCut], slideStop: [...rt.slideStop], wantPairs: rt.wantPairs, bgSpeed: rt.bgSpeed && [...rt.bgSpeed], mgSpeed: rt.mgSpeed && [...rt.mgSpeed], gameplayOffset: rt.gameplayOffset && { ...rt.gameplayOffset },
     onDeath: rt.onDeath.map((d) => ({ ...d })),
     touched: new Set(rt.touched),
-    animated: new Map(rt.animated),
+    animated: new Map(rt.animated), animIds: new Map(rt.animIds),
     advFollow: rt.advFollow.map((x) => ({ ...x, hist: x.hist.slice() })),
     advPhys: new Map([...rt.advPhys].map(([k, v]) => [k, { ...v }])), advTick: rt.advTick,
     eventListeners: new Map([...rt.eventListeners].map(([k, v]) => [k, v.slice()])), eventFired: new Map(rt.eventFired),
@@ -2140,12 +2147,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   // Animate (1585). `EffectGameObject::triggerObject` walks the target group and
   // calls `triggerAnimation` on each member; an `AnimatedGameObject` plays the
   // animation key **76** names, an `EnhancedGameObject` with key 123 simply
-  // starts its synced loop from now. The port has the second kind only — every
-  // key-76 target in the 22 levels is id 918/1584 (`AnimatedGameObject`), which
-  // the port draws as one static sprite (FIDELITY §5.4).
+  // starts its synced loop from now (the monsters: `gd/beastAnim.ts`).
   if (t.id === 1585) {
     const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
-    if (group >= 0) rt.animated.set(group, rt.time);
+    if (group >= 0) { rt.animated.set(group, rt.time); rt.animIds.set(group, propInt(t.props, 76, 0)); }
     return;
   }
 
