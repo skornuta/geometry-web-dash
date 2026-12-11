@@ -966,6 +966,12 @@ function stepCollisionBlocks(s: SimState) {
     for (let j = i + 1; j < live.length; j++) {
       const A = live[i], B = live[j];
       if (A.hidden || B.hidden || A.b.block === B.b.block) continue;
+      // block against block is tested from the dynamic blocks only: a 1816
+      // joins the list `updateCollisionBlocks` walks only with key 94
+      // (`PlayLayer::addObject` win 0x3ae628), so two static blocks never
+      // collide; the players test every block from their own collision pass
+      if (!A.b.dynamic && !B.b.dynamic && A.b.block !== PLAYER1_BLOCK && A.b.block !== PLAYER2_BLOCK
+        && B.b.block !== PLAYER1_BLOCK && B.b.block !== PLAYER2_BLOCK) continue;
       if (Math.abs(A.x - B.x) > A.b.hw + B.b.hw) continue;
       if (Math.abs(A.y - B.y) > A.b.hh + B.b.hh) continue;
       now.add(pairKey(A.b.block, B.b.block));
