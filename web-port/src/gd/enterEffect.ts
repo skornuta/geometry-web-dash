@@ -22,6 +22,8 @@
 export const FADE_WIDTH = 70;
 
 /** the effect every channel starts with: fade only */
+import { easedValue } from "./easing.ts";
+
 export const DEFAULT_ENTER_CODE = -2;
 
 /** legacy trigger id -> effect code (`updateActiveEnterEffect`) */
@@ -50,18 +52,27 @@ export const NO_ENTER_CODE = -14;
 export const CUSTOM_ENTER_CODE = -15;
 
 /**
- * A 2.2 custom enter effect (`EnterEffectObject`, ids 3017 move … 3020 fade,
- * 3021 tint). `GJBaseGameLayer` m1 0xa5aa0 runs a channel's list for each
- * object: v = clamp((distance into the view from that side's edge − offset)
- * / length, 0, 1), eased by the ease-in pair; fade multiplies the opacity by
- * it, tint pulls the colour toward the tint channel by (1 − v)·strength.
+ * A 2.2 custom enter effect (`EnterEffectObject`, ids 3017 move, 3018
+ * rotate, 3019 scale, 3020 fade, 3021 tint), as `loadValuesFromObject`
+ * (win 0x1387a0) copies it into an `EnterEffectInstance`. Keys in brackets.
+ * `applyCustomEnterEffect` (win 0x3b0970) runs a channel's list for each
+ * object — see `customEnter`.
  */
 export interface CustomEnter {
   id: number;
-  length: number; offset: number;
+  /** [222] ± [223] (ints), [220] ± [221], deadzone [282] */
+  length: number; lengthVar: number; offset: number; offsetVar: number; deadzone: number;
+  /** the ease-in pair [242] / [243]; the ease-out keys are never read here */
   easing: number; rate: number;
-  tintCh: number; tint: number;
-  /** key 225, what a Stop Enter Effect trigger (3023) picks one effect by */
+  /** move: x/y mode [241] with [237]±[238], [239]±[240]; else distance [218]±[219] at angle [231]±[232] */
+  moveXY: boolean; moveX: number; moveXVar: number; moveY: number; moveYVar: number;
+  moveDist: number; moveDistVar: number; angle: number; angleVar: number;
+  /** scale [233]±[234], [235]±[236]; rotation [270]±[271] */
+  scaleX: number; scaleXVar: number; scaleY: number; scaleYVar: number;
+  rot: number; rotVar: number;
+  /** tint toward channel [260] by [265], or HSV [49] when [278]; main only [65], detail only [66] */
+  tintCh: number; tint: number; hsv: string | null; mainOnly: boolean; detailOnly: boolean;
+  /** key 225: what a re-added effect and a Stop Enter Effect trigger (3023) match */
   effectId: number;
 }
 
@@ -128,8 +139,13 @@ export function enterTriggers(
         x: o.x, code: custom ? CUSTOM_ENTER_CODE : ENTER_CODE_BY_ID.get(o.id)!, channel: n(344) | 0,
         sides: custom ? n(217) | 0 : 0,
         custom: custom ? {
-          id: o.id, length: Math.max(1, n(222)), offset: n(220),
-          easing: n(242) | 0, rate: n(243, 2), tintCh: n(260) | 0, tint: n(265), effectId: n(225) | 0,
+          id: o.id, length: n(222) | 0, lengthVar: n(223) | 0, offset: n(220) | 0, offsetVar: n(221) | 0,
+          deadzone: n(282), easing: n(242) | 0, rate: n(243, 2),
+          moveXY: n(241) !== 0, moveX: n(237) | 0, moveXVar: n(238) | 0, moveY: n(239) | 0, moveYVar: n(240) | 0,
+          moveDist: n(218) | 0, moveDistVar: n(219) | 0, angle: n(231) | 0, angleVar: n(232) | 0,
+          scaleX: n(233), scaleXVar: n(234), scaleY: n(235), scaleYVar: n(236), rot: n(270), rotVar: n(271),
+          tintCh: n(260) | 0, tint: n(265), hsv: n(278) !== 0 ? o.props?.get(49) ?? null : null,
+          mainOnly: n(65) !== 0, detailOnly: n(66) !== 0, effectId: n(225) | 0,
         } : undefined,
       };
     })
@@ -163,7 +179,10 @@ export function activeEnterEffects(
     } else if (t.custom) {
       if (code !== CUSTOM_ENTER_CODE) customs = [];
       code = CUSTOM_ENTER_CODE;
-      customs = [...customs.filter((c) => c.id !== t.custom!.id), t.custom];
+      // `addCustomEnterEffect` (win 0x20e400): an effect id already in the
+      // list is dropped and the new one goes on the end; id 0 always adds
+      const eid = t.custom.effectId;
+      customs = [...customs.filter((c) => !(eid > 0 && c.effectId === eid)), t.custom];
     } else { code = t.code; customs = []; }
   }
   return { code, customs };
@@ -219,4 +238,94 @@ export function enterTransform(
     }
     default: return { dx: 0, dy: 0, scale: 1 };
   }
+}
+
+/**
+ * The ease-in value an entry uses (win 0x3b0c40…): linear for type 0, the
+ * exact curve for types 3, 7, 8 and 9, and otherwise the 101-sample table
+ * `getEasedValue(k/100)` the layer builds (win 0x20ea40), read with linear
+ * interpolation between samples.
+ */
+export function enterEased(v: number, type: number, rate: number): number {
+  if (type === 0) return v;
+  if (type === 3 || type === 7 || type === 8 || type === 9) return easedValue(v, type, rate);
+  const k = Math.trunc(100 * v);
+  const a = easedValue(k / 100, type, rate), b = easedValue(Math.min(100, k + 1) / 100, type, rate);
+  return a + (b - a) * (v - k * 0.01) * 100;
+}
+
+/** one tint step: `v` raw (tints are not eased) */
+export interface EnterTint { c: CustomEnter; v: number }
+
+export interface CustomEnterResult {
+  /** whether any entry was mid-way (v < 1) — the side stays this object's until none is */
+  active: boolean;
+  opacity: number;
+  dx: number; dy: number;
+  /** degrees clockwise added to the object's rotation, or 0 with no rotate entry */
+  rot: number;
+  sx: number; sy: number;
+  tints: EnterTint[];
+}
+
+/**
+ * `applyCustomEnterEffect` (win 0x3b0970) for one object at base `x` on one
+ * side. Per entry, with s = −1 and E = the right edge on the enter side, s = 1
+ * and E = the left edge on the exit side:
+ *
+ *   d = s·(x − (E + offset) + offsetVar·r1)
+ *   v = clamp((d / trunc(length + lengthVar·r0) − dz) / (1 − dz), 0, 1)
+ *
+ * and only an entry with v < 1 runs, k = 1 − ease(v): fades multiply the
+ * opacity by ease(v) (none under `dontFade`, key 64), scales multiply by
+ * 1 + (s − 1)·k, rotations add k·r to a sum that starts at 1° (the native
+ * accumulator's 1.0, win 0x3b0a0e), moves add k·(x, y) — mirrored on the
+ * enter side in x/y mode — or k·D along (angle − 90)°. `rnd(k)` is the
+ * object's random value for variance slot k (APPROXIMATION: the game's is an
+ * index into a table rolled from unseeded process-wide state).
+ */
+export function customEnter(
+  customs: readonly CustomEnter[], x: number, left: number, right: number, enterSide: boolean,
+  rnd: (k: number) => number, dontFade: boolean,
+): CustomEnterResult {
+  const out: CustomEnterResult = { active: false, opacity: 1, dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, tints: [] };
+  const s = enterSide ? -1 : 1, E = enterSide ? right : left;
+  let rot = 1, anyRot = false;
+  const vr = (base: number, v: number, k: number) => v !== 0 ? base + v * rnd(k) : base;
+  for (const c of customs) {
+    const d = s * (x - (E + c.offset) + (c.offsetVar !== 0 ? c.offsetVar * rnd(1) : 0));
+    const len = Math.trunc(vr(c.length, c.lengthVar, 0));
+    let v = d / len;
+    if (c.deadzone !== 0) v = (v - c.deadzone) / (1 - c.deadzone);
+    v = Math.min(1, Math.max(0, v));
+    if (!(v < 1)) continue;
+    out.active = true;
+    if (c.id === 3021) { out.tints.push({ c, v }); continue; }
+    const k = 1 - enterEased(v, c.easing, c.rate);
+    if (c.id === 3020) {
+      if (!dontFade) out.opacity *= 1 - k;
+    } else if (c.id === 3019) {
+      const sx = vr(c.scaleX, c.scaleXVar, 12), sy = vr(c.scaleY, c.scaleYVar, 13);
+      if (sx === 0 && sy === 0) continue;
+      out.sx *= 1 + (sx - 1) * k; out.sy *= 1 + (sy - 1) * k;
+    } else if (c.id === 3018) {
+      const r = vr(c.rot, c.rotVar, 18);
+      if (r === 0) continue;
+      rot += k * r; anyRot = true;
+    } else if (c.id === 3017) {
+      if (c.moveXY) {
+        const mx = s * vr(c.moveX, c.moveXVar, 8), my = s * vr(c.moveY, c.moveYVar, 9);
+        if (mx === 0 && my === 0) continue;
+        out.dx += mx * k; out.dy += my * k;
+      } else {
+        const dist = vr(c.moveDist, c.moveDistVar, 10);
+        if (dist === 0) continue;
+        const a = (vr(c.angle, c.angleVar, 11) - 90) * Math.PI / 180;
+        out.dx += Math.cos(a) * dist * k; out.dy += Math.sin(a) * dist * k;
+      }
+    }
+  }
+  out.opacity = Math.trunc(out.opacity * 255) / 255;
+  if (anyRot) out.rot = rot;
+  return out;
 }

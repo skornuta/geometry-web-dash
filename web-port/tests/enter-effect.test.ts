@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  activeEnterCode, activeEnterEffects, edgeFade, enterTransform, enterTriggers, DEFAULT_ENTER_CODE, FADE_WIDTH, skipsEdgeFade,
+  activeEnterCode, activeEnterEffects, customEnter, edgeFade, enterTransform, enterTriggers, DEFAULT_ENTER_CODE, FADE_WIDTH, skipsEdgeFade,
 } from "../src/gd/enterEffect.ts";
 
 // Native GD, Theory of Everything x=2326 (trigger 27 active), view 2115.97..2686.97
@@ -86,4 +86,53 @@ test("2.2 custom enter effects (3020/3021) join their channel's list on the side
   assert.deepEqual(right.customs.map((c) => c.id), [3020, 3021]);
   assert.deepEqual(left.customs.map((c) => c.id), [3020], "the tint is enter-side only");
   assert.equal(activeEnterEffects(trigs, 200, 0, true).code, -2, "other channels are untouched");
+});
+
+// `applyCustomEnterEffect` (win 0x3b0970)
+const custom = (id: number, props: Record<number, string>) => enterTriggers([
+  { id, x: 0, props: new Map(Object.entries({ 344: "1", ...props }).map(([k, v]) => [Number(k), v])) },
+])[0].custom!;
+const noRnd = () => 0;
+
+test("custom enter v: the offset adds on the enter side and subtracts on the exit side; deadzone", () => {
+  const f = custom(3020, { 222: "100", 220: "-50" });
+  // enter (right edge 1000): d = (R − x) + offset = 1000 − 900 − 50 = 50 → v 0.5
+  assert.equal(customEnter([f], 900, 0, 1000, true, noRnd, false).opacity, Math.trunc(0.5 * 255) / 255);
+  // exit (left edge 0): d = (x − L) − offset = 100 + 50 = 150 → v 1: not run
+  const exit = customEnter([f], 100, 0, 1000, false, noRnd, false);
+  assert.equal(exit.active, false);
+  assert.equal(exit.opacity, 1);
+  // deadzone 0.5: a = 0.75 → (0.75 − 0.5) / 0.5 = 0.5
+  const dz = custom(3020, { 222: "100", 282: "0.5" });
+  assert.equal(customEnter([dz], 925, 0, 1000, true, noRnd, false).opacity, Math.trunc(0.5 * 255) / 255);
+  // Don't Fade (key 64) drops only the fade
+  assert.equal(customEnter([f], 900, 0, 1000, true, noRnd, true).opacity, 1);
+});
+
+test("custom move, rotate and scale: k = 1 − v, mirrored x/y on the enter side, rotation from 1°", () => {
+  const mv = custom(3017, { 222: "100", 241: "1", 237: "40", 239: "20" });
+  const r = customEnter([mv], 925, 0, 1000, true, noRnd, false); // v 0.75, k 0.25
+  assert.deepEqual([r.dx, r.dy], [-10, -5]);
+  const ang = custom(3017, { 222: "100", 218: "100", 231: "180" }); // 180° points up
+  const a = customEnter([ang], 950, 0, 1000, true, noRnd, false); // k 0.5
+  assert.ok(Math.abs(a.dx) < 1e-9 && Math.abs(a.dy - 50) < 1e-9);
+  const rot = custom(3018, { 222: "100", 270: "90" });
+  assert.equal(customEnter([rot], 950, 0, 1000, true, noRnd, false).rot, 1 + 45);
+  const sc = custom(3019, { 222: "100", 233: "3", 235: "1" });
+  const s = customEnter([sc], 950, 0, 1000, true, noRnd, false);
+  assert.deepEqual([s.sx, s.sy], [2, 1]);
+});
+
+test("custom enter variance and effect-id replacement", () => {
+  const f = custom(3020, { 222: "100", 223: "50", 220: "0", 221: "20" });
+  // r0 = r1 = 1: length trunc(150), d = (R − x) − 20
+  const r = customEnter([f], 900, 0, 1000, true, () => 1, false);
+  assert.equal(r.opacity, Math.trunc((80 / 150) * 255) / 255);
+  const P = (o: Record<number, string>) => new Map(Object.entries({ 344: "1", ...o }).map(([k, v]) => [Number(k), v]));
+  const trigs = enterTriggers([
+    { id: 3020, x: 10, props: P({ 225: "5", 222: "10" }) },
+    { id: 3020, x: 20, props: P({ 222: "20" }) },
+    { id: 3017, x: 30, props: P({ 225: "5", 222: "30" }) },
+  ]);
+  assert.deepEqual(activeEnterEffects(trigs, 100, 1, true).customs.map((c) => [c.id, c.length]), [[3020, 20], [3017, 30]]);
 });

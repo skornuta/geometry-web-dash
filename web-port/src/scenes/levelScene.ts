@@ -14,7 +14,7 @@ import {
 import { SHEET_FILES, HD } from "../gd/sheets.ts";
 import { P, propInt, propFloat, propBool, propText } from "../gd/props.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
-import { transformColor } from "../gd/color.ts";
+import { parseHSV, transformColor } from "../gd/color.ts";
 import {
   CUSTOM_GLOW_HSV, INVISIBLE_IDS, TINTED_GLOW_IDS, GLOW_OFF_KEYS, glowFrameFor,
 } from "../gd/glow.ts";
@@ -33,10 +33,9 @@ import {
   customParticleConfig, type ParticleStruct,
 } from "../gd/customParticles.ts";
 import { DEFAULT_CAMERA_Y_CENTER, GD_Y_OFFSET } from "../gd/camera.ts";
-import { easedValue } from "../gd/easing.ts";
 import { CHILD_OFFSETS, MAIN_SPRITE_FIX } from "../gd/nativeGeometry.ts";
 import {
-  activeEnterEffects, edgeFade, enterTransform, enterTriggers, NO_ENTER_CODE, CUSTOM_ENTER_CODE, EDGE_FADE_WHEN_BLENDING_IDS, skipsEdgeFade,
+  activeEnterEffects, customEnter, type EnterTint, edgeFade, enterTransform, enterTriggers, NO_ENTER_CODE, CUSTOM_ENTER_CODE, EDGE_FADE_WHEN_BLENDING_IDS, skipsEdgeFade,
   type EnterTrigger,
 } from "../gd/enterEffect.ts";
 import {
@@ -1339,6 +1338,38 @@ export class LevelScene {
    * uniform colours; the system is additive when its string says so or the
    * object's main channel blends.
    */
+  /** objects part-way through a custom enter effect, and on which side */
+  private enterSides = new Map<number, "enter" | "exit">();
+  private enterSidesT = 0;
+
+  /**
+   * The custom enter tints (3021) on one sprite (win 0x3b0c40), in list
+   * order, from the raw v: toward channel [260] (0 and 1011 white, 1010
+   * black) by f = min(1, 1 − strength·(1 − v)), each channel truncated — or,
+   * with HSV on, the colour shifted by the HSV [49] scaled by (1 − v). A
+   * main-only tint skips the detail sprites, a detail-only one the rest.
+   */
+  private enterTint(col: Rgba, tints: readonly EnterTint[], detail: boolean): Rgba {
+    let r = col.r * 255, g = col.g * 255, b = col.b * 255;
+    for (const { c, v } of tints) {
+      if (detail ? c.mainOnly : c.detailOnly) continue;
+      if (c.hsv !== null) {
+        const h = parseHSV(c.hsv), k = 1 - v;
+        const o = transformColor({ r, g, b }, {
+          h: h.h * k, s: h.sAbsolute ? h.s * k : h.s * k + v, v: h.vAbsolute ? h.v * k : h.v * k + v,
+          sAbsolute: h.sAbsolute, vAbsolute: h.vAbsolute,
+        });
+        r = o.r; g = o.g; b = o.b;
+        continue;
+      }
+      const tc = c.tintCh === 0 || c.tintCh === 1011 ? WHITE : c.tintCh === 1010 ? { r: 0, g: 0, b: 0 } : this.liveRgba(c.tintCh, WHITE);
+      const f = Math.min(1, 1 - c.tint * (1 - v));
+      const mix = (cc: number, t: number) => f <= 0 ? t : f === 1 ? cc : Math.trunc(t + (cc - t) * f);
+      r = mix(r, Math.round(tc.r * 255)); g = mix(g, Math.round(tc.g * 255)); b = mix(b, Math.round(tc.b * 255));
+    }
+    return { ...col, r: r / 255, g: g / 255, b: b / 255 };
+  }
+
   /** each animated monster's playback, by object index */
   private beasts = new Map<number, BeastState>();
 
@@ -1636,6 +1667,9 @@ export class LevelScene {
     // `updateRotateAction` and `updateSyncedAnimation` both run off game time,
     // which is what `TriggerRuntime.time` already is.
     const t = rt ? rt.time : this.animTime;
+    // a new attempt (the clock went back) starts every object on no side
+    if (t < this.enterSidesT) this.enterSides.clear();
+    this.enterSidesT = t;
     // Each z layer draws as two batches: the **blending** one (the objects whose
     // main colour channel blends additively) below the normal one — native
     // Geometrical Dominator 25%: the additive water wave 1050 sits in the B2
@@ -1786,22 +1820,44 @@ export class LevelScene {
       // from the *object's* position, and applied about it, so every sprite of
       // one object — children and glow included — moves as one.
       let edgeA = 1, ey = iy + dy, ew = iw, eh = ih;
-      // a custom enter tint (3021): toward channel `tintCh` by `tintK`
+      // an Area Tint (3010): toward channel `tintCh` by `tintK`
       let tintK = 0, tintCh = 0;
+      // the custom enter tints (3021) in force, applied in list order
+      let enterTints: EnterTint[] | null = null;
       const o = this.objAt(it.obj);
       // invisible blocks fade through their own rule (`updateInvisibleBlock`)
       if (o && it.invisibleHW === undefined && !ui) {
         const ox = o.x + dx;
         const fade = edgeFade(ox, left, right);
-        const eff = enterFor(propInt(o.props, 343, 0), fade.right);
+        // an object part-way through a custom effect keeps that side's list
+        // until it is through (`updateVisibility` win 0x3afd27: the
+        // object's enter / exit state before the screen centre)
+        const sticky = this.enterSides.get(it.obj);
+        const enterSide = sticky === "enter" ? true : sticky === "exit" ? false : fade.right;
+        const ch = propInt(o.props, 343, 0);
+        const eff = enterFor(ch, enterSide);
         const enterCode = eff.code;
         if (enterCode === CUSTOM_ENTER_CODE) {
-          const dIn = fade.right ? right - ox : ox - left;
-          for (const c of eff.customs) {
-            const v = Math.min(1, Math.max(0, (dIn - c.offset) / c.length));
-            const e = easedValue(v, c.easing, c.rate);
-            if (c.id === 3020) edgeA *= e;
-            else if (c.id === 3021 && c.tintCh > 0) { tintK = Math.min(1, (1 - e) * c.tint); tintCh = c.tintCh; }
+          // no custom effect at all under Don't Enter (key 67)
+          if (!propBool(o.props, P.DONT_ENTER)) {
+            const ce = customEnter(eff.customs, ox, left, right, enterSide,
+              (k) => areaRandom(it.obj, k), propBool(o.props, P.DONT_FADE));
+            if (ce.active) this.enterSides.set(it.obj, enterSide ? "enter" : "exit");
+            else if (sticky !== undefined && sticky === (enterSide ? "enter" : "exit")) this.enterSides.delete(it.obj);
+            edgeA *= ce.opacity;
+            if (ce.tints.length) enterTints = ce.tints;
+            const oy = o.y + dy;
+            if (ce.sx !== 1 || ce.sy !== 1) {
+              x = ox + (x - ox) * ce.sx; ey = oy + (ey - oy) * ce.sy;
+              ew *= ce.sx; eh *= ce.sy;
+            }
+            if (ce.rot !== 0) {
+              const ar = -ce.rot * DEG, ca = Math.cos(ar), sa = Math.sin(ar);
+              const px = x - ox, py = ey - oy;
+              x = ox + px * ca - py * sa; ey = oy + px * sa + py * ca;
+              irot += ar;
+            }
+            x += ce.dx; ey += ce.dy;
           }
         } else if (fade.t < 1 && enterCode !== NO_ENTER_CODE) {
           if (!propBool(o.props, P.DONT_FADE) && !skipsEdgeFade(o.id, enterCode, this.mainBlending(o))) edgeA = fade.t;
@@ -1818,6 +1874,7 @@ export class LevelScene {
       let col = it.ch >= 0
         ? this.liveRgba(it.ch, it as unknown as Rgba)
         : (it as unknown as Rgba);
+      if (enterTints) col = this.enterTint(col, enterTints, it.detail === true);
       // Area Tint (3010): toward the tint channel by (1 − v)·amount
       if (rt && rt.areaTints.length && o) {
         for (const a of rt.areaTints) {
