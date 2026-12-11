@@ -25,7 +25,7 @@ import {
 import {
   PLAYER_SIZE, MINI_SCALE, KILL_HEIGHT, snapRotation, gravitySign, flipGravity,
 } from "../gd/physics.ts";
-import { bandFor, cameraCenterForDualBall, cameraCenterForPortal } from "../gd/camera.ts";
+import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY } from "../gd/physics.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
@@ -1056,7 +1056,10 @@ function spawnDual(s: SimState, portalY: number): SimState {
   // 140, and anchoring on 165 instead held player 2 on a band floor at 30 —
   // into the hazard at (15600, 31) that its true mirror (y=10) passes under,
   // so the partner died there on the real run's inputs.
-  p.cameraYCenter = cameraCenterForPortal("ship", portalY)!;
+  // (the binary's own rule, `dualAnchor`; a gamemode portal later in the same
+  // frame recomputes it — see the portal pass)
+  p.dualPortalY = portalY;
+  p.cameraYCenter = dualAnchor(portalY, p.mode, p.mode);
   return {
     levelLength: s.levelLength,
     killHeight: s.killHeight,
@@ -2305,14 +2308,23 @@ function stepCore(
             // 1 back in turn. That is the real run: player 1 is halved twice
             // (65.66 -> 32.83, leaving at 39.4 on f13495) and so is player 2.
           }
-          // **Inside a dual, a gamemode portal does not move the band.** Both
-          // players stay confined around the dual portal's centre — measured
+          // **Inside a dual, a gamemode portal does not move the band to its
+          // own centre**: `updateDualGround` works it out again on the dual
+          // portal's y, for the taller of the two modes (`dualAnchor`) — measured
           // on level 16's dual ship (x=12800..13700): each player crosses its
           // own ship portal (centres 450 and 330), yet the real player 1 flies
           // exactly 255..525, which is 390 ± 135 with 390 the dual's anchor.
           // Taking each portal's own centre put player 2's floor 60 units low
           // and its ceiling in the middle of the corridor.
-          if (s.dual || root !== s) player.cameraYCenter = anchor;
+          if (s.dual || root !== s) {
+            const other = s === root ? root.dual?.player : root.player;
+            if (player.dualPortalY !== undefined && other && GAMEMODE_PORTALS[it.id]) {
+              // `updateDualGround` on the mode change: both players' band moves
+              const c = dualAnchor(player.dualPortalY, player.mode, other.mode);
+              player.cameraYCenter = c;
+              other.cameraYCenter = c;
+            } else player.cameraYCenter = anchor;
+          }
           // the view's centre inside a dual: a ball portal sets it with the dual's 270 height
           // (`cameraCenterForDualBall`); any other mode change returns it to the dual's anchor
           if (s === root && s.dual && GAMEMODE_PORTALS[it.id]) {

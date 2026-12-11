@@ -537,6 +537,7 @@ test("a dual anchors both players on the dual portal's quantised centre, through
     { id: 13, x: 400, y: 225 },
   ]);
   const s = createSim(285, SPEEDS[1]);
+  s.player.mode = "wave";
   s.player.y = 165;
   s.player.onGround = false;
   for (let i = 0; i < Math.round(0.2 / STEP) && !s.dead && !s.dual; i++) simStep(s, world, STEP, false);
@@ -552,6 +553,35 @@ test("a dual anchors both players on the dual portal's quantised centre, through
   assert.equal(s.dead, false);
   assert.equal(s.player.cameraYCenter, 150, "but it did not move player 1's band");
   assert.equal(s.dual.player.cameraYCenter, 150, "nor player 2's");
+});
+
+test("a cube dual's band is 270 high: updateDualGround centres it on the portal's own 30-grid", () => {
+  // win 0x213370: H/2 + max(floor((y - H/2) / 30) * 30, 90) on the dual
+  // portal's y, H the taller of the two modes (cube 270, flying 300). Windy
+  // Landscape's cube dual at 135 puts the floor at 0, where its pad sits.
+  for (const [y, mode, centre] of [[135, "cube", 135], [165, "cube", 165], [135, "wave", 150], [165, "wave", 150]] as const) {
+    const world = worldOf([{ id: 286, x: 300, y }]);
+    const s = createSim(285, SPEEDS[1]);
+    s.player.mode = mode;
+    s.player.y = y;
+    s.player.onGround = false;
+    for (let i = 0; i < Math.round(0.2 / STEP) && !s.dead && !s.dual; i++) simStep(s, world, STEP, false);
+    assert.ok(s.dual, "the partner spawned");
+    assert.equal(s.player.cameraYCenter, centre, `${mode} dual at ${y}`);
+    assert.equal(s.dual.player.cameraYCenter, centre);
+  }
+  // a cube portal on the dual portal's x (Windy Landscape 13185, Shiver 9435)
+  // moves the wave's 150 down to the cube's 135
+  const world = worldOf([{ id: 286, x: 300, y: 135 }, { id: 12, x: 300, y: 135 }]);
+  const s = createSim(285, SPEEDS[1]);
+  s.player.mode = "wave";
+  s.player.y = 135;
+  s.player.onGround = false;
+  for (let i = 0; i < Math.round(0.2 / STEP) && !s.dead && s.dual?.player.mode !== "cube"; i++) simStep(s, world, STEP, false);
+  assert.ok(s.dual);
+  assert.equal(s.player.mode, "cube");
+  assert.equal(s.player.cameraYCenter, 135);
+  assert.equal(s.dual.player.cameraYCenter, 135);
 });
 
 test("a wave dies on a descending ramp's tall side instead of flying through it", () => {
@@ -1307,24 +1337,24 @@ test("a force block pushes after the clamp, scaled by the mode's gravity", () =>
 });
 
 test("a dual has a ground and a ceiling for every mode (updateDualGround / destroyFromHitHead)", () => {
-  // centre 150, two cubes: the grounds sit 135 either side
-  const world = worldOf([{ id: 286, x: 300, y: 165 }]);
+  // centre 135, two cubes: the grounds sit 135 either side
+  const world = worldOf([{ id: 286, x: 300, y: 135 }]);
   const s = createSim(285, SPEEDS[1]);
-  s.player.y = 165;
+  s.player.y = 135;
   s.player.onGround = false;
   for (let i = 0; i < Math.round(0.2 / STEP) && !s.dead && !s.dual; i++) simStep(s, world, STEP, false);
   assert.ok(s.dual);
   // a flipped cube rising into the ceiling lands on it
   s.player.gravityFlipped = true;
-  s.player.y = 269.5; s.player.yVel = 300; s.player.onGround = false;
+  s.player.y = 254.5; s.player.yVel = 300; s.player.onGround = false;
   simStep(s, world, STEP, false);
   assert.equal(s.dead, false);
-  assert.ok(Math.abs(s.player.y - 270) < 1e-9, `flipped cube rests at 150 + 135 - 15, got ${s.player.y}`);
+  assert.ok(Math.abs(s.player.y - 255) < 1e-9, `flipped cube rests at 135 + 135 - 15, got ${s.player.y}`);
   // an upright cube jumping head-first into it dies
   const t = createSim(285, SPEEDS[1]);
-  t.player.y = 165; t.player.onGround = false;
+  t.player.y = 135; t.player.onGround = false;
   for (let i = 0; i < Math.round(0.2 / STEP) && !t.dead && !t.dual; i++) simStep(t, world, STEP, false);
-  t.player.y = 269.5; t.player.yVel = 500; t.player.flipAge = undefined;
+  t.player.y = 254.5; t.player.yVel = 500; t.player.flipAge = undefined;
   simStep(t, world, STEP, false);
   assert.equal(t.dead, true);
 });

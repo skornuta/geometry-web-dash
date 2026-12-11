@@ -185,6 +185,24 @@ export function cameraCenterForDualBall(portalY: number): number {
 }
 
 /**
+ * A dual's band centre (`GJBaseGameLayer::updateDualGround`, win 0x213180),
+ * worked out again on every mode change while the dual lasts, always on the
+ * **dual portal's** y (the layer keeps that object, +0x400/+0x408). The height
+ * is the larger of the two players' (`getModeHeight` win 0x211d50: ship, UFO,
+ * wave and swing 300; a ball 240 but 270 once there are two players; every
+ * other mode 270). Level 17's wave dual at y 165 → 150; Windy Landscape's cube
+ * dual at y 135 (dual and cube portal on one x) → 135, its floor at 0 where the
+ * level's pad sits — the flying rule put it at 150, the floor 15 up, and player
+ * 1 passed over the pad.
+ */
+export function dualAnchor(portalY: number, modeA: Gamemode, modeB: Gamemode): number {
+  const h = (m: Gamemode) => (m === "ship" || m === "ufo" || m === "wave" || m === "swing" ? 300 : 270);
+  const half = Math.max(h(modeA), h(modeB)) / 2;
+  const gdY = portalY + GD_Y_OFFSET;
+  return half + Math.max(Math.floor((gdY - half) / 30) * 30, 90) - GD_Y_OFFSET;
+}
+
+/**
  * Target position of the **bottom edge** of the view.
  *
  * Cube uses a deadzone: while the player stays between `DEAD_BOTTOM` above the

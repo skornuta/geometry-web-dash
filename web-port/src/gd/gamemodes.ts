@@ -89,6 +89,8 @@ export interface PlayerState extends CubeState {
   camPadding?: number;
   /** the camera centre a ball portal set while a dual was active (`cameraCenterForDualBall`) */
   dualCamCentre?: number;
+  /** the y of the dual portal that opened the current dual — `dualAnchor` centres the band on it */
+  dualPortalY?: number;
   /** the level sets header key kA32 (see `stepShip`) */
   kA32?: boolean;
   /** the level sets Fix Robot Jump (header kA34) — see `activatePad` */
