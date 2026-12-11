@@ -210,10 +210,12 @@ export async function startIconKit(renderer: Renderer, panel: Panel = "icons") {
       renderer.draw(icons.tex, icons.texW, icons.texH, f,
         x, y, f.w * HD * scale, f.h * HD * scale, 0, r, g, b, a);
     };
-    put(n.main, c1.r, c1.g, c1.b);
-    put(n.detail, c2.r, c2.g, c2.b);
-    put(n.extra, 1, 1, 1);
+    // colour 2 sits behind the body, and the UFO dome behind that (`SimplePlayer::init`,
+    // win 0x279490: the second layer is the first layer's child at z -1, the dome at -2)
     put(n.dome, 1, 1, 1);
+    put(n.detail, c2.r, c2.g, c2.b);
+    put(n.main, c1.r, c1.g, c1.b);
+    put(n.extra, 1, 1, 1);
   };
 
   let lastFrame = performance.now();

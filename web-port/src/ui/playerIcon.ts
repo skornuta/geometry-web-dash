@@ -40,8 +40,9 @@ function drawLimbed(
   if (glow?.visible) for (const { n, put } of placed) put(n.glow, glow.r, glow.g, glow.b);
   for (const { part, n, put } of placed) {
     const t = part.b ? dark : 1;
-    put(n.main, c1.r * t, c1.g * t, c1.b * t);
+    // colour 2 behind each part's body, as on the cube
     put(n.detail, c2.r * t, c2.g * t, c2.b * t);
+    put(n.main, c1.r * t, c1.g * t, c1.b * t);
     put(n.extra, t, t, t);
   }
   return true;
@@ -70,8 +71,10 @@ export function drawPlayerIcon(
   const glow = kit ? playerGlow(kit.glow, kitColor(kit.col1), particleColors(kitColor(kit.col1), kitColor(kit.col2)).b) : null;
   if ((m === "robot" || m === "spider") && drawLimbed(renderer, sprites, m, idx, x, y, scale, a, c1, c2, glow)) return;
   if (glow?.visible) put(n.glow, glow.r, glow.g, glow.b);
-  put(n.main, c1.r, c1.g, c1.b);
-  put(n.detail, c2.r, c2.g, c2.b);
-  put(n.extra, 1, 1, 1);
+  // colour 2 sits behind the body, and the UFO dome behind that (`SimplePlayer::init`,
+  // win 0x279490: the second layer is the first layer's child at z -1, the dome at -2)
   put(n.dome, 1, 1, 1);
+  put(n.detail, c2.r, c2.g, c2.b);
+  put(n.main, c1.r, c1.g, c1.b);
+  put(n.extra, 1, 1, 1);
 }

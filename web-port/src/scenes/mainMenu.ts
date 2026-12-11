@@ -561,10 +561,12 @@ export async function startMainMenu(renderer: Renderer) {
       const f: UiFrame = sprites.require(name);
       drawUiSprite(renderer, f, base.x, base.y, { r, g, b, rotation: rot });
     };
-    put(names.main, c1.r, c1.g, c1.b);
-    put(names.detail, c2.r, c2.g, c2.b);
-    put(names.extra, 1, 1, 1);
+    // colour 2 sits behind the body, and the UFO dome behind that (`SimplePlayer::init`,
+    // win 0x279490: the second layer is the first layer's child at z -1, the dome at -2)
     put(names.dome, 1, 1, 1);
+    put(names.detail, c2.r, c2.g, c2.b);
+    put(names.main, c1.r, c1.g, c1.b);
+    put(names.extra, 1, 1, 1);
   }
 
   const loop = () => {

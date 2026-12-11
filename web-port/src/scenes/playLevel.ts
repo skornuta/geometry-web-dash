@@ -108,6 +108,13 @@ import {
 } from "./levelEndView.ts";
 import { ASSET, BASE } from "../assetBase.ts";
 
+/** solid objects' debug colour (`updateDebugDraw`, win 0x210800: 0x1406242b0) */
+const SOLID = [0, 0.25, 1] as const;
+/** the debug boxes turn with a spinning cube or ball (radians CCW; the state is CW degrees) */
+function hitboxSpin(p: { mode: string; rotation: number }): number {
+  return p.mode === "cube" || p.mode === "ball" ? (-p.rotation * Math.PI) / 180 : 0;
+}
+
 /** how long the cube stays dead before the level restarts */
 const RESPAWN_DELAY = 0.8;
 /** Giga-Hack Instant Respawn skips the wait */
@@ -1079,7 +1086,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const macro = new Macro();
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
-  const hitboxTrail: { x: number; y: number; half: number }[] = [];
+  const hitboxTrail: { x: number; y: number; half: number; inner: number; rot: number }[] = [];
   /** Show Layout: the objects that collide or act */
   const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
   const coinItems = world.interactives.filter((it) => it.kind === "coin");
@@ -1745,7 +1752,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           }
         }
         if (gh.hitboxTrail) {
-          hitboxTrail.push({ x: player.x, y: player.y, half: half0 * (player.mini ? MINI_SCALE : 1) });
+          const k = player.mini ? MINI_SCALE : 1;
+          hitboxTrail.push({ x: player.x, y: player.y, half: half0 * k, inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
           while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
         } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
@@ -2539,8 +2547,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           }
           for (const { part, n, put } of placed) {
             const t = part.b ? dark : 1;
-            put(n.main!, P1.r * t, P1.g * t, P1.b * t);
+            // colour 2 behind each part's body, as on the cube
             if (n.detail) put(n.detail, P2.r * t, P2.g * t, P2.b * t);
+            put(n.main!, P1.r * t, P1.g * t, P1.b * t);
             if (n.extra) put(n.extra, t, t, t);
           }
           return;
@@ -2591,11 +2600,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         const { main: mf, detail: df, extra: xf, dome: domef } = l.v;
         if (!mf) continue;
         const put = layerPut(l);
-        put(mf, P1.r, P1.g, P1.b);
-        if (df) put(df, P2.r, P2.g, P2.b);
-        // `extra` and the UFO's dome are untinted white detail
-        if (xf) put(xf, 1, 1, 1);
+        // colour 2 sits behind the body, and the UFO dome behind that (the
+        // second layer is the first's child at z -1, the dome at -2:
+        // `SimplePlayer::init` win 0x279490; `extra` stays on top, untinted)
         if (domef) put(domef, 1, 1, 1);
+        if (df) put(df, P2.r, P2.g, P2.b);
+        put(mf, P1.r, P1.g, P1.b);
+        if (xf) put(xf, 1, 1, 1);
       }
     };
 
@@ -2755,9 +2766,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // --- collider overlay (?debug=1) ---
     // Sprites and collision boxes are computed from different things (art frame
     // vs table size), so drawing them together is the fastest way to see which
-    // one is wrong. Green = solid, red = hazard, cyan = slope surface,
-    // yellow = interactive, white = the player's box (the one hazards test),
-    // magenta = the player's inner box (the one solids kill with).
+    // one is wrong. The object colours are the game's own
+    // (`GJBaseGameLayer::updateDebugDraw`, win 0x210800): solids (0, 0.25, 1),
+    // hazards red, interactives green. The player's boxes follow the user's
+    // reference capture: the outer box (what hazards test) red, the inner box
+    // (what solids kill with) blue, both turning with the cube.
     const hbSettings = save.settings();
     drawTrajectory();
     if (debug || gigaHack().showHitboxes || (gigaHack().hitboxOnDeath && sim.dead) || (hbSettings.showHitboxes && practice) || (hbSettings.hitboxOnDeath && sim.dead)) {
@@ -2801,18 +2814,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           const ax = c.x + c.slope.cx * c.hw, ay = c.y + c.slope.cy * c.hh;
           const bx = c.x - c.slope.cx * c.hw, by = ay;
           const dx = ax, dy = c.y - c.slope.cy * c.hh;
-          line(ax, ay, bx, by, 0.2, 1, 0.3);
-          line(ax, ay, dx, dy, 0.2, 1, 0.3);
-          line(bx, by, dx, dy, 0.2, 1, 0.3);
+          line(ax, ay, bx, by, SOLID[0], SOLID[1], SOLID[2]);
+          line(ax, ay, dx, dy, SOLID[0], SOLID[1], SOLID[2]);
+          line(bx, by, dx, dy, SOLID[0], SOLID[1], SOLID[2]);
         } else if (c.kind === "hazard") {
-          if (c.radius !== undefined) circle(c.x, c.y, c.radius, 1, 0.2, 0.2);
-          else if (c.obb) box(c.x, c.y, c.obb.hw, c.obb.hh, 1, 0.2, 0.2,
+          if (c.radius !== undefined) circle(c.x, c.y, c.radius, 1, 0, 0);
+          else if (c.obb) box(c.x, c.y, c.obb.hw, c.obb.hh, 1, 0, 0,
             Math.atan2(c.obb.sin, c.obb.cos));
-          else box(c.x, c.y, c.hw, c.hh, 1, 0.2, 0.2);
+          else box(c.x, c.y, c.hw, c.hh, 1, 0, 0);
         }
-        else box(c.x, c.y, c.hw, c.hh, 0.2, 1, 0.3);
+        else box(c.x, c.y, c.hw, c.hh, SOLID[0], SOLID[1], SOLID[2]);
       }
-      for (const it of world.nearInteractives(view)) box(it.x, it.y, it.hw, it.hh, 1, 0.9, 0.2);
+      for (const it of world.nearInteractives(view)) box(it.x, it.y, it.hw, it.hh, 0, 1, 0);
       // Both player boxes, because the whole two-hitbox rule is invisible
       // otherwise: the white one is what a hazard kills you with, the magenta
       // one is what a solid block kills you with (a block you only touch with
@@ -2820,15 +2833,18 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const ph = half0 * (player.mini ? MINI_SCALE : 1);
       // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
       if (gigaHack().hitboxTrail) {
-        for (let i = 0; i < hitboxTrail.length; i += 4) {
+        // every step's outline, the outer box red and the inner box blue, as the
+        // reference capture (docs: user screenshot of a Mega Hack trail) shows
+        for (let i = 0; i < hitboxTrail.length; i++) {
           const h = hitboxTrail[i];
-          renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, h.half * 2, h.half * 2, 0, 1, 1, 1,
-            0.05 + 0.12 * (i / hitboxTrail.length));
+          box(h.x, h.y, h.half, h.half, 1, 0, 0, h.rot);
+          box(h.x, h.y, h.inner, h.inner, 0, 0, 1, h.rot);
         }
       }
-      box(player.x, player.y, ph, ph, 1, 1, 1);
+      const rot = hitboxSpin(player);
+      box(player.x, player.y, ph, ph, 1, 0, 0, rot);
       const ih = PLAYER_INNER_HALF * (player.mini ? MINI_SCALE : 1);
-      box(player.x, player.y, ih, ih, 1, 0.3, 1);
+      box(player.x, player.y, ih, ih, 0, 0, 1, rot);
     }
 
     // Giga-Hack Show Triggers: a marker on every trigger, with its object id
