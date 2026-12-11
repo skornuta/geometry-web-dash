@@ -656,6 +656,8 @@ export interface Pulse {
   seq: number;
   /** HSV mode (key 48): bend the target's own colour rather than replace it */
   hsv: HSV | null;
+  /** key 210: the HSV shift grows with the pulse (`scaledHSV`) */
+  legacyHSV?: boolean;
   r: number; g: number; b: number;
   /** key 50: take the pulse colour from this channel instead, 0 for none */
   copyChannel: number;
@@ -1725,7 +1727,7 @@ export function resolveColor(rt: TriggerRuntime, ch: number): ColorState {
     // one copy for the whole stack: `base` is the live channel state the
     // tweens write to, so it must not be mixed into in place
     if (out === base) out = { ...base };
-    const to = pulseColor(rt, p, out);
+    const to = pulseColor(rt, p, out, v);
     out.r = mixChannel(to.r, out.r, v);
     out.g = mixChannel(to.g, out.g, v);
     out.b = mixChannel(to.b, out.b, v);
@@ -1736,17 +1738,35 @@ export function resolveColor(rt: TriggerRuntime, ch: number): ColorState {
 /**
  * The colour a pulse lays over `under`: an HSV-mode pulse bends what is already
  * there, a copy pulse takes another channel's colour, and otherwise it is the
- * trigger's own RGB.
+ * trigger's own RGB. `amount` is the pulse's current strength (`pulseValue`).
  */
 export function pulseColor(
-  rt: TriggerRuntime, p: Pulse, under: { r: number; g: number; b: number },
+  rt: TriggerRuntime, p: Pulse, under: { r: number; g: number; b: number }, amount = 1,
 ): { r: number; g: number; b: number } {
+  const hsv = p.hsv && p.legacyHSV ? scaledHSV(p.hsv, amount) : p.hsv;
   if (p.copyChannel) {
     const src = resolveChannel(rt, p.copyChannel);
-    return p.hsv ? transformColor(src, p.hsv) : { r: src.r, g: src.g, b: src.b };
+    return hsv ? transformColor(src, hsv) : { r: src.r, g: src.g, b: src.b };
   }
-  if (p.hsv) return transformColor(under, p.hsv);
+  if (hsv) return transformColor(under, hsv);
   return { r: p.r, g: p.g, b: p.b };
+}
+
+/**
+ * Legacy HSV (key 210, `m_legacyHSV`): before the usual blend by the pulse's
+ * strength `f`, the shift itself is scaled by `f` — hue times `f`, saturation
+ * and brightness `x·f + (1 − f)`, or just `x·f` when absolute
+ * (`colorForPulseEffect` win 0x261996-0x2619fe; at `f` = 1 exactly the shift is
+ * used as it is, 0x26192d).
+ */
+export function scaledHSV(hsv: HSV, f: number): HSV {
+  if (f === 1) return hsv;
+  return {
+    ...hsv,
+    h: Math.fround(hsv.h * f),
+    s: Math.fround(hsv.sAbsolute ? hsv.s * f : hsv.s * f + (1 - f)),
+    v: Math.fround(hsv.vAbsolute ? hsv.v * f : hsv.v * f + (1 - f)),
+  };
 }
 
 /**
@@ -1795,7 +1815,7 @@ export function applyGroupPulses(
     const v = pulseValue(p.t, p.fadeIn, p.hold, p.fadeOut);
     if (v <= 0) continue;
     if (out === c) out = { ...c };
-    const to = pulseColor(rt, p, out);
+    const to = pulseColor(rt, p, out, v);
     out.r = mixChannel(to.r, out.r, v);
     out.g = mixChannel(to.g, out.g, v);
     out.b = mixChannel(to.b, out.b, v);
@@ -2588,6 +2608,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       hsv: propBool(t.props, P.PULSE_MODE)
         ? parseHSV(t.props.get(P.COPIED_COLOR_HSV) ?? "")
         : null,
+      legacyHSV: propBool(t.props, 210),
       r: propInt(t.props, P.RED, 255),
       g: propInt(t.props, P.GREEN, 255),
       b: propInt(t.props, P.BLUE, 255),
