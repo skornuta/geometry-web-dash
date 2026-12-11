@@ -812,7 +812,12 @@ export interface TriggerRuntime {
    * yet taken by the scene: copy group `group`'s particle objects (2065) at
    * group `posGroup`'s object, or at the trigger itself when that is 0.
    */
-  particleSpawns: { group: number; posGroup: number; x: number; y: number }[];
+  /**
+   * Spawn Particle requests: the trigger's spot (or the position group's
+   * object, plus its rotation under `matchRot`), moved by the rolled offset,
+   * turned by `rot` degrees and scaled by `scale`
+   */
+  particleSpawns: { group: number; posGroup: number; x: number; y: number; dx: number; dy: number; rot: number; scale: number; matchRot: boolean }[];
   /**
    * Area Tint (3010) effects in force: group `target`'s objects within
    * `length` of the centre (player 1 for special target −1, else group
@@ -2995,9 +3000,23 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       return;
     }
-    case 3608: { // spawn particle (no offset/rotation/scale keys in the 22 levels)
+    case 3608: {
+      // **Spawn Particle** (`triggerObject` win 0x4a79ff-0x4a7b87): rotation
+      // 552 ± 553 and scale 554 ± 555 roll first, then the offset 547/548
+      // ± 549/550, each `base + var·(2·rand()/32767 − 1)` — four rolls
+      // whatever the variances. The position group (51) takes over the
+      // trigger's own spot; with Match Rotation (551) its object's rotation
+      // is added. `spawnParticleTrigger` (win 0x23feb0) does the rest.
       const group = propInt(t.props, P.TARGET_GROUP_ID, 0);
-      if (group > 0) rt.particleSpawns.push({ group, posGroup: propInt(t.props, P.SECONDARY_GROUP_ID, 0), x: t.x, y: t.y });
+      const roll = (base: number, v: number) => Math.fround(base + v * (rand01(rt) * 2 - 1));
+      const rot = roll(propFloat(t.props, 552, 0), propFloat(t.props, 553, 0));
+      const scale = roll(propFloat(t.props, 554, 0), propFloat(t.props, 555, 0));
+      const dx = roll(propFloat(t.props, 547, 0), propFloat(t.props, 549, 0));
+      const dy = roll(propFloat(t.props, 548, 0), propFloat(t.props, 550, 0));
+      if (group > 0) rt.particleSpawns.push({
+        group, posGroup: propInt(t.props, P.SECONDARY_GROUP_ID, 0), x: t.x, y: t.y, rot, scale,
+        dx, dy, matchRot: propBool(t.props, 551),
+      });
       return;
     }
     case 2062: { // camera edge

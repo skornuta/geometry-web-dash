@@ -1329,6 +1329,22 @@ export class LevelScene {
    * uniform colours; the system is additive when its string says so or the
    * object's main channel blends.
    */
+  /**
+   * `tryGetMainObject` (win 0x224520): a group's parent (key 34), else its
+   * object when it has exactly one; `any` takes the first member instead
+   * (`tryGetObject`, win 0x224590).
+   */
+  private groupMainObject(group: number, any = false): LevelObject | null {
+    let only: LevelObject | null = null, n = 0;
+    for (const o of this.level.objects) {
+      if (!parseGroups(o).includes(group)) continue;
+      if (any) return o;
+      if (propBool(o.props, P.GROUP_PARENT)) return o;
+      only = o; n++;
+    }
+    return n === 1 ? only : null;
+  }
+
   stepParticles(dt: number, left: number, right: number) {
     const rt = this.rt;
     // Spawn Particle (3608): a copy of each particle object in the group, at
@@ -1336,13 +1352,38 @@ export class LevelScene {
     // source's z layer
     if (rt && rt.particleSpawns.length) {
       for (const req of rt.particleSpawns.splice(0)) {
-        const at = req.posGroup > 0 ? groupAnchor(this.level, rt, req.posGroup) : { x: req.x, y: req.y };
-        if (!at) continue;
+        let at = { x: req.x, y: req.y }, rot = req.rot;
+        if (req.posGroup > 0) {
+          const g = groupAnchor(this.level, rt, req.posGroup);
+          if (g) at = g;
+          // Match Rotation: the position object's own rotation (static —
+          // APPROXIMATION: a rotate trigger's live turn is not added)
+          const po = req.matchRot && g ? this.groupMainObject(req.posGroup, true) : null;
+          if (po) rot += propFloat(po.props, P.ROTATION, 0);
+        }
+        at = { x: at.x + req.dx, y: at.y + req.dy };
+        const scale = req.scale === 0 ? 1 : req.scale;
+        // `spawnParticleTrigger` (win 0x23feb0): with a main object for the
+        // group (its group parent, else its only object) each copy keeps its
+        // place relative to it, turned by −rot and scaled; without one,
+        // every copy sits on the spawn point. Each takes its source's
+        // rotation + rot and scale × scale.
+        const main = this.groupMainObject(req.group);
         for (const src of this.particles.filter((q) => !q.oneShot && q.groups.includes(req.group))) {
+          const so = this.level.objects[src.obj];
+          let x = at.x, y = at.y;
+          if (main) {
+            const a = -rot * DEG, ox = so.x - main.x, oy = so.y - main.y;
+            x += scale * (Math.cos(a) * ox - Math.sin(a) * oy);
+            y += scale * (Math.sin(a) * ox + Math.cos(a) * oy);
+          }
           const e = new CCEmitter({ ...src.cfg });
-          e.positionType = "relative";
-          e.x = at.x; e.y = at.y;
-          const copy: CustomParticle = { ...src, e, oneShot: { x: at.x, y: at.y }, animate: false, pending: false };
+          const r = propFloat(so.props, P.ROTATION, 0) + rot;
+          e.scale = propFloat(so.props, P.SCALE, 1) * scale;
+          if (src.grouped) { e.positionType = "grouped"; e.rotation = r; }
+          else { e.positionType = "relative"; e.cfg.angle = src.cfg.angle - r; }
+          e.x = x; e.y = y;
+          const copy: CustomParticle = { ...src, e, oneShot: { x, y }, animate: false, pending: false };
           // keep the list in z order for `drawParticlesUpTo`
           let k = this.particles.findIndex((q) => q.z > copy.z);
           if (k < 0) k = this.particles.length;
