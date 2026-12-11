@@ -480,7 +480,7 @@ type Tween = Eased & (
    */
   | {
     kind: "followY"; group: number; anchor: GroupPoint; speed: number; delay: number; offset: number;
-    maxSpeed: number; hist: number[]; t: number; dur: number;
+    maxSpeed: number; t: number; dur: number;
   }
   /** Animate Keyframe (3033): `group` follows `anim`'s path; `last*` is the pose already applied */
   | {
@@ -844,6 +844,13 @@ export interface TriggerRuntime {
   timeEvents: { id: number; at: number; group: number; multi: boolean; last: number }[];
   /** the points an Item Edit can write (target type 3) */
   points: number;
+  /**
+   * Player 1's y history for Follow Player Y's delay: a 200-slot ring
+   * (player+0xac0) whose index (+0xabc) moves on once per 0.01 s of a float
+   * clock (+0xad8) while every step overwrites the current slot
+   * (`GJBaseGameLayer::update` win 0x2384a4-0x23850b).
+   */
+  yRing: { acc: number; idx: number; buf: number[] };
   /**
    * The session's attempt count, layer+0x3084, which item type 5 reads. Set
    * by the browser each step (a headless run is on its first attempt); it is
@@ -1470,7 +1477,7 @@ function has22Changes(level: Level): boolean {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], activated: new Set(), spawnGuard: new Set(), uid22: has22Changes(level), time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
+    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, yRing: { acc: 0, idx: 0, buf: new Array(200).fill(0) }, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: [false, false], slideStop: [false, false], wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -1524,6 +1531,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   for (const k of [...rt.timers.keys()]) if (!rt.persistTimers.has(k)) rt.timers.delete(k);
   rt.timeEvents = [];
   rt.points = 0;
+  rt.yRing = { acc: 0, idx: 0, buf: new Array(200).fill(0) };
   rt.time = 0;
   rt.shake.strength = 0;
   rt.shake.remaining = 0;
@@ -1572,7 +1580,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.tweens.length = 0;
   for (const w of snap.tweens) {
     rt.tweens.push(w.kind === "color"
-      ? { ...w, from: { ...w.from }, to: { ...w.to } } : w.kind === "followY" ? { ...w, hist: w.hist.slice() } : { ...w });
+      ? { ...w, from: { ...w.from }, to: { ...w.to } } : { ...w });
   }
   rt.pending.length = 0;
   for (const p of snap.pending) rt.pending.push({ ...p });
@@ -1623,6 +1631,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.persistTimers = new Set(snap.persistTimers);
   rt.timeEvents = snap.timeEvents.map((e) => ({ ...e }));
   rt.points = snap.points;
+  rt.yRing = { ...snap.yRing, buf: snap.yRing.buf.slice() };
   rt.seq = new Map([...snap.seq].map(([k, v]) => [k, { ...v }]));
   rt.time = snap.time;
   rt.shake.strength = snap.shake.strength;
@@ -1666,7 +1675,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, yRing: { ...rt.yRing, buf: rt.yRing.buf.slice() }, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -1674,7 +1683,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     playerColors: rt.playerColors,
     shake: { ...rt.shake },
     tweens: rt.tweens.map((w) => (w.kind === "color"
-      ? { ...w, from: { ...w.from }, to: { ...w.to } } : w.kind === "followY" ? { ...w, hist: w.hist.slice() } : { ...w })),
+      ? { ...w, from: { ...w.from }, to: { ...w.to } } : { ...w })),
     pending: rt.pending.map((p) => ({ ...p })),
     activated: new Set(rt.activated), spawnGuard: new Set(rt.spawnGuard), uid22: rt.uid22,
     pulses: rt.pulses.map((p) => ({ ...p })),
@@ -2800,9 +2809,10 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       rt.tweens = rt.tweens.filter((w) => !(w.kind === "followY" && w.group === group));
       rt.tweens.push({
         // `createPlayerFollowCommand` (win 0x25cbf0): the speed is capped at 500
-        kind: "followY", group, anchor: t.followYOf[0], speed: Math.max(0, Math.min(500, propFloat(t.props, 90, 1))),
+        // an absent speed is 0 (the field's default), so the group holds
+        kind: "followY", group, anchor: t.followYOf[0], speed: Math.max(0, Math.min(500, propFloat(t.props, 90, 0))),
         delay: propFloat(t.props, 91, 0), offset: propInt(t.props, 92, 0), maxSpeed: propFloat(t.props, 105, 0),
-        hist: [], t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
+        t: 0, dur: dur <= 0 ? 1e-6 : dur, ...ease,
       });
       return;
     }
@@ -3678,6 +3688,12 @@ export function updateTriggers(
 ) {
   rt.time += dt;
   rt.spawnGuard.clear();
+  {
+    const r = rt.yRing;
+    r.acc = Math.fround(r.acc + dt);
+    if (r.acc >= Math.fround(0.01)) { r.acc = Math.fround(r.acc - Math.fround(0.01)); r.idx++; }
+    r.buf[r.idx % 200] = Math.fround(playerY);
+  }
   const ctx: NonNullable<TriggerRuntime["ctx"]> = rt.ctx = { list: triggers, x: playerX, y: playerY, uid22: rt.uid22 };
   stepTimers(rt, dt);
   // the chromatic glitch's own clock (`preChromaticGlitchShader` m1 0x34ff24, kept under 1000)
@@ -3794,12 +3810,14 @@ export function updateTriggers(
       w.lastDx = at.x;
       w.lastDy = at.y;
     } else if (w.kind === "followY") {
-      // the game reads the delayed y out of a 200-entry ring of the player's
-      // past positions, `delay / 0.01` entries back; here the ring is one entry a step
-      w.hist.push(playerY);
-      const back = w.delay > 0 ? Math.min(199, Math.round(w.delay / 0.01)) : 0;
-      if (w.hist.length > back + 1) w.hist.shift();
-      const aim = w.hist[0];
+      // the delayed y is `floorf(delay / 0.01f)` slots back in player 1's
+      // ring (`yRing`), at most 199 (win 0x22e0c2-0x22e135); no delay reads
+      // the player's y now
+      let aim = playerY;
+      if (w.delay > 0) {
+        const back = Math.max(0, Math.min(199, Math.floor(Math.fround(Math.fround(w.delay) / Math.fround(0.01)))));
+        aim = rt.yRing.buf[((rt.yRing.idx % 200) - back + 200) % 200];
+      }
       const cur = centreOfPoints([w.anchor], rt)!.y;
       const share = Math.min(1, Math.max(0, 60 * dt * w.speed)), cap = 60 * dt * w.maxSpeed;
       let d = aim === 0 ? 0 : (aim + w.offset - cur) * share;
