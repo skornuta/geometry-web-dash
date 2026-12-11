@@ -2029,6 +2029,9 @@ function applyColor(
   cur.copyChannel = to.copyChannel;
   cur.copyHSV = to.copyHSV;
   cur.copyOpacity = to.copyOpacity;
+  // the blending goes onto the channel's action at once (`updateColor` win
+  // 0x223a16 writes it before the first step), not at the end of the fade
+  cur.blending = to.blending;
   rt.tweens.push({ kind: "color", ch, from: { ...cur }, to, t: 0, dur, ...ease });
 }
 
@@ -3856,12 +3859,15 @@ export function updateTriggers(
     const done = !forever && w.t >= w.dur;
     const k = done || forever ? 1 : easedValue(w.t / w.dur, w.ease, w.rate);
     if (w.kind === "color") {
+      // `ColorAction::step` (win 0x258f90): linear in elapsed / duration, each
+      // channel `(int)((float)(to − from) · k + from)`, the opacity a float
       const c = colorState(rt, w.ch);
-      c.r = w.from.r + (w.to.r - w.from.r) * k;
-      c.g = w.from.g + (w.to.g - w.from.g) * k;
-      c.b = w.from.b + (w.to.b - w.from.b) * k;
-      c.opacity = w.from.opacity + (w.to.opacity - w.from.opacity) * k;
-      if (done) c.blending = w.to.blending;
+      const kl = done ? 1 : Math.fround(Math.fround(w.t) / Math.fround(w.dur));
+      const lerp = (a: number, b: number) => Math.trunc(Math.fround(Math.fround((Math.trunc(b) - Math.trunc(a)) * kl) + Math.trunc(a)));
+      c.r = lerp(w.from.r, w.to.r);
+      c.g = lerp(w.from.g, w.to.g);
+      c.b = lerp(w.from.b, w.to.b);
+      c.opacity = Math.fround(Math.fround((w.to.opacity - w.from.opacity) * kl) + w.from.opacity);
     } else if (w.kind === "move") {
       const s = groupState(rt, w.group);
       // Each move contributes an *increment*, so two running on one group both
