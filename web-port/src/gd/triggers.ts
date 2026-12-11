@@ -309,7 +309,7 @@ export interface SongRequest {
    * it, its SFX group (key 455) and its unique id (key 416); an edit names
    * its targets the same way (keys 457, 455, 416).
    */
-  sfx?: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean; byGroup: number };
+  sfx?: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean; byGroup: number; key?: number; override?: boolean; minInterval?: number };
 }
 
 /** one running Advanced Follow action: the trigger and what it chases (-1 player 1, -2 player 2, -3 none) */
@@ -2914,7 +2914,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       }
       if (song > 0) rt.songs.push({
         song, channel: propInt(t.props, 432, 0),
-        volume: t.props.has(406) ? propFloat(t.props, 406, 1) : 1, speed: propInt(t.props, 404, 0),
+        volume: propFloat(t.props, 406, 0), speed: propInt(t.props, 404, 0),
         start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: propBool(t.props, 399),
@@ -2924,18 +2924,22 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     }
     case 3602: {
       // **SFX** (win 0x241c50): the library sound of key 392 plays with the
-      // trigger's volume, pitch, window, fades and loop; with key 415 the
-      // sound already playing under the unique id (416) stops first. Its
+      // trigger's volume (0 when key 406 is absent), pitch, window, fades
+      // and loop; unique / override / min interval go by `sfx.key`. Its
       // proximity volume (`prox`) is applied by the scene, which also holds
       // back a sound that would start at ≤ 0.
       const id = propInt(t.props, 392, 0);
       if (id > 0) rt.songs.push({
         song: id, channel: -1,
-        volume: t.props.has(406) ? propFloat(t.props, 406, 1) : 1, speed: propInt(t.props, 404, 0),
+        volume: propFloat(t.props, 406, 0), speed: propInt(t.props, 404, 0),
         start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: false,
-        sfx: { groups: t.groups, sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: propBool(t.props, 415), byGroup: 0 },
+        // the unique / interval key is 416, else the trigger's own id
+        sfx: {
+          groups: t.groups, sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: propBool(t.props, 415), byGroup: 0,
+          key: propInt(t.props, 416, 0) || -(t.index + 1), override: propBool(t.props, 420), minInterval: propFloat(t.props, 434, 0),
+        },
         prox: t.proxSrc ? t : undefined,
       });
       return;

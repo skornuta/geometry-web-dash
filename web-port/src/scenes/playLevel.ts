@@ -695,6 +695,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const prepared = new Map<number, { url: string[]; q: SongRequest }>();
   /** the sounds with a proximity volume, by the game's (channel, type) key */
   const proxEffects = new Map<string, Trigger>();
+  /** when each SFX key last played, for the min interval (434) */
+  const lastSfx = new Map<number, number>();
   const proxListeners = () => ({
     p1: { x: sim.player.x, y: sim.player.y },
     p2: sim.dual ? { x: sim.dual.player.x, y: sim.dual.player.y } : null,
@@ -2125,6 +2127,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (q.sfx) {
           if (q.edit) audio.editSounds(q.sfx, q.edit);
           else if (musicStarted) {
+            // min interval (434): a play under the same key within that many
+            // seconds of the last accepted one is dropped; it is stamped
+            // before the unique test (`sub_17bcc0`)
+            if (q.sfx.minInterval && q.sfx.key !== undefined) {
+              const now = performance.now() / 1000, last = lastSfx.get(q.sfx.key);
+              if (last !== undefined && now - last < q.sfx.minInterval) continue;
+              lastSfx.set(q.sfx.key, now);
+            }
             if (q.prox) {
               // the start test (`activateSFXTrigger` win 0x241ced): a sound
               // whose proximity volume is ≤ 0 is not started, unless key 489

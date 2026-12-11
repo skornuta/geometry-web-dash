@@ -6,6 +6,16 @@ const MENU_KEY = "gd-menu-music";
 /** a screen change reloads the page in well under this; later than that the song restarts */
 const MENU_RESUME_MS = 6000;
 
+/**
+ * `FMODAudioEngine::pitchForIdx` (win 0x569e0): a float table for -12..12
+ * semitones, 1 outside it; +2 is stored as 1.1225621, not 2^(2/12).
+ */
+export function pitchForIdx(i: number): number {
+  if (!(i >= -12 && i <= 12) || i !== Math.trunc(i)) return 1;
+  if (i === 2) return Math.fround(1.1225621);
+  return Math.fround(Math.pow(2, i / 12));
+}
+
 export class AudioEngine {
   ctx: AudioContext | null = null;
   private musicSource: AudioBufferSourceNode | null = null;
@@ -210,11 +220,13 @@ export class AudioEngine {
     const ctx = this.ctx!, now = ctx.currentTime;
     const src = ctx.createBufferSource(), gain = ctx.createGain();
     src.buffer = buf;
-    src.playbackRate.value = Math.pow(2, o.speed / 12);
+    src.playbackRate.value = pitchForIdx(o.speed);
     const from = Math.min(Math.max(0, o.start / 1000), buf.duration);
     const to = o.end > 0 ? Math.min(o.end / 1000, buf.duration) : buf.duration;
     src.loop = o.loop;
     if (o.loop) { src.loopStart = from; src.loopEnd = to; }
+    // the volume is capped at 2 (`playEffectAdvanced` win 0x571bc)
+    o = { ...o, volume: Math.min(2, o.volume) };
     const fadeIn = o.fadeIn / 1000, fadeOut = o.fadeOut / 1000;
     const span = Math.max(0, to - from) / src.playbackRate.value;
     gain.gain.setValueAtTime(fadeIn > 0 ? 0 : o.volume, now);
@@ -250,7 +262,7 @@ export class AudioEngine {
     if (o.speed !== undefined) {
       c.src.playbackRate.cancelScheduledValues(now);
       c.src.playbackRate.setValueAtTime(c.src.playbackRate.value, now);
-      c.src.playbackRate.linearRampToValueAtTime(Math.pow(2, o.speed / 12), at);
+      c.src.playbackRate.linearRampToValueAtTime(pitchForIdx(o.speed), at);
     }
   }
 
@@ -276,28 +288,38 @@ export class AudioEngine {
   clearProximity() { this.prox.clear(); }
 
   /** SFX trigger sounds still playing, with what an Edit SFX trigger finds them by */
-  private sounds: { src: AudioBufferSourceNode; gain: GainNode; groups: number[]; sfxGroup: number; uniqueId: number }[] = [];
+  private sounds: { src: AudioBufferSourceNode; gain: GainNode; groups: number[]; sfxGroup: number; uniqueId: number; key?: number }[] = [];
 
   /** an SFX trigger's sound (`sub_17bcc0`): like `playChannel`, through the effects volume */
   async playSound(
     url: string | string[],
     o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; proxKey?: string; proxGain?: number },
-    tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean },
+    tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean; key?: number; override?: boolean },
   ) {
     this.ensure();
     const request = this.channelRequest;
     let buf: AudioBuffer;
     try { buf = await this.loadAny(url); } catch (e) { this.warnOnce(typeof url === "string" ? url : url[0], e); return; }
     if (request !== this.channelRequest) return;
-    if (tag.unique) this.editSounds({ groups: [], sfxGroup: 0, uniqueId: tag.uniqueId, byGroup: 0 }, { stop: true, dur: 0 });
+    // unique (415): a sound already playing under the same key (416, else
+    // the trigger's own id) keeps playing and the new one is dropped, unless
+    // override (420) stops the old one first (`sub_17bcc0` win 0x17c151)
+    if (tag.unique && tag.key !== undefined) {
+      const old = this.sounds.filter((x) => x.key === tag.key);
+      if (old.length && !tag.override) return;
+      for (const x of old) { try { x.src.stop(); } catch { /* not started */ } }
+      this.sounds = this.sounds.filter((x) => !old.includes(x));
+    }
     const ctx = this.ctx!, now = ctx.currentTime;
     const src = ctx.createBufferSource(), gain = ctx.createGain();
     src.buffer = buf;
-    src.playbackRate.value = Math.pow(2, o.speed / 12);
+    src.playbackRate.value = pitchForIdx(o.speed);
     const from = Math.min(Math.max(0, o.start / 1000), buf.duration);
     const to = o.end > 0 ? Math.min(o.end / 1000, buf.duration) : buf.duration;
     src.loop = o.loop;
     if (o.loop) { src.loopStart = from; src.loopEnd = to; }
+    // the volume is capped at 2 (`playEffectAdvanced` win 0x571bc)
+    o = { ...o, volume: Math.min(2, o.volume) };
     const fadeIn = o.fadeIn / 1000, fadeOut = o.fadeOut / 1000;
     const span = Math.max(0, to - from) / src.playbackRate.value;
     gain.gain.setValueAtTime(fadeIn > 0 ? 0 : o.volume, now);
@@ -308,7 +330,7 @@ export class AudioEngine {
     }
     src.connect(gain);
     gain.connect(this.proxNode(o, this.sfxGain!));
-    const entry = { src, gain, groups: tag.groups, sfxGroup: tag.sfxGroup, uniqueId: tag.uniqueId };
+    const entry = { src, gain, groups: tag.groups, sfxGroup: tag.sfxGroup, uniqueId: tag.uniqueId, key: tag.key };
     src.onended = () => { this.sounds = this.sounds.filter((x) => x !== entry); };
     if (o.loop) src.start(0, from); else src.start(0, from, Math.max(0, to - from));
     this.sounds.push(entry);
@@ -339,7 +361,7 @@ export class AudioEngine {
       if (o.speed !== undefined) {
         x.src.playbackRate.cancelScheduledValues(now);
         x.src.playbackRate.setValueAtTime(x.src.playbackRate.value, now);
-        x.src.playbackRate.linearRampToValueAtTime(Math.pow(2, o.speed / 12), at);
+        x.src.playbackRate.linearRampToValueAtTime(pitchForIdx(o.speed), at);
       }
     }
   }
