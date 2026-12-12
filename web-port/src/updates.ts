@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-12a",
+    date: "12 Dec 2026",
+    title: "Spawn teleports and noclip wave",
+    items: [
+      "Levels that teleport you the moment you spawn start with the camera on you. Short teleports used to leave it on the ground, chasing you up.",
+      "With noclip on, the wave slides along blocks instead of falling through them, so D-block floors and ceilings further on still catch it.",
+    ],
+  },
+  {
     id: "2026-12-11d",
     date: "11 Dec 2026",
     title: "Warped decorations, spider streak, Escape",

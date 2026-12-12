@@ -486,6 +486,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // the camera starts on it the same way. APPROXIMATION, as for a StartPos.
   const startCamY = () => Math.max(CAM_MIN_Y, (startPos ? startPos.y : player.y) - VIEW_H / 2);
   let camY = startCamY();
+  /** where this attempt's player started, to tell a teleport on the opening steps */
+  let spawnY = player.y;
   /** sideways play: the camera centre along the player's ground axis (see `travel`) */
   let offC: number | null = null;
   /** tooling: the last rendered view centre, world units */
@@ -835,6 +837,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     pending.clear();
     restartMusic();
     camY = startCamY();
+    spawnY = player.y;
     settleStartCam();
     attemptLabel = undefined;
     practiceRespawn = false;
@@ -1179,7 +1182,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // ground, chasing it up for a second. APPROXIMATION: what the game does
     // with the camera on a spawn teleport is not decoded; this treats it as a
     // StartPos, whose camera the port also starts settled.
-    else if (camera && sim.steps <= 4 && Math.abs(sim.player.y - (camY + resolveView(renderer.canvas.width, renderer.canvas.height).viewH / 2)) > VIEW_H) settleStartCam(true);
+    // Any teleport counts, however short (Day N Nite's is 415): nothing else
+    // moves a player 30 units in its first four steps.
+    else if (camera && sim.steps <= 4 && Math.abs(sim.player.y - spawnY) > 30) { spawnY = sim.player.y; settleStartCam(true); }
     else if (camera) stepCameraY();
     if (!sim.ended) runSteps++;
   };

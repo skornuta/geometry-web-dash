@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CollisionWorld, hitsSlopeWall, slopeSurfaceY } from "../src/game/collision.ts";
 import {
-  advanceFixedSteps, cloneSim, createSim, MAX_FRAME, restoreSim, simPress, simStep, STEP,
+  advanceFixedSteps, cloneSim, createSim, debugFlags, MAX_FRAME, restoreSim, simPress, simStep, STEP,
 } from "../src/game/sim.ts";
 import type { Level } from "../src/gd/level.ts";
 import { SPEEDS, flipGravity } from "../src/gd/physics.ts";
@@ -1433,6 +1433,22 @@ test("a wave sliding a floor dies on a spike standing on it (its rect is 10 x 10
   for (let i = 0; i < 300 && !s.dead; i++) simStep(s, world, STEP, false);
   assert.equal(s.dead, true);
   assert.equal(s.deathCause?.reason, "hazard");
+});
+
+test("with noclip on, a wave slides along an ordinary block instead of falling through it", () => {
+  // the death is skipped but the solid still resolves, so a D-blocked floor
+  // further on is reached from above, not from inside the blocks
+  const objs: { id: number; x: number; y: number }[] = [];
+  for (let x = 15; x < 1500; x += 30) { objs.push({ id: 1, x, y: 285 }); if (x > 700) objs.push({ id: 1755, x, y: 285 }); }
+  const world = worldOf(objs);
+  const s = createSim(400, SPEEDS[1]);
+  s.player.mode = "wave"; s.player.y = 340; s.player.onGround = false;
+  debugFlags.noclip = true;
+  try {
+    for (let i = 0; i < 600; i++) simStep(s, world, STEP, false);
+  } finally { debugFlags.noclip = false; debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2; }
+  assert.equal(s.dead, false);
+  assert.equal(s.player.y, 305);
 });
 
 test("ship, UFO, wave and swing take an orb only with a click on it; a cube takes it held", () => {

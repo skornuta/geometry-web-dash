@@ -1981,12 +1981,18 @@ function stepCore(
     (r, i): Collider => ({ kind: "solid", x: r.x + r.w / 2, y: r.y + r.h / 2, hw: r.w / 2, hh: r.h / 2, id: 0, index: -1 - i, groups: [] }))];
   for (const c of solids) {
     if (c.kind === "hazard" || c.slope) continue;
-    if (!overlaps(player.mode === "wave" && dartSlide ? waveBox : b, c)) continue;
+    // With noclip on, the wave's death on a solid is skipped but the solid is
+    // still resolved, so it slides as it does in a D block: the game snaps
+    // the player in `collidedWithObjectInternal` and only then calls
+    // `destroyPlayer`, which is the one thing a noclip turns off.
+    const noclipSlide = debugFlags.noclip && player.mode === "wave" && !dartSlide;
+    if (!overlaps(player.mode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
     // A D block lets the wave slide along solids like a ship instead of dying
     if (player.mode === "wave" && !dartSlide) {
       const wb: Box = { x: player.x, y: player.y, hw: modeHalf, hh: modeHalf };
-      if (overlaps(wb, c)) { die(s, "wave-solid", c.id); return; }
-      continue;
+      if (!overlaps(wb, c)) continue;
+      die(s, "wave-solid", c.id);
+      if (s.dead || !noclipSlide) return;
     }
     // ...clamped like the ship, whose tighter inset puts the bump ahead of the
     // inner box; and an H block turns a head hit into a bump for every mode
