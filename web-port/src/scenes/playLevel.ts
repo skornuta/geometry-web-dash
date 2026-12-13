@@ -42,7 +42,7 @@ import { onlineProgress, recordOnlineProgress } from "../gd/onlineProgress.ts";
 import { awardOrbs, mainLevelOrbs, onlineLevelOrbs } from "../gd/currency.ts";
 import { starsFor } from "../gd/levels.ts";
 import { RunRecorder, submitRun } from "../gd/account.ts";
-import { P, propFloat } from "../gd/props.ts";
+import { P, propBool, propFloat } from "../gd/props.ts";
 import { ROBOT_HOLD_MAX } from "../gd/gamemodes.ts";
 import { SPEEDS, PLAYER_SIZE, MINI_SCALE, gravitySign, hitboxScale } from "../gd/physics.ts";
 import { SPIDER_SIZE } from "../gd/interactives.ts";
@@ -1091,6 +1091,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (kicked && (kicked.mode === "robot" || kicked.mode === "spider")) {
           kickAnim(e.player === 0 ? limbAnim.p1 : limbAnim.p2, kicked.mode, e.kind);
         }
+      }
+      if (e.kind === "orbTouch") {
+        // `RingObject::spawnCircle` (win 0x4a1db0): `CCCircleWave(5, 55, 0.25,
+        // no fade-in, ease out)` as an outline (`m_circleMode` 1) at the wave's
+        // own defaults, white and 2 wide (`init`, 0x42920), on the ring
+        waves.push({ kind: "orb", spec: { from: 5, to: 55, duration: 0.25, fadeIn: false, outline: true, lineWidth: 2 },
+          x: e.x, y: e.y, t: 0, color: [255, 255, 255], alpha: 1 });
+        continue;
       }
       if (e.kind !== "orb") continue;
       effectEvents.orb[e.player]++;
@@ -2713,6 +2721,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const lo = camLeftX - 90, hi = camLeftX + zvWObj + 90;
       for (const it of world.interactives) {
         if (it.kind !== "portal" && it.kind !== "orb" && it.kind !== "pad" && it.kind !== "speed") continue;
+        // No Particles (key 507, `m_hasNoParticles` +0x41d): `createAndAddParticle` (win 0x198b9a) makes none
+        if (propBool(it.props, 507)) continue;
         const inView = it.x >= lo && it.x <= hi;
         const have = objFx.get(it.index);
         if (!inView) { if (have) objFx.delete(it.index); continue; }

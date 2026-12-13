@@ -89,3 +89,16 @@ test("small collectibles emit their own kind, not a secret-coin or orb event", a
   assert.equal(s.effects[0]?.kind, "collect");
   assert.equal(s.run.coins, 0);
 });
+
+// `playerTouchedRing` (win 0x217e40) -> `RingObject::powerOnObject`
+// (0x4a1d10): the ring's circle on the first step it is touched, never with
+// No Effects (key 116, +0x41c)
+test("an orb answers the first step it is touched with one ring, and none with No Effects", async () => {
+  for (const [extra, want] of [["", 1], [",116,1", 0]] as const) {
+    const { s, world } = await fixture(`1,36,2,100,3,200${extra};`);
+    Object.assign(s.player, { x: 100, y: 200, onGround: false });
+    let rings = 0;
+    for (let i = 0; i < 3; i++) { simStep(s, world, STEP, false); rings += s.effects.filter(e => e.kind === "orbTouch").length; }
+    assert.equal(rings, want);
+  }
+});

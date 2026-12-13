@@ -19,6 +19,18 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-12b",
+    date: "12 Dec 2026",
+    title: "Aiming and homing objects",
+    items: [
+      "Move triggers in direction mode now work: objects fly the set distance toward their target instead of staying put.",
+      "Rotate triggers in aim and follow mode now work: things that should point at you, or at another object, turn to face it.",
+      "The dynamic versions of both keep tracking a moving target, and silent moves land at once.",
+      "Orbs send out a thin white ring the moment you touch them, as in the game.",
+      "Orbs, pads and portals marked No Particles in the editor no longer sparkle, and orbs marked No Effects give no ring.",
+    ],
+  },
+  {
     id: "2026-12-12a",
     date: "12 Dec 2026",
     title: "Spawn teleports and noclip wave",

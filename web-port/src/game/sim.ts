@@ -224,7 +224,7 @@ export interface SimState {
 
 /** one thing the sim did that the scene may want to draw */
 export interface SimEffect {
-  kind: "orb" | "coin" | "collect" | "pad" | "spiderDash";
+  kind: "orb" | "orbTouch" | "coin" | "collect" | "pad" | "spiderDash";
   /** Player slot, including events raised synchronously by simPress. */
   player: 0 | 1;
   /** Index into level.objects (not the interactive index). */
@@ -2413,6 +2413,13 @@ function stepCore(
         break;
       case "orb":
         anyOrb = true;
+        // `playerTouchedRing` (win 0x217e40) powers the ring on every step it
+        // is touched; `RingObject::powerOnObject` (0x4a1d10) answers the first
+        // of them with `spawnCircle` unless the ring has No Effects (key 116,
+        // +0x41c) or is id 3643. It powers off the step it stops being touched.
+        if (!was && !propBool(it.props, 116) && it.id !== 3643) {
+          root.effects.push({ kind: "orbTouch", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
+        }
         // `m_touchedRingObject`: the collision pass only **records** the ring.
         // `ringJump` runs from `updateJump`, so the jump itself happens at the
         // top of the next step, *before* the player moves — see `fireTouchedOrb`.

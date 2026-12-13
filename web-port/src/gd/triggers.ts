@@ -111,6 +111,14 @@ export interface Trigger {
   moveToLead?: GroupPoint;
   moveFromLead?: GroupPoint;
   /**
+   * A Rotate trigger in aim (key 100) or follow (key 394) mode: each group's
+   * lead object and members, picked from when it fires. `pivot` is key 71's
+   * group, or the turned group without one; `target` key 401's; `bounds`
+   * keys 516-519.
+   */
+  aimSrc?: { pivot: [GroupPoint | undefined, GroupPoint[] | undefined]; obj: [GroupPoint | undefined, GroupPoint[] | undefined];
+    target: [GroupPoint | undefined, GroupPoint[] | undefined]; bounds: [GroupPoint | undefined, GroupPoint[] | undefined][] };
+  /**
    * A Follow trigger's (1347) leader: the followed group's parent object (key
    * 274), or its only object. `processFollowActions` (win 0x230580) follows
    * nothing when the group has several objects and no parent.
@@ -430,6 +438,19 @@ function parseAreaFx(t: Trigger, kind: AreaFx["kind"]): AreaFx | null {
 /** one object's static position and the groups whose offsets move it */
 export interface GroupPoint {
   x: number; y: number; groups: number[];
+  /** key 6, degrees clockwise, where the object's own facing matters (rotate aim / follow) */
+  rot?: number;
+}
+
+/**
+ * What a Rotate trigger in aim (key 100) or follow (key 394) mode turns by:
+ * the objects `aimAngle` reads. `target` undefined is the player.
+ */
+interface AimRefs {
+  pivot: GroupPoint; obj: GroupPoint; target?: GroupPoint;
+  /** keys 516-519: objects whose x / y bound the aimed-at point (min x, min y, max x, max y) */
+  bounds: (GroupPoint | undefined)[];
+  aim: boolean; offset: number;
 }
 
 /** key 30 easing type and key 85 rate, carried by every tween */
@@ -501,6 +522,21 @@ type Tween = Eased & (
     cx: number; cy: number; lockRot: boolean; kPrev: number;
     /** no pivot: the objects turn in place */
     own?: boolean;
+  }
+  /**
+   * A Move trigger with Dynamic (key 397) in target or direction mode
+   * (`processDynamicObjectActions` type 0, win 0x22e280): the gap is read
+   * again every step. `to` undefined is the player; `last` is the eased time
+   * already paid out.
+   */
+  | {
+    kind: "dynMove"; group: number; from: GroupPoint; to?: GroupPoint;
+    direction: boolean; distance: number; last: number; t: number; dur: number;
+  }
+  /** a Rotate trigger with Dynamic in aim or follow mode (type 1): each step turns by the wanted angle over `easing` */
+  | {
+    kind: "dynRotate"; group: number; refs: AimRefs; easing: number;
+    centre?: { x: number; y: number; groups?: readonly number[] }; lockRot: boolean; t: number; dur: number;
   }
   | {
     kind: "scale"; group: number; fx: number; fy: number; t: number; dur: number;
@@ -1150,7 +1186,7 @@ export function groupIndex(level: Level): Map<number, LevelObject[]> {
 }
 
 function groupMembers(level: Level, group: number): GroupPoint[] {
-  return (groupIndex(level).get(group) ?? []).map((o) => ({ x: o.x, y: o.y, groups: parseGroups(o) }));
+  return (groupIndex(level).get(group) ?? []).map((o) => ({ x: o.x, y: o.y, groups: parseGroups(o), rot: propFloat(o.props, 6, 0) }));
 }
 
 /**
@@ -1372,7 +1408,64 @@ function followLeader(level: Level, group: number): GroupPoint | undefined {
   const members = groupIndex(level).get(group) ?? [];
   const parent = members.find((o) => (o.props.get(274) ?? "").split(".").includes(String(group)));
   const o = parent ?? (members.length === 1 ? members[0] : undefined);
-  return o && { x: o.x, y: o.y, groups: parseGroups(o) };
+  return o && { x: o.x, y: o.y, groups: parseGroups(o), rot: propFloat(o.props, 6, 0) };
+}
+
+/**
+ * A group's one object as `sub_224590` gives it: its parent or only member,
+ * else — with 2.2 changes on — a random member.
+ */
+function pickOne(rt: TriggerRuntime, lead: GroupPoint | undefined, all: GroupPoint[] | undefined): GroupPoint | undefined {
+  if (lead || !rt.uid22 || !all?.length) return lead;
+  const r = rand01(rt);
+  return all[Math.trunc(all.length * (r === 1 ? 0 : r))];
+}
+
+/** an object's rotation now, degrees clockwise: its key 6 and whatever its groups have turned it by */
+function rotNow(p: GroupPoint, rt: TriggerRuntime): number {
+  let spin = 0;
+  for (const g of p.groups) spin += groupState(rt, g).spin;
+  return (p.rot ?? 0) - (orbitGroups(rt, p.groups, p.x, p.y).face + spin) * 180 / Math.PI;
+}
+
+const samePoint = (a: GroupPoint, b: GroupPoint | undefined) =>
+  !!b && (a === b || (a.x === b.x && a.y === b.y && a.groups.join() === b.groups.join()));
+
+/**
+ * The degrees an aim / follow Rotate trigger turns by (`sub_21efb0`). Angles
+ * are the game's: clockwise from straight up, `90 − atan2(dy, dx)`.
+ *
+ * Where the object points now is its bearing from the pivot, or its own
+ * rotation when it is the pivot (or sits within 0.01 of it). Where it should
+ * point is the bearing of the target from the pivot (aim, the target first
+ * held inside the bound objects) or the target's own rotation (follow); a
+ * target that is the pivot is 0. The difference plus key 402 is folded into
+ * ±180, so the turn is always the short way round.
+ * APPROXIMATION: the player's own rotation, for follow mode, reads 0.
+ */
+function aimAngle(rt: TriggerRuntime, a: AimRefs, playerX: number, playerY: number): number {
+  const bearing = (dx: number, dy: number) => 90 - Math.atan2(dy, dx) * 57.29578;
+  const pivot = pointNow(a.pivot, rt);
+  let cur: number;
+  if (samePoint(a.pivot, a.obj)) cur = rotNow(a.pivot, rt);
+  else {
+    const o = pointNow(a.obj, rt), dx = o.x - pivot.x, dy = o.y - pivot.y;
+    cur = Math.hypot(dx, dy) < 0.01 ? rotNow(a.obj, rt) : bearing(dx, dy);
+  }
+  let want = 0;
+  if (!samePoint(a.pivot, a.target)) {
+    if (a.aim) {
+      const t = a.target ? pointNow(a.target, rt) : { x: playerX, y: playerY };
+      const [minX, minY, maxX, maxY] = a.bounds.map((b) => b && pointNow(b, rt));
+      if (minX && minX.x > t.x) t.x = minX.x;
+      if (minY && minY.y > t.y) t.y = minY.y;
+      if (maxX && t.x > maxX.x) t.x = maxX.x;
+      if (maxY && t.y > maxY.y) t.y = maxY.y;
+      const dx = t.x - pivot.x, dy = t.y - pivot.y;
+      want = Math.hypot(dx, dy) < 0.01 ? 0 : bearing(dx, dy);
+    } else want = a.target ? rotNow(a.target, rt) : 0;
+  }
+  return wrapAngle(want - cur + a.offset, 180);
 }
 
 /** where a placed point is now: scaled and turned about its groups' centres, then moved */
@@ -1431,7 +1524,7 @@ export function buildTriggers(level: Level): Trigger[] {
     let moveTo: GroupPoint[] | undefined;
     let moveFrom: GroupPoint[] | undefined;
     let moveToLead: GroupPoint | undefined, moveFromLead: GroupPoint | undefined;
-    if (o.id === 901 && propBool(o.props, P.MOVE_USE_TARGET)) {
+    if (o.id === 901 && (propBool(o.props, P.MOVE_USE_TARGET) || propBool(o.props, 394))) {
       const to = propInt(o.props, P.SECONDARY_GROUP_ID, -1);
       // the point that is moved there is key 395's group, or the moved group
       // itself when there is none (win 0x21ec67-0x21ec79)
@@ -1441,6 +1534,12 @@ export function buildTriggers(level: Level): Trigger[] {
       moveFrom = membersOf(from);
       moveToLead = followLeader(level, to);
       moveFromLead = followLeader(level, from);
+    }
+    let aimSrc: Trigger["aimSrc"];
+    if (o.id === 1346 && (propBool(o.props, 100) || propBool(o.props, 394))) {
+      const of = (g: number): [GroupPoint | undefined, GroupPoint[] | undefined] => [followLeader(level, g), membersOf(g)];
+      const turned = propInt(o.props, P.TARGET_GROUP_ID, -1), c = propInt(o.props, P.SECONDARY_GROUP_ID, 0);
+      aimSrc = { pivot: of(c > 0 ? c : turned), obj: of(turned), target: of(propInt(o.props, 401, 0)), bounds: [516, 517, 518, 519].map((k) => of(propInt(o.props, k, 0))) };
     }
     // the object rect a touch trigger is hit against: the editor sprite is one
     // 30x30 block, scaled by key 32 and (2.2) the per-axis keys 128/129
@@ -1457,7 +1556,7 @@ export function buildTriggers(level: Level): Trigger[] {
       spawnTriggered: propBool(o.props, P.SPAWN_TRIGGERED),
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
-      centre, moveTo, moveFrom, moveToLead, moveFromLead,
+      centre, moveTo, moveFrom, moveToLead, moveFromLead, aimSrc,
       followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 || o.id === 1934 || o.id === 3602 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
       proxSrc: (o.id === 1934 || o.id === 3602) && propInt(o.props, P.TARGET_GROUP_ID, 0) > 0 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, 0)) : undefined,
       advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
@@ -3066,17 +3165,30 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // member (`0x224590`), without them it gives none. The target is player 1
       // with key 138, else key 71's object. Both are read where they are now.
       // No object on either side is no offset (the same object on both is none anyway).
-      if (propBool(t.props, P.MOVE_USE_TARGET)) {
-        const one = (lead: GroupPoint | undefined, all: GroupPoint[] | undefined): GroupPoint | undefined => {
-          if (lead || !rt.uid22 || !all?.length) return lead;
-          const r = rand01(rt);
-          return all[Math.trunc(all.length * (r === 1 ? 0 : r))];
-        };
-        const fromObj = one(t.moveFromLead, t.moveFrom);
+      const useTarget = propBool(t.props, P.MOVE_USE_TARGET);
+      // Direction mode (key 394, +0x605): the same two objects give only a
+      // heading, and the move is key 396 units along it (0x21ed51-0x21ed88).
+      const direction = propBool(t.props, 394);
+      let lockX = propBool(t.props, P.LOCK_TO_PLAYER_X), lockY = propBool(t.props, P.LOCK_TO_PLAYER_Y);
+      let camX = propBool(t.props, P.LOCK_TO_CAMERA_X), camY = propBool(t.props, P.LOCK_TO_CAMERA_Y);
+      if (useTarget || direction) {
+        const fromObj = pickOne(rt, t.moveFromLead, t.moveFrom);
         // APPROXIMATION: key 200 is player 2 while dual (0x21ecca); the runtime
         // has only player 1's position, so both flags read player 1.
         const toPlayer = propBool(t.props, 138) || propBool(t.props, 200);
-        const toObj = toPlayer ? undefined : one(t.moveToLead, t.moveTo);
+        const toObj = toPlayer ? undefined : pickOne(rt, t.moveToLead, t.moveTo);
+        // Dynamic (key 397, +0x610): the gap is measured again every step
+        // (0x21eb1f-0x21ec4c hands both objects to `processDynamicObjectActions`).
+        // An instant one is the plain move: its single step pays the whole gap.
+        if (propBool(t.props, 397) && (dur > 0 || dur === -1)) {
+          if (fromObj && (toPlayer || toObj)) {
+            rt.tweens.push({
+              kind: "dynMove", group, from: fromObj, to: toObj, direction,
+              distance: propFloat(t.props, 396, 0), last: 0, t: 0, dur, ...ease,
+            });
+          }
+          return;
+        }
         const from = fromObj && pointNow(fromObj, rt);
         const to = toPlayer ? { x: playerX, y: playerY } : toObj && pointNow(toObj, rt);
         dx = 0; dy = 0;
@@ -3084,11 +3196,23 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
           dx = to.x - from.x;
           dy = to.y - from.y;
         }
+        if (direction) {
+          // `ccpNormalize` times the distance. APPROXIMATION: two objects on
+          // one spot (a 0 / 0 there) move nothing.
+          const len = Math.hypot(dx, dy), dist = propFloat(t.props, 396, 0);
+          dx = len > 0 ? dx / len * dist : 0;
+          dy = len > 0 ? dy / len * dist : 0;
+        }
+        // neither mode keeps a lock to the player or camera (0x21ed8e-0x21ed96)
+        lockX = lockY = camX = camY = false;
         // key 101 (`m_moveTargetMode`): 1 keeps x only, 2 keeps y only
-        const mode = propInt(t.props, P.MOVE_TARGET_MODE, 0);
+        const mode = useTarget ? propInt(t.props, P.MOVE_TARGET_MODE, 0) : 0;
         if (mode === 1) dy = 0;
         else if (mode === 2) dx = 0;
       }
+      // Silent (key 544, +0x611): the whole offset at once, whatever the
+      // duration, and no move action at all (0x21edc1-0x21eefe)
+      if (propBool(t.props, 544)) { s.dx += dx; s.dy += dy; return; }
       // A duration of exactly -1 never ends (`GroupCommandObject2::step`, m1
       // 0x44722c, 0x4472dc..0x4472f0: finished when time >= duration unless the
       // duration is -1); only a stop trigger ends it. Dash's guide group 304 runs one.
@@ -3099,9 +3223,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         rt.tweens.push({
           kind: "move", group, fromX: 0, fromY: 0,
           toX: dx, toY: dy, t: 0, dur, ...ease,
-          lockX: propBool(t.props, P.LOCK_TO_PLAYER_X),
-          lockY: propBool(t.props, P.LOCK_TO_PLAYER_Y),
-          camX: propBool(t.props, P.LOCK_TO_CAMERA_X), camY: propBool(t.props, P.LOCK_TO_CAMERA_Y),
+          lockX, lockY, camX, camY,
           atX: playerX, atY: playerY,
           // `runMoveCommand` (m1 0x447558, 0x4475cc..0x4475dc): a modifier of 0 becomes 1.0
           modX: lockModifier(t.props, 143), modY: lockModifier(t.props, 144),
@@ -3119,12 +3241,36 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // placed; the game reads the object's position each step.
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
-      const deg = propFloat(t.props, P.ROTATE_DEGREES, 0)
+      let deg = propFloat(t.props, P.ROTATE_DEGREES, 0)
         + propFloat(t.props, P.ROTATE_TIMES_360, 0) * 360;
-      // key 68 is degrees CW, like key 6; the world and the renderer are CCW
-      const delta = (-deg * Math.PI) / 180;
       const lockRot = propBool(t.props, P.LOCK_OBJECT_ROTATION);
       const s = groupState(rt, group);
+      // Aim (key 100) and follow (key 394): the angle is what points the group
+      // at the target, or matches the target's rotation (0x4a6719-0x4a6828).
+      // All three objects must exist, else the trigger's own degrees stand.
+      // With Dynamic (key 397) and a duration the angle is found again every
+      // step instead (0x4a66db-0x4a670f, `sub_21f2a0`).
+      if (t.aimSrc) {
+        const toPlayer = propBool(t.props, 138) || propBool(t.props, 200);
+        const pivot = pickOne(rt, ...t.aimSrc.pivot), obj = pickOne(rt, ...t.aimSrc.obj);
+        const target = toPlayer ? undefined : pickOne(rt, ...t.aimSrc.target);
+        const refs: AimRefs | undefined = pivot && obj && (toPlayer || target) ? {
+          pivot, obj, target, bounds: t.aimSrc.bounds.map((b) => pickOne(rt, ...b)),
+          aim: propBool(t.props, 100), offset: propFloat(t.props, 402, 0),
+        } : undefined;
+        if (propBool(t.props, 397) && dur !== 0) {
+          if (refs) {
+            rt.tweens.push({
+              kind: "dynRotate", group, refs, easing: Math.max(1, propInt(t.props, 403, 0)),
+              centre: t.centre, lockRot, t: 0, dur, ...ease,
+            });
+          }
+          return;
+        }
+        if (refs) deg = aimAngle(rt, refs, playerX, playerY);
+      }
+      // key 68 is degrees CW, like key 6; the world and the renderer are CCW
+      const delta = (-deg * Math.PI) / 180;
       if (!t.centre) {
         if (lockRot) return;
         if (dur <= 0) s.spin += delta;
@@ -3929,6 +4075,36 @@ export function updateTriggers(
     // lag alone looked a fault worse, which is why it was once rejected.
     if (w.paused) continue;
     if (!w.started) { w.started = true; continue; }
+    if (w.kind === "dynMove" || w.kind === "dynRotate") {
+      // `processDynamicObjectActions` (win 0x22e280): over once its time is
+      // up (a duration of -1 never is), else the clock moves on by at most
+      // what is left and the step is worked out from where things are now
+      const forever = w.dur === -1, s = groupState(rt, w.group);
+      if (!forever && w.dur - w.t <= 0) { rt.tweens.splice(i, 1); continue; }
+      if (!forever) w.t += Math.min(w.dur - w.t, dt);
+      if (w.kind === "dynMove") {
+        // the share of the remaining gap this step pays: the eased time gained
+        // over the eased time left (0x22e522-0x22e597); without a duration, all
+        const now = forever ? 0 : easedValue(w.t / w.dur, w.ease, w.rate) * w.dur, left = w.dur - w.last;
+        const share = w.dur <= 0 ? 1 : left === 0 ? 0 : (now - w.last) / left;
+        const from = pointNow(w.from, rt), to = w.to ? pointNow(w.to, rt) : { x: playerX, y: playerY };
+        let dx = to.x - from.x, dy = to.y - from.y;
+        if (w.direction) {
+          // the heading now, and the distance still unpaid (0x22e5d9-0x22e62f)
+          const len = Math.hypot(dx, dy), d = (w.dur <= 0 ? 1 : left / w.dur) * w.distance;
+          dx = len > 0 ? dx / len * d : 0;
+          dy = len > 0 ? dy / len * d : 0;
+        }
+        w.last = now;
+        s.dx += dx * share; s.dy += dy * share;
+      } else {
+        // the angle still wanted, over key 403 (at least 1) (0x22e6e6-0x22e70a)
+        const rad = -(aimAngle(rt, w.refs, playerX, playerY) / w.easing) * Math.PI / 180;
+        if (w.centre) { s.rot += rad; s.cx = w.centre.x; s.cy = w.centre.y; s.lockRot = w.lockRot; s.pivotGroups = w.centre.groups; }
+        else if (!w.lockRot) s.spin += rad;
+      }
+      continue;
+    }
     w.t += dt;
     // Completion is decided by TIME, and the last step uses k = 1 exactly.
     //
