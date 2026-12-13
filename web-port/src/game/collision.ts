@@ -7,7 +7,7 @@ import type { Level } from "../gd/level.ts";
 import { OBJECT_DEFS, type ObjectKind } from "../gd/objects.ts";
 import { HITBOXES, HITBOX_RADII } from "../gd/hitboxes.ts";
 import { P, propFloat, propInt, propBool } from "../gd/props.ts";
-import { parseGroups, groupState, orbitGroups, type TriggerRuntime } from "../gd/triggers.ts";
+import { parseGroups, groupState, orbitGroups, scalePoint, scaleSize, type TriggerRuntime } from "../gd/triggers.ts";
 
 export type ColliderKind = "solid" | "hazard";
 
@@ -181,14 +181,15 @@ function placeInGroups(
   x0: number, y0: number, groups: number[], rt?: TriggerRuntime,
 ): { x: number; y: number; rot: number; face: number; sx: number; sy: number } | null {
   let spin = 0;
-  let sx = 1, sy = 1, scx = 0, scy = 0, scaled = false;
+  let sx = 1, sy = 1, scx = 0, scy = 0, scaled = false, sAng = 0, sMove = false;
   if (rt) {
     for (const g of groups) {
       const s = groupState(rt, g);
       spin += s.spin;
       if (s.sx !== 1 || s.sy !== 1) {
         sx *= s.sx; sy *= s.sy;
-        if (!s.scaleOwn) { scx = s.scx; scy = s.scy; scaled = true; }
+        if (!s.scaleOwn) { scx = s.scx; scy = s.scy; scaled = true; sAng = s.sAng ?? 0; }
+        sMove = !!s.sMove;
       }
       if (!s.enabled) return null;
     }
@@ -196,7 +197,11 @@ function placeInGroups(
   let x = x0, y = y0;
   // a Scale trigger with a centre spreads the objects about it; without one
   // each object only grows in place
-  if (scaled) { x = scx + (x - scx) * sx; y = scy + (y - scy) * sy; }
+  if (scaled) ({ x, y } = scalePoint(x, y, scx, scy, sx, sy, sAng));
+  // what is left is the object's own size: untouched by Only Move, and read
+  // along the turned axes with Relative Rotation
+  if (sMove) sx = sy = 1;
+  else if (sAng) [sx, sy] = scaleSize(sx, sy, sAng);
   if (!rt) return { x, y, rot: 0, face: 0, sx, sy };
   // orbit the groups' centres (`orbitGroups`), then the moves on top; `face`
   // is how far the object itself has turned — the orbits unless locked,

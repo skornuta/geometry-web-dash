@@ -79,3 +79,11 @@ test("a dynamic aim keeps turning toward a moving player and closes the angle", 
   const first = await run("1,1346,2,10,3,0,51,5,138,1,100,1,397,1,10,1,403,4;1,1,2,300,3,15,57,5;", 2, () => [600, 15]);
   near(deg(first.s.spin), 22.5, 0.01); // a quarter of the 90 on its first working step
 });
+
+test("follow mode aimed at the player copies the player's rotation", async () => {
+  const level = await parseLevelString("kS38,|;1,1346,2,10,3,0,51,5,138,1,394,1;1,1,2,300,3,15,57,5;");
+  const list = buildTriggers(level), rt = createRuntime(level);
+  rt.playerRot = 30;
+  updateTriggers(rt, list, 100, 1 / 240, 45);
+  near(deg(groupState(rt, 5).spin), 30);
+});

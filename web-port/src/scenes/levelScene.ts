@@ -40,7 +40,7 @@ import {
 } from "../gd/enterEffect.ts";
 import {
   buildTriggers, groupState, orbitGroups, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
-  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup } from "../gd/triggers.ts";
+  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup, scalePoint, scaleSize } from "../gd/triggers.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
 } from "../gd/objectAnim.ts";
@@ -1878,7 +1878,7 @@ export class LevelScene {
       let dx = 0, dy = 0, alpha = 1;
       if (up) { const uo = this.objAt(it.obj); if (uo) { dx = up.x - uo.x; dy = up.y - uo.y; } }
       let rot = 0, spin = 0, gdx = 0, gdy = 0;
-      let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true;
+      let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false;
       if (rt && it.groups.length) {
         let hidden = false;
         for (const g of it.groups) {
@@ -1889,7 +1889,8 @@ export class LevelScene {
           spin += gs.spin;
           if (gs.sx !== 1 || gs.sy !== 1) {
             gsx *= gs.sx; gsy *= gs.sy;
-            if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; }
+            if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; sAng = gs.sAng ?? 0; }
+            sMove = !!gs.sMove;
           }
           if (!gs.enabled) hidden = true;
         }
@@ -1970,9 +1971,10 @@ export class LevelScene {
       if (gsx !== 1 || gsy !== 1) {
         const ob = this.objAt(it.obj);
         const ax = scaleOwn ? (ob?.x ?? ix) : scx, ay = scaleOwn ? (ob?.y ?? iy) : scy;
-        ix = ax + (ix - ax) * gsx;
-        iy = ay + (iy - ay) * gsy;
-        iw *= gsx; ih *= gsy;
+        // (Relative Rotation turns the axes; Only Move leaves the object's size)
+        ({ x: ix, y: iy } = scalePoint(ix, iy, ax, ay, gsx, gsy, scaleOwn ? 0 : sAng));
+        const [kw, kh] = sMove && !scaleOwn ? [1, 1] : scaleSize(gsx, gsy, scaleOwn ? 0 : sAng, irot);
+        iw *= kw; ih *= kh;
       }
       if (rot && rt) {
         // (nested rotations included — `orbitGroups`; its moves replace the

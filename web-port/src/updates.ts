@@ -19,6 +19,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-13a",
+    date: "13 Dec 2026",
+    title: "Scale trigger options, instant camera",
+    items: [
+      "Scale triggers with Relative Rotation stretch along the centre object's own direction, so turned structures grow the right way.",
+      "Scale triggers with Relative Scale and Only Move behave as in the game.",
+      "Teleports set to Instant Camera put the view on you at once instead of sliding over.",
+      "Objects set to follow your rotation now turn with your icon.",
+    ],
+  },
+  {
     id: "2026-12-12b",
     date: "12 Dec 2026",
     title: "Aiming and homing objects",

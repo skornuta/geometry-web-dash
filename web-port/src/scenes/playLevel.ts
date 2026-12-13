@@ -1193,7 +1193,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // Any teleport counts, however short (Day N Nite's is 415): nothing else
     // moves a player 30 units in its first four steps.
     else if (camera && sim.steps <= 4 && Math.abs(sim.player.y - spawnY) > 30) { spawnY = sim.player.y; settleStartCam(true); }
+    // a teleport with Instant Camera: the view lands on the player at once
+    else if (camera && sim.camSnap) settleStartCam(true);
     else if (camera) stepCameraY();
+    sim.camSnap = false;
     if (!sim.ended) runSteps++;
   };
 

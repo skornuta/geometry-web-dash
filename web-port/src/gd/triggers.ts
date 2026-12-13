@@ -63,6 +63,36 @@ export interface GroupState {
   sx: number; sy: number;
   scx: number; scy: number;
   scaleOwn: boolean;
+  /**
+   * Relative Rotation (key 452): the axes the factors act along are turned
+   * with the centre object, radians CCW (`processTransformActions`, win
+   * 0x22cb9a-0x22cbb8 and the `setRotation` pair at 0x22cd15-0x22cd4b).
+   * APPROXIMATION: one angle for the whole scale, the centre's at the last
+   * step; the game composes each step's increment at that step's angle.
+   */
+  sAng?: number;
+  /** Only Move (key 133): the objects are carried but keep their own size (0x22d0e4) */
+  sMove?: boolean;
+}
+
+/** a point under a group scale of `(sx, sy)` about `(cx, cy)`, along axes turned `a` */
+export function scalePoint(x: number, y: number, cx: number, cy: number, sx: number, sy: number, a = 0): { x: number; y: number } {
+  if (!a) return { x: cx + (x - cx) * sx, y: cy + (y - cy) * sy };
+  const c = Math.cos(a), s = Math.sin(a), px = x - cx, py = y - cy;
+  const u = (px * c + py * s) * sx, v = (-px * s + py * c) * sy;
+  return { x: cx + u * c - v * s, y: cy + u * s + v * c };
+}
+
+/**
+ * What that scale does to the width and height of an object turned `rot`
+ * (radians CCW): the lengths its own two axes come out at, which is how the
+ * game reads the new scale back out of the matrix (0x22d0ed-0x22d16a).
+ * With unturned axes this is `(sx, sy)` as before, whatever `rot`.
+ */
+export function scaleSize(sx: number, sy: number, a = 0, rot = 0): [number, number] {
+  if (!a) return [sx, sy];
+  const c = Math.cos(rot - a), s = Math.sin(rot - a);
+  return [Math.hypot(c * sx, s * sy) * Math.sign(sx || 1), Math.hypot(s * sx, c * sy) * Math.sign(sy || 1)];
 }
 
 export interface Trigger {
@@ -96,7 +126,7 @@ export interface Trigger {
    * A rotate trigger's centre of rotation, resolved at build time from the
    * group named by key 71. Static level data, so it never needs recomputing.
    */
-  centre?: { x: number; y: number; groups?: readonly number[] };
+  centre?: { x: number; y: number; groups?: readonly number[]; rot?: number };
   /**
    * A move trigger in "target pos" mode (key 100). `moveTo` is the members of
    * the group named by key 71 — where the move lands — and `moveFrom` the
@@ -978,6 +1008,8 @@ export interface TriggerRuntime {
    */
   viewStaticOther: ViewStatic | null;
   tweens: Tween[];
+  /** player 1's rotation this step, degrees clockwise, for a follow-mode Rotate trigger aimed at the player (set by the sim) */
+  playerRot?: number;
   /** spawn-trigger activations still counting down */
   pending: {
     at: number; group: number; src?: number[]; ctl?: number; paused?: boolean; delayed?: boolean; remap?: ReadonlyMap<number, number>;
@@ -1441,7 +1473,6 @@ const samePoint = (a: GroupPoint, b: GroupPoint | undefined) =>
  * held inside the bound objects) or the target's own rotation (follow); a
  * target that is the pivot is 0. The difference plus key 402 is folded into
  * ±180, so the turn is always the short way round.
- * APPROXIMATION: the player's own rotation, for follow mode, reads 0.
  */
 function aimAngle(rt: TriggerRuntime, a: AimRefs, playerX: number, playerY: number): number {
   const bearing = (dx: number, dy: number) => 90 - Math.atan2(dy, dx) * 57.29578;
@@ -1463,7 +1494,7 @@ function aimAngle(rt: TriggerRuntime, a: AimRefs, playerX: number, playerY: numb
       if (maxY && t.y > maxY.y) t.y = maxY.y;
       const dx = t.x - pivot.x, dy = t.y - pivot.y;
       want = Math.hypot(dx, dy) < 0.01 ? 0 : bearing(dx, dy);
-    } else want = a.target ? rotNow(a.target, rt) : 0;
+    } else want = a.target ? rotNow(a.target, rt) : rt.playerRot ?? 0;
   }
   return wrapAngle(want - cur + a.offset, 180);
 }
@@ -1473,7 +1504,7 @@ function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
   let x = p.x, y = p.y;
   for (const g of p.groups) {
     const s = groupState(rt, g);
-    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) { x = s.scx + (x - s.scx) * s.sx; y = s.scy + (y - s.scy) * s.sy; }
+    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) ({ x, y } = scalePoint(x, y, s.scx, s.scy, s.sx, s.sy, s.sAng));
   }
   const o = orbitGroups(rt, p.groups, x, y);
   return { x: o.x + o.dx, y: o.y + o.dy };
@@ -1500,7 +1531,7 @@ export function buildTriggers(level: Level): Trigger[] {
   const members = new Map<number, GroupPoint[]>();
   for (const o of level.objects) {
     if (!isTrigger(o.id)) continue;
-    let centre: { x: number; y: number; groups?: readonly number[] } | undefined;
+    let centre: { x: number; y: number; groups?: readonly number[]; rot?: number } | undefined;
     const membersOf = (g: number) => {
       if (!(g > 0)) return undefined;
       if (!members.has(g)) members.set(g, groupMembers(level, g));
@@ -1519,7 +1550,7 @@ export function buildTriggers(level: Level): Trigger[] {
       // only member; several with no parent is no centre at all, and the
       // objects scale in place (`processTransformActions` win 0x22c680)
       const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
-      if (lead) centre = { x: lead.x, y: lead.y };
+      if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups, rot: lead.rot };
     }
     let moveTo: GroupPoint[] | undefined;
     let moveFrom: GroupPoint[] | undefined;
@@ -3624,7 +3655,20 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (propBool(t.props, P.SCALE_DIV_X)) fx = 1 / fx;
       if (propBool(t.props, P.SCALE_DIV_Y)) fy = 1 / fy;
       const s = groupState(rt, group);
+      // Relative Scale (key 577, +0x754): the factor is taken against how far
+      // the centre object has itself been scaled, `(f − 1) / scale + 1`
+      // (0x21f567-0x21f5cf)
+      if (propBool(t.props, 577) && t.centre?.groups) {
+        let cx = 1, cy = 1;
+        for (const g of t.centre.groups) { const c = groupState(rt, g); cx *= c.sx; cy *= c.sy; }
+        if (cx !== 0) fx = (fx - 1) / cx + 1;
+        if (cy !== 0) fy = (fy - 1) / cy + 1;
+      }
       if (t.centre) { s.scx = t.centre.x; s.scy = t.centre.y; s.scaleOwn = false; } else s.scaleOwn = true;
+      s.sMove = propBool(t.props, 133);
+      // Relative Rotation (key 452): along the centre object's own axes
+      s.sAng = t.centre?.groups && propBool(t.props, 452)
+        ? -rotNow({ x: t.centre.x, y: t.centre.y, groups: [...t.centre.groups], rot: t.centre.rot }, rt) * Math.PI / 180 : 0;
       if (dur <= 0) { s.sx *= fx; s.sy *= fy; return; }
       rt.tweens.push({ kind: "scale", group, fx, fy, t: 0, dur, ...ease, kPrev: 0 });
       return;

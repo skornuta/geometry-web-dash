@@ -102,3 +102,13 @@ test("an orb answers the first step it is touched with one ring, and none with N
     assert.equal(rings, want);
   }
 });
+
+// `teleportPlayer` (win 0x2105c8): Instant Camera (key 464) flags the step for the scene
+test("a teleport portal with Instant Camera flags the step, and one without does not", async () => {
+  for (const [extra, want] of [[",464,1", true], ["", false]] as const) {
+    const { s, world } = await fixture(`1,747,2,100,3,200,54,100${extra};`);
+    Object.assign(s.player, { x: 100, y: 200, onGround: false });
+    simStep(s, world, STEP, false);
+    assert.equal(!!s.camSnap, want);
+  }
+});

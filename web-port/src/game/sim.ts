@@ -92,6 +92,13 @@ export interface SimState {
    * (`updateTriggers`' `teleported`), which then ignore that step's y movement.
    */
   teleportedStep?: boolean;
+  /**
+   * A teleport with Instant Camera (key 464, +0x779) this step:
+   * `teleportPlayer` (win 0x2105c8-0x2105d1) raises the two flags that make
+   * `updateCamera` drop its easing and land on the player (0x23c11c,
+   * 0x23c282). The scene reads and clears it.
+   */
+  camSnap?: boolean;
   run: RunState;
   dead: boolean;
   /** portals fire once per attempt */
@@ -1435,6 +1442,7 @@ function stepOneCore(
   if (s.triggers && !skipTriggers) {
     // playerY matters for move triggers that lock to the player (key 59)
     s.triggers.rt.dualActive = !!s.dual;
+    s.triggers.rt.playerRot = player.rotation;
     updateTriggers(s.triggers.rt, s.triggers.list, player.x, dt * Math.min(1, s.triggers.rt.timeWarp), player.y, !!s.teleportedStep);
     s.teleportedStep = false;
     // the blocks have just moved with their groups, so the collision triggers
@@ -1460,6 +1468,7 @@ function stepOneCore(
       gameEvent(rt, 25, 0, 1);
       player.teleported = true;
       s.teleportedStep = true;
+      if (propBool(props, 464)) s.camSnap = true;
     }
     rt.teleports.length = 0;
   }
@@ -2495,6 +2504,7 @@ function stepCore(
     }
     player.teleported = true;
     s.teleportedStep = true;
+    if (propBool(it.props, 464)) root.camSnap = true;
     note(s, `portal ${it.id} y${before.toFixed(0)}->${player.y.toFixed(0)}`);
     // **A teleport always reaches the player before the block that stopped
     // it**: `checkCollisions` (m1 0xfe188) walks the sections through
