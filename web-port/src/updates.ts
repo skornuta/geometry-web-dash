@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14a",
+    date: "14 Dec 2026",
+    title: "Sound effect pitch",
+    items: [
+      "Sound effects that a level plays higher or lower than normal are now pitched that way, and still last as long as they should.",
+    ],
+  },
+  {
     id: "2026-12-13e",
     date: "13 Dec 2026",
     title: "Extended collision and random starts",

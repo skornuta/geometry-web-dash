@@ -439,6 +439,8 @@ export interface SongRequest {
   start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; prep: boolean;
   /** key 400: start the request prepared on `channel` */
   loadPrep?: boolean;
+  /** an SFX trigger's pitch (key 405), in semitones: higher or lower, the same length */
+  pitch?: number;
   /** the trigger whose proximity volume (group 51 > 0) scales this sound — see `proximityVolume` */
   prox?: Trigger;
   /** an Edit Song trigger (3605) instead: stop the channel, or ease its volume / speed over `dur` seconds */
@@ -3377,6 +3379,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         start: propInt(t.props, 408, 0), end: propInt(t.props, 410, 0),
         fadeIn: propInt(t.props, 409, 0), fadeOut: propInt(t.props, 411, 0),
         loop: propBool(t.props, 413), prep: false,
+        pitch: propInt(t.props, 405, 0) || undefined,
         // the unique / interval key is 416, else the trigger's own id
         sfx: {
           groups: t.groups, sfxGroup: propInt(t.props, 455, 0), uniqueId: propInt(t.props, 416, 0), unique: propBool(t.props, 415), byGroup: 0,

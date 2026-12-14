@@ -1,3 +1,4 @@
+import { pitchShift } from "./pitchShift.ts";
 import { ASSET } from "../assetBase.ts";
 // WebAudio: music (streamed, one at a time) + sfx (decoded buffers).
 /** the menu song and where its place is kept between page loads */
@@ -290,10 +291,28 @@ export class AudioEngine {
   /** SFX trigger sounds still playing, with what an Edit SFX trigger finds them by */
   private sounds: { src: AudioBufferSourceNode; gain: GainNode; groups: number[]; sfxGroup: number; uniqueId: number; key?: number }[] = [];
 
+  /** sounds already shifted, by buffer and semitones */
+  private shifted = new WeakMap<AudioBuffer, Map<number, AudioBuffer>>();
+
+  /** `buf` at an SFX trigger's pitch (key 405) — see `pitchShift.ts`; the factor is `pitchForIdx` */
+  private pitched(buf: AudioBuffer, semitones: number): AudioBuffer {
+    const factor = pitchForIdx(semitones);
+    if (factor === 1) return buf;
+    let byPitch = this.shifted.get(buf);
+    if (!byPitch) this.shifted.set(buf, (byPitch = new Map()));
+    let out = byPitch.get(semitones);
+    if (!out) {
+      out = this.ctx!.createBuffer(buf.numberOfChannels, buf.length, buf.sampleRate);
+      for (let c = 0; c < buf.numberOfChannels; c++) out.getChannelData(c).set(pitchShift(buf.getChannelData(c), factor));
+      byPitch.set(semitones, out);
+    }
+    return out;
+  }
+
   /** an SFX trigger's sound (`sub_17bcc0`): like `playChannel`, through the effects volume */
   async playSound(
     url: string | string[],
-    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; proxKey?: string; proxGain?: number },
+    o: { volume: number; speed: number; start: number; end: number; fadeIn: number; fadeOut: number; loop: boolean; proxKey?: string; proxGain?: number; pitch?: number },
     tag: { groups: number[]; sfxGroup: number; uniqueId: number; unique: boolean; key?: number; override?: boolean },
   ) {
     this.ensure();
@@ -301,6 +320,7 @@ export class AudioEngine {
     let buf: AudioBuffer;
     try { buf = await this.loadAny(url); } catch (e) { this.warnOnce(typeof url === "string" ? url : url[0], e); return; }
     if (request !== this.channelRequest) return;
+    if (o.pitch) buf = this.pitched(buf, o.pitch);
     // unique (415): a sound already playing under the same key (416, else
     // the trigger's own id) keeps playing and the new one is dropped, unless
     // override (420) stops the old one first (`sub_17bcc0` win 0x17c151)
