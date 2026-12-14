@@ -3945,8 +3945,14 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         remap: spawnRemap(t.props),
         ordered: propBool(t.props, P.SPAWN_ORDERED) || undefined,
       };
-      if (base + delay <= rt.time && rt.ctx) spawnNow(rt, item);
-      else rt.pending.push({ ...item, at: base + delay, delayed: delay > 0 || undefined });
+      if (base + delay <= rt.time && rt.ctx) {
+        // what is left of the overshoot goes on to the group (`−(delay −
+        // overshoot)` as `spawnGroup`'s time argument, 0x4b92c3-0x4b92db)
+        const ctx = rt.ctx, was = ctx.base;
+        if (was !== undefined) ctx.base = was + delay;
+        spawnNow(rt, item);
+        ctx.base = was;
+      } else rt.pending.push({ ...item, at: base + delay, delayed: delay > 0 || undefined });
       return;
     }
   }
@@ -3980,7 +3986,16 @@ function spawnOne(rt: TriggerRuntime, t: Trigger, remap: ReadonlyMap<number, num
     if (rt.activated.has(t.index)) return;
     rt.activated.add(t.index);
   }
+  // The overshoot of the spawn that got here belongs to a spawn trigger alone
+  // (`[0x778]`, stored only for id 1268 at 0x21b0e5-0x21b0fc): any other
+  // trigger that spawns a group in turn does so with none (Instant Collision:
+  // `xorps xmm3` at 0x4a7d24). Without this a spawn loop that passes through
+  // one — spawn 0.0001 s -> instant collision -> the same spawn — ran its
+  // second round inside the step, was dropped by the guard, and died.
+  const ctx = rt.ctx, was = ctx?.base;
+  if (ctx && t.id !== 1268) ctx.base = undefined;
   fire(rt, remap ? remapped(t, remap) : t, x, y);
+  if (ctx) ctx.base = was;
 }
 
 /**
@@ -4015,7 +4030,13 @@ function spawnNow(rt: TriggerRuntime, item: SpawnItem) {
     for (const t of sorted) {
       const wait = (t.x - x0) / 311.58;
       if (wait > 0) rt.pending.push({ at: base + wait, group, src, delayed: true, remap, only: t });
-      else spawnOne(rt, t, remap, ctx.x, ctx.y);
+      else {
+        // one that is already due is spawned with no overshoot (`xorps xmm2`, 0x21af06)
+        const was = ctx.base;
+        ctx.base = undefined;
+        spawnOne(rt, t, remap, ctx.x, ctx.y);
+        ctx.base = was;
+      }
     }
     return;
   }
@@ -4419,8 +4440,16 @@ export function updateTriggers(
       // Whatever a lock accumulated stays put once the move ends.
       // `prepareMoveActions` (m1 0x27de38, 0x27e1b0..0x27e1fc): the lock adds the
       // modifier times the player's movement; a teleporting step's y movement is 0
-      s.dx += (k - w.kPrev) * (w.toX - w.fromX) + (w.lockX ? w.modX * (playerX - w.lastX) : 0);
-      s.dy += (k - w.kPrev) * (w.toY - w.fromY) + (w.lockY && !teleported ? w.modY * (playerY - w.lastY) : 0);
+      // An axis locked to the player or to the camera takes nothing of the
+      // move's own distance: one flag per axis, set by either lock
+      // (`createMoveCommand` 0x25c8c5-0x25c8eb), skips its eased share in
+      // `GroupCommandObject2::step` (0x257aee x, 0x257aa7 y). Skeletal
+      // Shenanigans' black foreground (move y 750 with both camera locks)
+      // climbed over the screen while this added the 750 as well.
+      const ownX = w.lockX || w.camX ? 0 : (k - w.kPrev) * (w.toX - w.fromX);
+      const ownY = w.lockY || w.camY ? 0 : (k - w.kPrev) * (w.toY - w.fromY);
+      s.dx += ownX + (w.lockX ? w.modX * (playerX - w.lastX) : 0);
+      s.dy += ownY + (w.lockY && !teleported ? w.modY * (playerY - w.lastY) : 0);
       w.kPrev = k;
       w.lastX = playerX;
       w.lastY = playerY;

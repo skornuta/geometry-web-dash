@@ -29,7 +29,8 @@ import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
 import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
-import { openLeaderboard } from "../ui/accountPanel.ts";
+import { leaderboard, session, type BoardPlayer } from "../gd/account.ts";
+import { sortBoard, type BoardSort } from "../gd/boardSort.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
@@ -110,7 +111,8 @@ const FRAMES = [
   "GJ_downloadsIcon_001.png", "GJ_likesIcon_001.png", "GJ_timeIcon_001.png", "GJ_starsIcon_001.png",
   "GJ_moonsIcon_001.png", "GJ_longBtn03_001.png", "GJ_longBtn04_001.png", "GJ_longBtn05_001.png",
   "GJ_longBtn06_001.png", "GJ_longBtn07_001.png", "GJ_table_top_001.png", "GJ_table_bottom_001.png",
-  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "usercoin_small01_001.png", "currencyOrbIcon_001.png", "GJ_infoBtn_001.png",
+  "GJ_table_side_001.png", "GJ_updateBtn_001.png", "GJ_demonIcon_001.png",
+  "GJ_checkOff_001.png", "gj_findBtn_001.png", "gj_folderBtn_001.png", "gj_heartOn_001.png", "GJ_infoIcon_001.png", "GJ_trashBtn_001.png", "usercoin_small01_001.png", "currencyOrbIcon_001.png", "GJ_infoBtn_001.png",
   ...Object.values(FACE_LONG) as string[],
 ];
 
@@ -135,7 +137,23 @@ const CELL_ODD = rgb(161, 88, 44);
 const CELL_EVEN = rgb(194, 114, 62);
 const SONG_PINK = rgb(255, 132, 211);
 const SONG_BLUE = rgb(39, 206, 250);
-const VIEW_BTN = { x: 308, y: 45, w: 62, h: 30 };
+const VIEW_BTN = { x: 311, y: 45, w: 64, h: 28 };
+/** the leaderboard's rows (the game's GJScoreCell is 40 high) and its three orders */
+const SCORE_H = 40;
+const SORTS: { id: BoardSort; tab: string; title: string }[] = [
+  { id: "stars", tab: "Stars", title: "Top Stars" },
+  { id: "demons", tab: "Demons", title: "Top Demons" },
+  { id: "hardest", tab: "Hardest", title: "Hardest Beaten" },
+];
+/** the difficulty face for a player's hardest level, by the server's word for it */
+const HARDEST_FACE: Record<string, Difficulty> = {
+  Auto: "auto", Easy: "easy", Normal: "normal", Hard: "hard", Harder: "harder", Insane: "insane",
+  "Easy Demon": "demon-easy", "Medium Demon": "demon-medium", "Hard Demon": "demon-hard",
+  "Insane Demon": "demon-insane", "Extreme Demon": "demon-extreme",
+};
+
+/** a control that does nothing yet. APPROXIMATION: the shade */
+const SHADE = { r: 0.5, g: 0.5, b: 0.5 };
 
 const STATE_KEY = "gd-online-state";
 const OFFICIAL_SONGS = [
@@ -149,7 +167,7 @@ const compact = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : `${n}`;
 const songOf = (l: OnlineLevel) => (l.songId ? l.songName : OFFICIAL_SONGS[l.officialSong] ?? "Stereo Madness");
 
-type View = "creator" | "search" | "browse" | "info";
+type View = "creator" | "search" | "browse" | "info" | "scores";
 
 interface Stored { view: View; req: SearchRequest; page: number; scroll: number; level: OnlineLevel | null; text: string; saved?: boolean }
 
@@ -231,7 +249,10 @@ export async function startOnlineLevels(renderer: Renderer) {
     try { sessionStorage.setItem(STATE_KEY, JSON.stringify(s)); } catch { /* private mode */ }
   };
 
-  const maxScroll = () => Math.max(0, levels.length * CELL_H - LIST.h);
+  /** the leaderboard: every player the server lists, in the order chosen */
+  let players: BoardPlayer[] = [];
+  let boardSort: BoardSort = "stars";
+  const maxScroll = () => Math.max(0, (view === "scores" ? players.length * SCORE_H : levels.length * CELL_H) - LIST.h);
   /** the list being browsed is the Saved Levels, not a search */
   let savedMode = false;
   /** ids with a saved copy, for the level page's Delete button */
@@ -272,6 +293,28 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (v !== "search") field.blur();
     layout = "";
     persist();
+  };
+  const loadScores = async () => {
+    const mine = ++request;
+    busy = true; status = ""; players = []; scroll = 0;
+    try {
+      const res = await leaderboard();
+      if (mine !== request) return;
+      players = sortBoard(res.players, boardSort);
+      status = players.length ? "" : "Nobody is on the board yet";
+    } catch {
+      if (mine === request) status = "Could not load the leaderboard";
+    } finally {
+      if (mine === request) busy = false;
+    }
+  };
+  const startScores = () => { show("scores"); void loadScores(); };
+  const setBoardSort = (to: BoardSort) => {
+    if (to === boardSort) return;
+    boardSort = to;
+    players = sortBoard(players, to);
+    scroll = 0;
+    layout = "";
   };
   const startSaved = () => {
     savedMode = true;
@@ -334,6 +377,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     else if (view === "info") { status = ""; busy = false; request++; show("browse"); }
     else if (view === "browse") { request++; busy = false; status = ""; show(savedMode ? "creator" : "search"); }
     else if (view === "search") show("creator");
+    else if (view === "scores") { request++; busy = false; status = ""; show("creator"); }
     else fade.go(() => { location.href = BASE; });
   };
 
@@ -409,7 +453,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       // drawn at 0.8 as there
       const open: Record<number, () => void> = {
         1: startSaved,
-        2: () => { void openLeaderboard(); },
+        2: startScores,
         10: () => startSearch(6, ""),
         14: () => show("search"),
       };
@@ -470,6 +514,21 @@ export async function startOnlineLevels(renderer: Renderer) {
       sprite("prev", "GJ_arrow_03_001.png", L + 24, Y(LIST.y), () => turnPage(-1), { sizeMult: 1.6 });
       sprite("next", "GJ_arrow_03_001.png", R - 24, Y(LIST.y), () => turnPage(1), { flipX: true, sizeMult: 1.6 });
       sprite("refresh", "GJ_updateBtn_001.png", R - 26, Y(26), () => { if (!busy) void load(); });
+    } else if (view === "scores") {
+      // the order tabs, down the left of the table where the game has Top 100 /
+      // Friends / Global / Creators. APPROXIMATION: their size and place
+      SORTS.forEach((t, i) => {
+        menu.add(new MenuItem({
+          id: `sort-${t.id}`, content: { w: 52, h: 26 }, x: Math.max(L + 30, -LIST.w / 2 - 36), y: Y(LIST.y + 34 - i * 34),
+          onActivate: () => setBoardSort(t.id),
+          render: (_r, px, py, k) => {
+            const on = boardSort === t.id, c: Rgb = on ? [1, 1, 1] : DIM;
+            nine(button, px, py, 52 * k, 26 * k, c);
+            label(font, t.tab, px, py + 1 * k, 0.4 * k, 0, c, 1, 44 * k);
+          },
+        }));
+      });
+      sprite("refresh", "GJ_updateBtn_001.png", R - 26, Y(26), () => { if (!busy) void loadScores(); });
     } else {
       sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
       sprite("info", "GJ_infoBtn_001.png", R - 30.5, Y(190.5), () => setPopup(true));
@@ -488,7 +547,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     return p.x >= r.x0 && p.x <= r.x0 + r.w && p.y >= r.y0 && p.y <= r.y0 + r.h;
   };
   renderer.canvas.addEventListener("pointerdown", (e) => {
-    if (view !== "browse" || e.button !== 0 || drag || host.touch.selectedItem) return;
+    if ((view !== "browse" && view !== "scores") || e.button !== 0 || drag || host.touch.selectedItem) return;
     const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
     if (!inList(p)) return;
     drag = { id: e.pointerId, y: p.y, scroll, moved: false };
@@ -504,7 +563,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
-    if (!tap || d.moved || busy) return;
+    if (!tap || d.moved || busy || view !== "browse") return;
     const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
     if (!inList(p)) return;
     const r = listRect(resolveView(renderer.canvas.width, renderer.canvas.height).viewH);
@@ -514,7 +573,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   renderer.canvas.addEventListener("pointerup", (e) => endDrag(e, true));
   renderer.canvas.addEventListener("pointercancel", (e) => endDrag(e, false));
   renderer.canvas.addEventListener("wheel", (e) => {
-    if (view !== "browse") return;
+    if (view !== "browse" && view !== "scores") return;
     e.preventDefault();
     scroll = Math.max(0, Math.min(maxScroll(), scroll + e.deltaY * (e.deltaMode === 1 ? 30 : 0.6)));
   }, { passive: false });
@@ -530,6 +589,13 @@ export async function startOnlineLevels(renderer: Renderer) {
       else if (e.code === "ArrowLeft") turnPage(-1);
       else if (e.code === "ArrowDown") scroll = Math.min(maxScroll(), scroll + CELL_H);
       else if (e.code === "ArrowUp") scroll = Math.max(0, scroll - CELL_H);
+    } else if (view === "scores") {
+      if (e.code === "ArrowDown") scroll = Math.min(maxScroll(), scroll + SCORE_H);
+      else if (e.code === "ArrowUp") scroll = Math.max(0, scroll - SCORE_H);
+      else if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+        const i = SORTS.findIndex((t) => t.id === boardSort) + (e.code === "ArrowRight" ? 1 : SORTS.length - 1);
+        setBoardSort(SORTS[i % SORTS.length].id);
+      }
     } else if (view === "info" && (e.code === "Enter" || e.code === "Space")) { e.preventDefault(); void play(); }
   });
 
@@ -572,26 +638,58 @@ export async function startOnlineLevels(renderer: Renderer) {
   };
 
   const drawCell = (l: OnlineLevel, x0: number, y0: number, odd: boolean) => {
-    // x0, y0: the cell's bottom-left corner. APPROXIMATION: positions inside the cell.
+    // x0, y0: the cell's bottom-left corner. LevelCell, 90 high. APPROXIMATION:
+    // the places are measured off a capture of the game's Saved Levels list
+    // (1919 x 1079, 3.373 px a unit), not read from `LevelCell::loadFromLevel`.
     flat(x0 + LIST.w / 2, y0 + CELL_H / 2, LIST.w, CELL_H, odd ? CELL_ODD : CELL_EVEN);
-    drawFace(l, x0 + 26, y0 + (l.stars > 0 ? 54 : 46), 0.9);
-    drawStars(l, x0 + 26, y0 + 19, 1);
-    label(font, l.name, x0 + 52, y0 + 72, 0.8, -1, [1, 1, 1], 1, 190);
-    label(goldFont, `By ${l.author}`, x0 + 52, y0 + 51, 0.6, -1, [1, 1, 1], 1, 190);
-    label(font, songOf(l), x0 + 52, y0 + 33, 0.45, -1, l.songId ? SONG_PINK : SONG_BLUE, 1, 190);
-    let x = x0 + 52;
+    const coins = Math.min(3, l.coins);
+    // the face rides higher the more sits under it: stars, then coins
+    const faceY = l.stars > 0 ? (coins ? 64 : 56) : coins ? 54 : 46;
+    drawFace(l, x0 + 23, y0 + faceY, 1);
+    drawStars(l, x0 + 23, y0 + (coins ? 29 : 19), 1);
+    for (let c = 0; c < coins; c++) {
+      // the coins sit under the stars; grey here, as the uncollected ones are
+      drawUiSprite(renderer, F("usercoin_small01_001.png"), x0 + 23 + (c - (coins - 1) / 2) * 12.5, y0 + 14,
+        { scale: 0.9, r: 0.62, g: 0.62, b: 0.62 });
+    }
+    const prog = onlineProgress(l.id);
+    const nameW = Math.min(170, widthOf(font, l.name, 0.8));
+    label(font, l.name, x0 + 48, y0 + 73, 0.8, -1, [1, 1, 1], 1, 170);
+    // the best normal-mode percentage, beside the name
+    if (prog.normal > 0) label(goldFont, `${prog.normal}%`, x0 + 48 + nameW + 12, y0 + 73, 0.5, -1);
+    label(goldFont, `By ${l.author}`, x0 + 50, y0 + 51.5, 0.6, -1, [1, 1, 1], 1, 190);
+    label(font, songOf(l), x0 + 50, y0 + 32, 0.45, -1, l.songId ? SONG_PINK : SONG_BLUE, 1, 190);
+    let x = x0 + 50;
     const stat = (icon: string, text: string) => {
       drawUiSprite(renderer, F(icon), x + 6, y0 + 14, { scale: 0.55 });
-      label(font, text, x + 15, y0 + 14.5, 0.4, -1);
-      x += 15 + widthOf(font, text, 0.4) + 9;
+      label(font, text, x + 16, y0 + 14.5, 0.4, -1);
+      x += 16 + widthOf(font, text, 0.4) + 11;
     };
     stat("GJ_timeIcon_001.png", LENGTH_NAMES[l.length]);
     stat("GJ_downloadsIcon_001.png", compact(l.downloads));
     stat("GJ_likesIcon_001.png", compact(l.likes));
-    for (let c = 0; c < Math.min(3, l.coins); c++) {
-      drawUiSprite(renderer, F("usercoin_small01_001.png"), x + 8 + c * 11, y0 + 14, { scale: 0.8 });
-    }
+    const orbBase = onlineLevelOrbs(l.stars), orbs = orbsAt(orbBase, 100);
+    if (orbs) stat("currencyOrbIcon_001.png", `${orbsAt(orbBase, prog.normal)}/${orbs}`);
+    // the select box of the saved list: nothing here acts on a selection yet, so it is shaded
+    if (savedMode) drawUiSprite(renderer, F("GJ_checkOff_001.png"), x0 + 261, y0 + 45.5, { scale: 0.6, ...SHADE });
     textButton("View", x0 + VIEW_BTN.x, y0 + VIEW_BTN.y, VIEW_BTN.w, VIEW_BTN.h, 0.6);
+  };
+
+  /**
+   * The Saved Levels screen's own controls, shaded: search, folder, favourites,
+   * info, and the delete bar under the list. None of them does anything here
+   * yet. APPROXIMATION: their places, off the same capture.
+   */
+  const drawSavedExtras = (viewW: number, viewH: number) => {
+    const L = -viewW / 2, R = viewW / 2, Y = (y: number) => y - viewH / 2;
+    drawUiSprite(renderer, F("gj_findBtn_001.png"), L + 24, Y(252), SHADE);
+    drawUiSprite(renderer, F("gj_folderBtn_001.png"), R - 24, Y(247), SHADE);
+    label(font, "0", R - 24, Y(246), 0.5, 0, [0.6, 0.6, 0.6]);
+    drawUiSprite(renderer, F("gj_heartOn_001.png"), L + 27, Y(77), SHADE);
+    drawUiSprite(renderer, F("GJ_infoIcon_001.png"), L + 30, Y(30), SHADE);
+    drawUiSprite(renderer, F("GJ_trashBtn_001.png"), -145, Y(43), { scale: 0.6, ...SHADE });
+    drawUiSprite(renderer, F("GJ_checkOff_001.png"), -119, Y(43), { scale: 0.55, ...SHADE });
+    label(font, "All", -108, Y(42.5), 0.45, -1, [0.6, 0.6, 0.6]);
   };
 
   const drawBrowse = (viewW: number, viewH: number, scale: number) => {
@@ -619,6 +717,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     drawUiSprite(renderer, F("GJ_table_bottom_001.png"), 0, r.y0 - 8);
     drawUiSprite(renderer, F("GJ_table_top_001.png"), 0, r.y0 + r.h + 14);
     label(font, savedMode ? "Saved Levels" : TITLES[req.type] ?? "Online Levels", 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
+    if (savedMode) drawSavedExtras(viewW, viewH);
     if (levels.length) {
       const first = page * 10 + 1;
       label(goldFont, `${first} to ${first + levels.length - 1} of ${total}`, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
@@ -628,6 +727,62 @@ export async function startOnlineLevels(renderer: Renderer) {
       else if (it.id === "next" && (page + 1) * 10 >= total) it.scale = 0;
       else if ((it.id === "prev" || it.id === "next") && it.scale === 0) it.scale = 1;
     }
+  };
+
+  /**
+   * The leaderboard, in the game's LeaderboardsLayer frame: the same list table
+   * as the level browser with one 40-unit row a player. APPROXIMATION: the
+   * row's own layout (GJScoreCell is not decoded) - place, name in the gold
+   * font, then stars, demons and the hardest level beaten with its face.
+   */
+  const drawScores = (viewW: number, viewH: number, scale: number) => {
+    const Y = (y: number) => y - viewH / 2;
+    drawCorners(viewW, viewH);
+    const r = listRect(viewH);
+    flat(0, Y(LIST.y), LIST.w, LIST.h, LIST_BG);
+    renderer.flush();
+    const gl = renderer.ctx, c = renderer.canvas;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.round(c.width / 2 + r.x0 * scale), Math.round(c.height / 2 + r.y0 * scale),
+      Math.round(r.w * scale), Math.round(r.h * scale));
+    const me = session()?.name;
+    const GOLD: Rgb = rgb(255, 210, 74), MINE: Rgb = rgb(110, 255, 110);
+    players.forEach((p, i) => {
+      const y0 = r.y0 + r.h + scroll - (i + 1) * SCORE_H;
+      if (y0 > r.y0 + r.h || y0 + SCORE_H < r.y0) return;
+      const x0 = r.x0, mid = y0 + SCORE_H / 2;
+      flat(x0 + LIST.w / 2, mid, LIST.w, SCORE_H, i % 2 === 0 ? CELL_ODD : CELL_EVEN);
+      label(font, `${i + 1}`, x0 + 22, mid + 0.5, 0.55, 0, i < 3 ? GOLD : [1, 1, 1], 1, 34);
+      if (p.name === me) label(font, p.name, x0 + 46, mid + 8.5, 0.5, -1, MINE, 1, 150);
+      else label(goldFont, p.name, x0 + 46, mid + 8.5, 0.7, -1, [1, 1, 1], 1, 150);
+      let x = x0 + 46;
+      const stat = (icon: string, n: number, lit: boolean) => {
+        const text = `${n}`;
+        label(font, text, x, mid - 9.5, 0.4, -1, lit ? [1, 1, 1] : rgb(225, 225, 225));
+        x += widthOf(font, text, 0.4) + 9;
+        drawUiSprite(renderer, F(icon), x, mid - 10, { scale: 0.5 });
+        x += 16;
+      };
+      stat("GJ_starsIcon_001.png", p.stars, boardSort === "stars");
+      stat("GJ_demonIcon_001.png", p.demons, boardSort === "demons");
+      // the hardest level beaten: its face and its name, on the right
+      const face = HARDEST_FACE[p.hardestRank];
+      if (face) drawUiSprite(renderer, F(FACE[face]), x0 + LIST.w - 22, mid + 1, { scale: 0.55 });
+      if (p.hardest) {
+        label(font, p.hardest, x0 + LIST.w - 42, mid + 6, 0.4, 1, [1, 1, 1], 1, 120);
+        if (p.hardestRank) label(font, p.hardestRank, x0 + LIST.w - 42, mid - 8, 0.3, 1, rgb(255, 200, 120), 1, 120);
+      }
+    });
+    renderer.flush();
+    gl.disable(gl.SCISSOR_TEST);
+    const side = F("GJ_table_side_001.png");
+    drawUiSprite(renderer, side, r.x0 - 7, Y(LIST.y), { scaleY: LIST.h / 64 });
+    drawUiSprite(renderer, side, r.x0 + r.w + 7, Y(LIST.y), { scaleY: LIST.h / 64, flipX: true });
+    drawUiSprite(renderer, F("GJ_table_bottom_001.png"), 0, r.y0 - 8);
+    drawUiSprite(renderer, F("GJ_table_top_001.png"), 0, r.y0 + r.h + 14);
+    label(font, SORTS.find((t) => t.id === boardSort)!.title, 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
+    if (players.length) label(goldFont, `${players.length} players`, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
+    if (!session()) label(goldFont, "Log in from Options to take part", 0, r.y0 - 31, 0.5);
   };
 
   const drawInfo = (viewW: number, viewH: number, l: OnlineLevel) => {
@@ -718,7 +873,8 @@ export async function startOnlineLevels(renderer: Renderer) {
         const keep = s.scroll ?? 0;
         void load().then(() => { scroll = Math.min(maxScroll(), keep); });
       }
-      view = s.view === "info" && level ? "info" : s.view === "search" || s.view === "creator" ? s.view : "browse";
+      view = s.view === "info" && level ? "info" : s.view === "search" || s.view === "creator" ? s.view
+        : s.view === "scores" ? "creator" : "browse";
     }
   } catch { /* unreadable state: start at the search screen */ }
   field.style.display = view === "search" ? "block" : "none";
@@ -743,6 +899,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (view === "creator") drawCreator(viewW, viewH);
     else if (view === "search") drawSearch(viewW, viewH, now);
     else if (view === "browse") drawBrowse(viewW, viewH, scale);
+    else if (view === "scores") drawScores(viewW, viewH, scale);
     else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
     for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
 
@@ -765,9 +922,12 @@ export async function startOnlineLevels(renderer: Renderer) {
         level: level ? { id: level.id, name: level.name } : null,
         levels: levels.map((l) => ({ id: l.id, name: l.name })),
         items: menu.items.map((i) => ({ id: i.id, x: i.x, y: i.y })),
+        boardSort, players: players.map((p) => p.name),
       };
     },
     search: (q: string, type = 0) => startSearch(type, q),
+    /** browser tooling: show these players on the leaderboard */
+    showBoard: (list: BoardPlayer[]) => { request++; busy = false; status = ""; players = sortBoard(list, boardSort); show("scores"); },
     get popup() { return popup; },
     open: (i: number) => { if (levels[i]) { level = levels[i]; show("info"); } },
   };

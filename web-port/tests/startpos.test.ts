@@ -75,3 +75,10 @@ test("the trigger timeline follows the speed portals on the way", async () => {
   const want = 100 * (SPEEDS[1] / SPEEDS[4]) / 2;
   assert.ok(Math.abs(groupState(b.triggers!.rt, 5).dx - want) < 1, `less far at 4x: ${groupState(b.triggers!.rt, 5).dx} vs ${want}`);
 });
+
+test("the switcher's list also holds disabled start positions; the level's own start never does", async () => {
+  const level = await lvl("1,31,2,600,3,105,kA21,1;1,31,2,1500,3,105,kA21,1;");
+  assert.deepEqual(startPositions(level).map((p) => p.x), []);
+  assert.deepEqual(startPositions(level, true).map((p) => p.x), [600, 1500]);
+  assert.equal(chosenStartPos(level), undefined);
+});

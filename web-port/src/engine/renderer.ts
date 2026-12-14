@@ -435,6 +435,12 @@ export class Renderer {
      * `rot` is ignored when it is given.
      */
     mat?: readonly [number, number, number, number],
+    /**
+     * Vertex modifiers for the texture's top-left and top-right corners (see
+     * `gd/vertexMods.ts`): each slides its corner down its own side by that
+     * share, texture coordinate with it, so the sprite is cut, not squashed.
+     */
+    vmod?: readonly [number, number],
   ) {
     if (this.quadCount >= MAX_QUADS) this.flush();
     // the blend mode rides on the vertices (see FRAG), so only a texture
@@ -489,6 +495,22 @@ export class Renderer {
     o += FLOATS_PER_VERTEX;
     d[o] = cx + -hw * cos - -hh * ysin; d[o + 1] = cy + -hw * sin + -hh * ycos;
     d[o + 2] = blu; d[o + 3] = blv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    if (vmod) {
+      // vertices are TL TR BR BL; a flip moved the texture's corners, and the
+      // cut belongs to the texture's (cocos flips the coordinates only, and
+      // the object's own mirror is in the corner positions already)
+      const base = this.quadCount * 4 * FLOATS_PER_VERTEX;
+      const tlAt = flipX ? (flipY ? 2 : 1) : (flipY ? 3 : 0);
+      const trAt = flipX ? (flipY ? 3 : 0) : (flipY ? 2 : 1);
+      for (let k = 0; k < 2; k++) {
+        const m = vmod[k];
+        if (m === 0) continue;
+        const at = base + (k === 0 ? tlAt : trAt) * FLOATS_PER_VERTEX;
+        // the corner below it on the same side: TL<->BL, TR<->BR
+        const to = base + (3 - (k === 0 ? tlAt : trAt)) * FLOATS_PER_VERTEX;
+        for (let j = 0; j < 4; j++) d[at + j] += (d[to + j] - d[at + j]) * m;
+      }
+    }
     this.quadCount++;
   }
 

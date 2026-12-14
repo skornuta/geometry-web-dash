@@ -191,9 +191,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * one `PlayLayer::addObject` keeps (`chosenStartPos`), as the game does;
    * `?x=` is the debugging start and overrides it. Q and E step through all of
    * them (and the real beginning) — a start-position switcher, which is a mod
-   * feature and not part of the game.
+   * feature and not part of the game. Disabled ones are in its list too:
+   * "startpos" copies of levels ship with every one disabled, so the level
+   * opens at its beginning and the switcher picks where to practise from.
    */
-  const startList = startPositions(scene.level);
+  const startList = startPositions(scene.level, true);
   let startPos: StartPos | undefined = params.has("x") ? undefined : chosenStartPos(scene.level);
   /** the level was opened on a StartPos: test mode, so nothing is saved */
   const testMode = !!startPos;
@@ -879,6 +881,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     retryLabel = true;
     practiceRespawn = true;
     deadFor = 0;
+    // the trail belongs to the attempt that just ended
+    hitboxTrail.length = 0;
+    frameBack.length = 0;
     completed = false;
     endSeq = null;
     portalY = null;
@@ -2586,8 +2591,25 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           angle = 0;
           flipY = player.gravityFlipped;
           break;
+        case "ufo": {
+          // `PlayerObject::updateShipRotation` (win 0x390c40) gives the UFO its
+          // own tilt: the path's angle times -0.4 (0x390dd0), so it leans
+          // *forward* as it rises, held to 0.1 rad on the falling side
+          // (0x390e41-0x390e57; the side swaps when gravity and direction
+          // disagree), and it closes 0.07 of the gap per 60 Hz frame
+          // (0x390e31, 0x390fd3) where the ship closes 0.15. It used to take
+          // the ship's full path angle.
+          const path = (Math.atan2(player.yVel, speed) * 180) / Math.PI;
+          const LIMIT = (0.1 * 180) / Math.PI;
+          let target = -0.4 * path;
+          if (player.gravityFlipped === !!player.reversed) target = Math.min(target, LIMIT);
+          else target = Math.max(target, -LIMIT);
+          if (!paused) ia.tilt += (target - ia.tilt) * (1 - Math.pow(1 - 0.07 / 4, frame * 240));
+          angle = ia.tilt;
+          flipY = player.gravityFlipped;
+          break;
+        }
         case "ship":
-        case "ufo":
         case "swing": {
           // The tilt is the *actual* direction of travel and needs no gravity
           // sign: `flipY` already mirrors the art for an upside-down ship, so

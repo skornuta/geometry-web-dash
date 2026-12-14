@@ -42,6 +42,7 @@ import {
   buildTriggers, groupState, orbitGroups, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
   resolveColor as channelColor, applyGroupPulses, soleColourIsDetail, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup, scalePoint, scaleSize } from "../gd/triggers.ts";
 import { gradientCorners } from "../gd/gradient.ts";
+import { HIDES_OWN_SPRITE, VERTEX_MODS, type VertexMod } from "../gd/vertexMods.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
   activeOnlyStart, freshActiveOnly, type ActiveOnlyState,
@@ -192,6 +193,8 @@ interface DrawItem {
    * built at, and anything the frame adds to it (groups, spin) turns them.
    */
   mat?: [number, number, number, number];
+  /** the sprite's vertex modifiers, top-left and top-right (`gd/vertexMods.ts`) */
+  vmod?: readonly [number, number];
   r: number; g: number; b: number; a: number;
   blend: BlendMode;
   flipX: boolean; flipY: boolean;
@@ -761,6 +764,11 @@ export class LevelScene {
   private particles: CustomParticle[] = [];
   /** the skewed axes of the object being emitted (`axesOf`), or null */
   private curAxes: { ax: number; ay: number } | null = null;
+  /** the vertex modifiers of the sprite being emitted, and the object's whole list (`gd/vertexMods.ts`) */
+  private curVmod: readonly [number, number] | undefined;
+  private curVmods: readonly VertexMod[] | undefined;
+  /** the frame of an object's own sprite when the game does not draw it (`HIDES_OWN_SPRITE`) */
+  private curHidden: string | undefined;
   private curSX = 1;
   private curSY = 1;
   private curSpin = 0;
@@ -864,7 +872,7 @@ export class LevelScene {
     const hc = hsv && col.ch !== -1 ? this.hsvShift(col, hsv.hsv, hsv.key) : col;
     this.items.push({
       tex: sheet.tex, texW: sheet.texW, texH: sheet.texH, frame,
-      x, y, w, h, rot: spriteRotCCW, mat,
+      x, y, w, h, rot: spriteRotCCW, mat, vmod: this.curVmod,
       r: hc.r, g: hc.g, b: hc.b, a: col.a, blend: col.blend,
       hsv: hsv?.hsv, hsvKey: hsv?.key,
       flipX, flipY,
@@ -982,8 +990,17 @@ export class LevelScene {
       const spriteRot = objRotCCW + (mirrored ? c.rot : -c.rot) * DEG;
       const col = this.resolveColor(props, c.color, primaryCh, secondaryCh, c, opacity);
       const [cdx, cdy] = nativeOffset?.get(c) ?? [c.dx, c.dy];
-      this.emit(c.sheet, c.frame, cdx, cdy, objX, objY, objRotCCW, scale, fx, fy,
+      // the cut of this child: the colour sprite and colour children are the
+      // detail-coloured ones, told apart by where the game adds them
+      const vm = this.curVmods?.find((e) => (c.color === "detail"
+        ? (e.kind === "colorChild" && e.dx === c.dx) || (e.kind === "color" && c.dx === 0 && c.dy === 0 && /_color_/.test(c.frame))
+        : e.kind === "child" && e.dx === c.dx));
+      this.curVmod = vm ? [vm.tl, vm.tr] : undefined;
+      // the object's colour sprite is not drawn either; the children under it are
+      const hidden = this.curHidden !== undefined && c.frame === this.curHidden && c.dx === 0 && c.dy === 0;
+      if (!hidden) this.emit(c.sheet, c.frame, cdx, cdy, objX, objY, objRotCCW, scale, fx, fy,
         spriteRot, objFlipX !== c.flipX, objFlipY !== c.flipY, col, c.scaleX, c.scaleY, groups);
+      this.curVmod = undefined;
       this.emitChildren(c.children, props, primaryCh, secondaryCh, objX, objY, objRotCCW,
         scale, fx, fy, objFlipX !== c.flipX, objFlipY !== c.flipY, groups, undefined, opacity);
     }
@@ -1301,12 +1318,17 @@ export class LevelScene {
     }
     const behind = kids.filter((c) => c.z < 0);
     const front = kids.filter((c) => c.z >= 0);
+    this.curVmods = VERTEX_MODS.get(o.id);
+    const selfMod = this.curVmods?.find((e) => e.kind === "self");
+    this.curHidden = HIDES_OWN_SPRITE.has(o.id) ? def.frame : undefined;
     this.emitChildren(behind, o.props, def.primaryCh, def.secondaryCh,
       o.x, o.y, objRotCCW, scale, fx, fy, flipX, flipY, groups, kidOffset, def.opacity);
-    if (!RAMP_STRIP_ONLY.has(o.id)) {
+    if (!RAMP_STRIP_ONLY.has(o.id) && this.curHidden === undefined) {
       this.curMain = true;
+      this.curVmod = selfMod ? [selfMod.tl, selfMod.tr] : undefined;
       this.emit(def.sheet, this.pits.get(i) ?? def.frame, mx, my, o.x, o.y, objRotCCW, scale, fx, fy,
         objRotCCW, flipX, flipY, col, 1, 1, groups);
+      this.curVmod = undefined;
       this.curMain = false;
     }
     this.emitChildren(front, o.props, def.primaryCh, def.secondaryCh,
@@ -1327,6 +1349,8 @@ export class LevelScene {
           scale, fx, -fy, objRotCCW, flipX, !flipY, col, 1, 1, groups);
       }
     }
+    this.curVmods = undefined;
+    this.curHidden = undefined;
     this.curSpin = 0;
     this.curAnim = null;
     this.curInvisibleHW = undefined;
@@ -2176,7 +2200,7 @@ export class LevelScene {
         mat = [c * mat[0] - sn * mat[1], sn * mat[0] + c * mat[1], c * mat[2] - sn * mat[3], sn * mat[2] + c * mat[3]];
       }
       r.draw(it.tex, it.texW, it.texH, frame, x, ey, ew, eh, irot,
-        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY, mat);
+        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY, mat, it.vmod);
     }
     }
     if (!ui) pi = this.drawParticlesUpTo(runs[run].z, pi);

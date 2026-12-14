@@ -85,7 +85,9 @@ const versionFile = (): Plugin => ({
 
 export default defineConfig({
   base: process.env.GD_BASE ?? "/",
-  server: { port: 3222 },
+  // no hot reload: a saved source file must not restart a level someone is
+  // in the middle of playing on the dev server; reload the page to pick it up
+  server: { port: 3222, hmr: false },
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   plugins: [gdRelay(), versionFile()],
 });

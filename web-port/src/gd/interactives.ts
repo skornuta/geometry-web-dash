@@ -309,6 +309,12 @@ export function activateOrb(
   else if (p.mode === "swing") p.yVel *= 0.6;
 
   if (id === 84) flipGravity(p, !p.gravityFlipped);
+  // **The red ring is a launch.** `ringJump` sets the launch flag (+0x952) for
+  // object type 35 alone (win 0x39986b-0x39987a), and `updateJump` skips the
+  // fliers' clamp while it is set (0x38ca9f), clearing it once the velocity is
+  // back inside the limits (0x38c53e-0x38c59e): a swing leaves a red ring at
+  // 9.257 raw, over its 8.0 cap, and keeps it until gravity has worn it down.
+  if (id === 1333) p.noClamp = true;
   return true;
 }
 
@@ -495,6 +501,26 @@ export function spiderTeleport(p: PlayerState, world: WorldView, rt?: TriggerRun
     if (band) landY = g > 0 ? p.cameraYCenter + band.above : p.cameraYCenter - band.below;
     else landY = g > 0 ? LEVEL_CEILING - half : half;
   }
+
+  // **A spike in the way is where the spider ends up.** `spiderTestJumpInternal`
+  // also asks for the damaging objects (`damagingObjectsInRect`, win 0x3948c4)
+  // in a strip 8 x the player's size wide down the middle of its box
+  // (0x39445a-0x394463, 0x39476c-0x39477b), nearest first, and when the
+  // nearest lies before the landing spot the spot becomes that object's own
+  // position (0x394f60-0x394fc7; with no block at all, 0x394e42-0x394e84) -
+  // the spider lands inside it and the step's collision kills it.
+  // APPROXIMATION: the hazard's box is its collider's bounds, and the routine's
+  // second pass for the blocks (its wider rectangle, 0x394924-0x394947) is not
+  // repeated - the block result above stands.
+  const strip = 4 * (p.mini ? MINI_SCALE : 1);
+  let hazardY: number | null = null, hazardDist = (landY - p.y) * g;
+  for (const c of world.near(probe, rt)) {
+    if (c.kind !== "hazard") continue;
+    if (c.x + c.hw <= p.x - strip || c.x - c.hw >= p.x + strip) continue;
+    const dist = (c.y - p.y) * g;
+    if (dist > 0.001 && dist < hazardDist) { hazardDist = dist; hazardY = c.y; }
+  }
+  if (hazardY !== null) landY = hazardY;
 
   p.y = landY;
   flipGravity(p, !p.gravityFlipped);

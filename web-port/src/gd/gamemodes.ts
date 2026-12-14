@@ -72,6 +72,13 @@ export interface PlayerState extends CubeState {
    * the native cube rests there for the rest of the 32-frame hold.
    */
   holdSpent?: boolean;
+  /**
+   * A spider's button is still down after a ring took its click: the game's
+   * `m_jumpBuffered` (+0x986) is cleared by every ordinary ring, but the held
+   * flag (+0x985) that alone gives the spider its jump (`updateJump`, win
+   * 0x38ba2e-0x38bbb0) survives a drop ring (see `fireTouchedOrb`).
+   */
+  spiderHold?: boolean;
   /** last step pushed this flier along the wrong side of a ramp (tile hand-off) */
   slopeBumpRide?: boolean;
   /** the stored `slopeVelocity` came from a bump ride (see sim.ts) */
@@ -266,10 +273,11 @@ export function setGamemode(p: PlayerState, mode: Gamemode, speed = 311.58) {
   // f5191, a swing pushed down a ceiling ramp becomes a cube at half speed).
   else if (entering && (p.mode === "ship" || p.mode === "ufo" || p.mode === "swing")) p.yVel /= 2;
   p.mode = mode;
-  // A gamemode portal ends a dash one step later: Dash f2196, a dashing ball
-  // crosses a cube portal and the real player still holds its height through
-  // f2197, falling only from f2198.
-  if (p.dash !== 0) p.dashEnding = true;
+  // A gamemode portal does not end a dash: `stopDashing` (win 0x396650) is the
+  // only writer of the dashing flag (+0x9e4) and no mode toggle calls it - its
+  // callers are the button release, the S block, a platformer wall, the dual
+  // and player-control triggers, death and reset. The dash carries on in the
+  // new mode until one of those.
   // `[0x7f8] = 1.5` — spent, not zero. See the note above.
   if (entering && mode === "robot") p.holdTime = ROBOT_HOLD_MAX;
   // Entering a UFO halves it too, not only a ship (Theory of Everything f5325:
@@ -390,7 +398,11 @@ export function stepPlayer(p: PlayerState, dt: number, speed: number, input: Ste
   // Letting go ends the dash on that same step, which then moves as the mode
   // does — gravity included (Fingerdash f4582: the real cube starts falling on
   // the release frame; stopping and returning left it hanging one step).
-  if (!input.holding) p.holdSpent = false;
+  if (!input.holding) { p.holdSpent = false; p.spiderHold = false; }
+  // a spent hold is the game's cleared button flag (+0x985): no mode reads the
+  // button as held again until it is pressed anew - a wave that had its dash
+  // stopped by an S block falls, it does not climb on the old hold
+  else if (p.holdSpent) input = { ...input, holding: false };
   if (p.dash !== 0 && !input.holding) stopDash(p);
   if (p.dash !== 0) {
     p.x = advanceX(p.x, speed * dt);
@@ -687,6 +699,7 @@ const SWING_FLIP_KEEP = 0.8;
  */
 function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput): boolean {
   let consumed = false;
+  const pre0 = gravitySign(p);
   if (input.holding && p.queuedHold) {
     const pre = p.yVel;
     flipGravity(p, !p.gravityFlipped);
@@ -694,6 +707,9 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
     p.queuedHold = false;
     consumed = true;
   }
+  // the launch flag settles before the mode's own branch, on the gravity the
+  // step began with (`updateJump`, win 0x38c53e-0x38c59e)
+  settleLaunch(p, pre0, p.mini ? 0.85 : 1);
   const g = gravitySign(p);
   const mult = p.mini ? SWING_GRAVITY_MULT_MINI : SWING_GRAVITY_MULT;
   p.x = advanceX(p.x, speed * dt);
@@ -702,8 +718,10 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   // on the velocity grid): Dash f4375, the real swing rises at exactly 432
   // and holds it. The ship's asymmetric 8.0/6.4 breaks the run at f3995; the
   // symmetric clamp keeps it frame-exact to f5190.
+  // A launch (red ring, ramp, force: +0x952) lifts the clamp until the
+  // velocity is back inside it (0x38ca9f).
   const lim = quantizeVelocity(8 * 54 / (p.mini ? 0.85 : 1));
-  p.yVel = Math.max(-lim, Math.min(lim, p.yVel));
+  if (!p.noClamp) p.yVel = Math.max(-lim, Math.min(lim, p.yVel));
   addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
   return consumed;

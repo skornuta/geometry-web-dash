@@ -19,6 +19,26 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14d",
+    date: "14 Dec 2026",
+    title: "Slopes, dashes, spider orbs and a real leaderboard",
+    items: [
+      "Slopes are drawn the way the game draws them: the fills meet their outlines and the stray boxes and crossing lines at slope peaks are gone (the Fingerdash wave part, and every level that uses those pieces).",
+      "A dash orb held into a gamemode portal keeps dashing in the new mode, and an S block ends the dash and your hold with it, so the wave no longer shoots up and dies after a dash.",
+      "A spider can no longer teleport straight through spikes: a spike between it and the surface it is jumping to stops it there, as in the game.",
+      "The spider can click an orb again right after using one: an orb you have already used no longer swallows your next click, and holding through a black orb keeps your hold.",
+      "Start positions work in normal mode on copies whose start positions are all switched off: Q and E step through every one in the level.",
+      "The leaderboard is now a proper game screen in the online menu, and can be ordered by stars, by demons or by the hardest level beaten.",
+      "Saved Levels rows are laid out like the game's: coins under the stars, your best percentage beside the name, and the orb count.",
+      "Move triggers locked to the player no longer also add their own offset on the locked axis, and spawn triggers no longer fire late after a long frame.",
+      "A wave sliding along a slope inside D blocks no longer dies where the slope meets the flat block after it (the dark funnel at 28% in Shiver).",
+      "A red orb launches a swing, ship or UFO at its full strength: the launch is no longer cut to the mode's top speed the moment it starts.",
+      "When a level lets go of a held camera, the view now swings back to the player the way the game's does instead of trailing far behind for a second or two (very visible in Dash after the rotating ball, the ship and near the end).",
+      "The UFO tilts the way the game's does: gently against its climb or fall, instead of leaning like a ship.",
+      "The practice-mode hitbox trail is cleared when you respawn.",
+    ],
+  },
+  {
     id: "2026-12-14c",
     date: "14 Dec 2026",
     title: "More animated decoration",

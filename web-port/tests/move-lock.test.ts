@@ -65,13 +65,15 @@ test("key 59 does the same for y", () => {
   assert.equal(groupState(rt, 5).dx, 0, "x is untouched without key 58");
 });
 
-test("a lock rides on top of the trigger's own offset", () => {
+test("a locked axis takes the lock alone, not the trigger's own offset", () => {
+  // `GroupCommandObject2::step` skips the eased share of an axis either lock
+  // holds (win 0x257aee; the flag is set in `createMoveCommand` 0x25c8c5)
   const level = moveLevel({ 51: "5", 28: "60", 29: "0", 10: "2", 58: "1" });
   const rt = createRuntime(level);
   const triggers = buildTriggers(level);
   updateTriggers(rt, triggers, 100, 0, 0);
-  updateTriggers(rt, triggers, 400, 1, 0);      // half the move, plus 300 of lock
-  assert.equal(groupState(rt, 5).dx, 30 + 300);
+  updateTriggers(rt, triggers, 400, 1, 0);      // 300 of lock; the 60 is not applied
+  assert.equal(groupState(rt, 5).dx, 300);
 });
 
 test("Geometrical Dominator's platform group really is locked to the player", async () => {

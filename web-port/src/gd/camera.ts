@@ -391,6 +391,19 @@ export function smoothBezier(p0: number, v: number, dur: number, t: number, p: n
 }
 
 /**
+ * A smooth-velocity exit's offset from the follow camera (`updateCamera`, win
+ * 0x23de1e-0x23dfc7): a cubic Bezier from the offset at the exit `g0` (+0x270)
+ * through P1 = g0 + v * dur / 3 (0x23de3c-0x23de60; v is the view's own
+ * velocity, +0x200) and P2 = P1 * modifier (0x23de8c-0x23deb2, about the zero
+ * point) to zero, at the eased progress `p` (+0x210).
+ */
+export function releaseOffset(g0: number, v: number, dur: number, p: number, mod: number): number {
+  if (p >= 1) return 0;
+  const p1 = g0 + (v * dur) / 3, p2 = p1 * mod, u = 1 - p;
+  return u * u * u * g0 + 3 * p * u * u * p1 + 3 * p * p * u * p2;
+}
+
+/**
  * One frame of a Camera Static's view, written to `out`. Returns false once
  * every axis is released and eased home, so the caller can drop the static.
  *
@@ -436,12 +449,19 @@ export function stepViewStatic(
     out.x = vs.fromX + offX;
   } else if (smooth && holdX && !relX) {
     out.x = smoothBezier(vs.fromX, vs.vx ?? 0, vs.dur, tgX + offX, k, vs.velMod ?? 0);
-  } else if (smooth && relX) {
-    // the exit's release (`updateCamera` 0x109a54): the same Bezier, to the follow camera
-    out.x = smoothBezier(vs.fromX, vs.vx ?? 0, vs.dur, camX, k, vs.velMod ?? 0);
-  } else if (holdX || relX) {
+  } else if (relX) {
+    // The exit's release works on the view's **offset from the follow
+    // camera**, which is added back to the follow each call (`updateCamera`,
+    // win 0x23db21-0x23e02a): the offset at the exit (+0x1f0) either tweens to
+    // zero under the exit's easing, or with smooth velocity is the Bezier
+    // below evaluated from it (+0x270). Dash x 8535: the real view leaves at
+    // its own 194 a second, passes the follow by 27 and settles on it, where
+    // a blend from the fixed start point fell 313 behind the player's run.
+    vs.gx ??= (chase ? vs.fromX + offX : vs.fromX) - camX;
+    out.x = camX + (smooth ? releaseOffset(vs.gx, vs.vx ?? 0, vs.dur, k, vs.velMod ?? 0) : vs.gx * (1 - k));
+  } else if (holdX) {
     const from = chase ? vs.fromX + offX : vs.fromX;
-    const target = relX ? camX : tgX + (chase ? 0 : offX);
+    const target = tgX + (chase ? 0 : offX);
     if (trackTarget) { vs.gx ??= from - target; out.x = easeOffset(vs.gx, target, k); }
     else out.x = from + (target - from) * k;
   }
@@ -452,6 +472,12 @@ export function stepViewStatic(
   } else if (smooth && holdY && !relY) {
     out.y = smoothBezier(vs.fromY, vs.vy ?? 0, vs.dur, tgY + offY, k, vs.velMod ?? 0);
   } else if (smooth && relY) {
+    // APPROXIMATION: the game runs the same offset release on y, but against
+    // its own follow target, which is eased from the camera's last position;
+    // `camY` here is the deadzone target itself, which jumps with the player.
+    // Blending from the fixed start reproduces the real Dash run (bottom
+    // error mean 1.5 over 549 samples); the offset form against `camY`
+    // measured 132 off at x 1610 and 93 at x 9143.
     out.y = smoothBezier(vs.fromY, vs.vy ?? 0, vs.dur, camY, k, vs.velMod ?? 0);
   } else if (holdY || relY) {
     const from = chase ? vs.fromY + offY : vs.fromY;

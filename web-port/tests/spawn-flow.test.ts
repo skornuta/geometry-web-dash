@@ -81,3 +81,29 @@ test("a chained delay counts from when the spawn before it was due, not from the
   // due at t0 + 0.010: the first step whose clock reaches it is t0 + 3/240 (0.0125)
   assert.equal(seen.indexOf(1), 3, `steps: ${seen}`);
 });
+
+test("a delayed spawn loop that passes through another trigger keeps running", () => {
+  // The overshoot a late spawn hands on reaches a spawn trigger only when the
+  // spawn hits it directly (`spawnObject` 0x21b0e5 stores it for id 1268 alone);
+  // an Instant Collision trigger spawns with none (`xorps xmm3` at 0x4a7d24).
+  // group 1: instant collision -> group 2, and a counter. group 2: spawn group 1 after 0.0001 s.
+  const seen: number[] = [];
+  play(
+    "1,1268,2,10,3,0,51,1,63,0.0001;" +
+    "1,3609,2,0,3,0,57,1,62,1,87,1,80,1,95,2,51,2,71,2;" + count(1, 1, ",87,1") +
+    "1,1268,2,0,3,0,57,2,62,1,87,1,51,1,63,0.0001;",
+    6, (rt) => seen.push(itemCount(rt, 1)), "kA40,1,kS38,|");
+  assert.deepEqual(seen, [0, 1, 2, 3, 4, 5], "once a step, every step");
+});
+
+test("a spawn that runs at once hands on what is left of the overshoot, not all of it", () => {
+  // 0.005 s, then 0.002 s (already past when the first comes due), then 0.003 s:
+  // due 0.010 s after the first step. `triggerObject` 0x4b92b2-0x4b92d7 passes
+  // overshoot − delay on. Handing the whole overshoot on would land it a step early.
+  const seen: number[] = [];
+  play(
+    "1,1268,2,10,3,0,51,1,63,0.005;1,1268,2,0,3,0,57,1,62,1,51,2,63,0.002;" +
+    "1,1268,2,0,3,0,57,2,62,1,51,3,63,0.003;" + count(3, 1),
+    6, (rt) => seen.push(itemCount(rt, 1)));
+  assert.equal(seen.indexOf(1), 3, `steps: ${seen}`);
+});

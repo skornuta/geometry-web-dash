@@ -499,13 +499,15 @@ export function startSettings(level: Level) {
 export interface StartPos { x: number; y: number; index: number; settings: Settings }
 
 /** every enabled StartPos, left to right — the list a start-position switcher steps through */
-export function startPositions(level: Level): StartPos[] {
+export function startPositions(level: Level, withDisabled = false): StartPos[] {
   const out: StartPos[] = [];
   level.objects.forEach((o, index) => {
     if (o.id !== 31) return;
     const settings = readSettings((k) => parseInt(o.settings?.get(k) ?? "0", 10) || 0);
-    // a disabled one is never taken (`PlayLayer::addObject`, win 0x3ae46b-0x3ae479)
-    if (!settings.disabled) out.push({ x: o.x, y: o.y, index, settings });
+    // a disabled one is never taken (`PlayLayer::addObject`, win 0x3ae46b-0x3ae479);
+    // `withDisabled` is for the start-position switcher, a mod feature, which
+    // steps through every one the level carries
+    if (withDisabled || !settings.disabled) out.push({ x: o.x, y: o.y, index, settings });
   });
   return out.sort((a, b) => a.x - b.x || a.index - b.index);
 }
@@ -1217,6 +1219,12 @@ function fireTouchedOrb(
   } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
   linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
+  // The button itself (+0x985) is another flag. A jump ring clears it for a
+  // ball, a swing or a spider (`ringJump`, win 0x3995be-0x399601), but the
+  // drop ring (type 32, the black orb) takes its own branch at 0x3991f8,
+  // which clears it for the ball and the swing only (0x399989-0x39999b): a
+  // spider still holding teleports when it lands.
+  if (player.mode === "spider" && it.id === 1330) player.spiderHold = true;
   root.jumps++;
   // the scene's activation wave — pushed here rather than diffed out of
   // `usedOrbs`, which a key-99 orb never enters
@@ -1568,13 +1576,15 @@ function stepCore(
   // never take the pink orb at (13275, 195) into the dash orb at (13359, 221).
   // Extending the same "rings take the press" rule to the spider takes L21 from
   // 58.7% to 100% and changes no other level's sweep result.
-  if (holding && player.queuedHold && spiderCanTeleport(s)) {
+  if (!holding || player.mode !== "spider") player.spiderHold = false;
+  if (holding && (player.queuedHold || player.spiderHold) && spiderCanTeleport(s)) {
     const fromY = player.y;
     spiderTeleport(player, world, s.triggers?.rt);
     pushSpiderDash(root, s === root ? 0 : 1, player, player.x, fromY);
     if (s.triggers) gameEvent(s.triggers.rt, 18, 0, s === root ? 1 : 2);
     s.teleportedStep = true;
     player.queuedHold = false;
+    player.spiderHold = false;
     consumed = true;
   }
 
@@ -1830,11 +1840,16 @@ function stepCore(
       case "F": player.flipOnHitT = 2; break;
       case "J": player.noAutoJump = 2; break;
       case "S":
-        // the S block takes the press with the dash: a button held through it
-        // does not re-jump on landing until it is let go (Dash f2253, USER-12)
-        player.holdSpent = true;
-        player.queuedHold = false;
-        if (player.dash !== 0) { stopDash(player); note(s, "dash stopped"); }
+        // `collisionCheckObjects`, win 0x215a87-0x215a99: only a dashing
+        // player (+0x9e4) is touched - `stopDashing`, then the held-button
+        // flag (+0x985) is cleared, so the button held through it does
+        // nothing more until it is pressed again (Dash f2253, USER-12)
+        if (player.dash !== 0) {
+          stopDash(player);
+          player.holdSpent = true;
+          player.queuedHold = false;
+          note(s, "dash stopped");
+        }
         break;
     }
   }
@@ -2020,17 +2035,23 @@ function stepCore(
     let { result, landY } = resolveSolid(
       player.x, player.y, player.yVel, c, g, wave ? 2 * sizeScale : inset, sizeScale * (player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1),
       bump || hitHead || flipOnHit || wave, world.isDynamic(c.index));
-    // A sliding wave measures against where it was **last step** too: the
-    // landing test is run on the edge both now and one step back (the edge
-    // less this step's Δy, `collidedWithObjectInternal` win 0x391ef4 /
-    // 0x391f44, compared at 0x3923df-0x3923e6). A fast mini wave moves 4.8 a
-    // step against a 6-unit box, so it can enter a D-blocked floor deeper
-    // than the current-position window; it came from above, so it lands.
+    // **A sliding wave's edge has 6 units of give**, now or one step back.
+    // `collidedWithObjectInternal` measures the edge that meets the block
+    // pushed 6 into it for a ship, UFO, wave or swing (10 for the others; win
+    // 0x391bc1, 0x391c48), and the same edge less this step's dy (0x391ef4 /
+    // 0x391f44); either one clearing the face is a landing or a head hit
+    // (0x3923df-0x3923e6, 0x392a35-0x392a45), and the snap that follows moves
+    // the player out before anything can kill it. A fast mini wave moves 4.8
+    // a step against a 6-unit box (Dash); and a wave handed from a ceiling
+    // ramp to the flat block after it arrives 3.9 into that block, because
+    // the block's face is hidden under the ramp for the step before.
     if (wave && result === "death") {
-      const wh = 5 * sizeScale;
+      const wh = 5 * sizeScale, GIVE = 6;
       const floor = g > 0 ? c.y + c.hh : c.y - c.hh, ceil = g > 0 ? c.y - c.hh : c.y + c.hh;
-      if (player.yVel * g <= 0 && (preY - g * wh - floor) * g >= -1e-6) { result = "land"; landY = floor + g * wh; }
-      else if (player.yVel * g > 0 && (ceil - (preY + g * wh)) * g >= -1e-6) { result = "bump"; landY = ceil - g * wh; }
+      const lands = (y: number) => (y - g * wh + g * GIVE - floor) * g >= -1e-6;
+      const bumps = (y: number) => (ceil - (y + g * wh - g * GIVE)) * g >= -1e-6;
+      if (player.yVel * g <= 0 && (lands(player.y) || lands(preY))) { result = "land"; landY = floor + g * wh; }
+      else if (player.yVel * g > 0 && (bumps(player.y) || bumps(preY))) { result = "bump"; landY = ceil - g * wh; }
     }
     // a slope the player may be riding onto hides the block face tucked
     // under it (`collidedWithObjectInternal`'s potential-slope scan): ToE 2
@@ -2432,6 +2453,11 @@ function stepCore(
         }
         break;
       case "orb":
+        // A ring this player has already activated is skipped before the
+        // overlap test (`collisionCheckObjects`, vtable +0x560 at win
+        // 0x214a83-0x214a94): it is not touched, not powered, and does not
+        // take the next press from the spider's teleport or the cube's jump.
+        if (s.usedOrbs.has(it.index)) break;
         anyOrb = true;
         // `playerTouchedRing` (win 0x217e40) powers the ring on every step it
         // is touched; `RingObject::powerOnObject` (0x4a1d10) answers the first
