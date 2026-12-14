@@ -224,6 +224,15 @@ export interface AnimTiming {
   /** seconds added to the level clock before the frame is picked */
   offset: number;
   reversed: boolean;
+  /**
+   * Single Frame (key 462, `m_singleFrame` +0x59c) when positive
+   * (`updateSyncedAnimation` win 0x1a7ec9-0x1a7f15): with Animation Offset
+   * (key 592, +0x5a0) it is added to the running frame index (`shift`);
+   * otherwise, unless the object animates on trigger (key 123), the index is
+   * held at it minus one (`hold`).
+   */
+  hold?: number;
+  shift?: number;
 }
 
 export function animationFor(o: LevelObject, index: number): AnimTiming | null {
@@ -237,16 +246,22 @@ export function animationFor(o: LevelObject, index: number): AnimTiming | null {
     : (def.randomRate ? 0.8 + hash01(index, 3) * def.randomRate : 1);
   const frameTime = def.frameTime / divisor;
   if (!(frameTime > 0)) return null;
-  return {
+  const out: AnimTiming = {
     frames: def.frames,
     frameTime,
     offset: def.randomStart ? hash01(index, 4) * 0.5 : 0,
     reversed: useSpeed && speed < 0,
   };
+  const single = propInt(o.props, 462, 0);
+  if (single > 0) {
+    if (propInt(o.props, 592, 0) !== 0) out.shift = single;
+    else if (propInt(o.props, P.ANIMATE_ON_TRIGGER, 0) === 0) out.hold = single - 1;
+  }
+  return out;
 }
 
 /** 1-based frame index at time `t`, exactly `updateSyncedAnimation` +232..316 */
 export function frameIndexAt(a: AnimTiming, t: number): number {
-  const n = Math.floor(Math.max(a.offset + t, 0) / a.frameTime) % a.frames;
+  const n = (a.hold ?? Math.floor(Math.max(a.offset + t, 0) / a.frameTime) + (a.shift ?? 0)) % a.frames;
   return a.reversed ? a.frames - n : n + 1;
 }

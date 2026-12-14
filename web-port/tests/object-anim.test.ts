@@ -130,3 +130,28 @@ test("the animate trigger records when its target group was started", async () =
   updateTriggers(rt, list, 400, 0.1);
   assert.equal(rt.animated.get(44), rt.time);
 });
+
+test("Single Frame (key 462) holds an animated object on that frame", async () => {
+  // updateSyncedAnimation 0x1a7ec9-0x1a7ee4: a positive m_singleFrame replaces
+  // the running frame index with itself minus one
+  const o = await objectOf({ 1: 3002, 2: 100, 3: 100, 462: 4 });
+  const a = animationFor(o, 0)!;
+  for (const t of [0, 0.07, 0.31, 2.5]) assert.equal(frameIndexAt(a, t), 4);
+  // past the last frame it wraps like any index
+  const b = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 462: 13 }), 0)!;
+  assert.equal(frameIndexAt(b, 1), 3);
+});
+
+test("with Animation Offset (key 592) the single frame shifts the running animation instead", async () => {
+  // 0x1a7ed3-0x1a7f15: m_animationOffset adds the value to the running index
+  const plain = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100 }), 0)!;
+  const off = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 462: 3, 592: 1 }), 0)!;
+  for (const t of [0, 0.07, 0.31, 2.5]) assert.equal(frameIndexAt(off, t), (frameIndexAt(plain, t) - 1 + 3) % 10 + 1);
+});
+
+test("an object animated on trigger ignores a plain single frame", async () => {
+  // 0x1a7edc: with m_animateOnTrigger (key 123) the index is left running
+  const plain = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 123: 1 }), 0)!;
+  const held = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 123: 1, 462: 4 }), 0)!;
+  for (const t of [0, 0.07, 0.31]) assert.equal(frameIndexAt(held, t), frameIndexAt(plain, t));
+});

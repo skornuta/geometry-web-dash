@@ -27,6 +27,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
       "Paths timed evenly or by distance, and paths with reference-only points, now move at the game's pace, with one easing over the whole stretch.",
       "Closed loops come back to their starting point, and only the curved part of a path is curved.",
       "A keyframe can now set off its own group of triggers when the object reaches it.",
+      "Animated decorations set to show a single frame now hold that frame, and ones given an animation offset start that many frames ahead.",
     ],
   },
   {
