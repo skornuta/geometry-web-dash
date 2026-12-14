@@ -268,3 +268,25 @@ export function frameIndexAt(a: AnimTiming, t: number): number {
   const n = (a.hold ?? Math.floor(Math.max(a.offset + t, 0) / a.frameTime) + (a.shift ?? 0)) % a.frames;
   return a.reversed ? a.frames - n : n + 1;
 }
+
+/** what an Animate-Only-When-Active object remembers: the latest fire it looked at, the one it took, when it was last on screen */
+export interface ActiveOnlyState { seen: number; at: number; drawn: number }
+export const freshActiveOnly = (): ActiveOnlyState => ({ seen: -1, at: -1, drawn: -Infinity });
+
+/**
+ * `EnhancedGameObject::animationTriggered` (win 0x1a4b70): an object with
+ * Animate Only When Active (`m_animateOnlyWhenActive`, +0x5b0, key 214) takes
+ * an Animate trigger only while it is active (+0x305, on screen); a fire that
+ * finds it inactive is dropped, not kept for later.
+ *
+ * Call once per frame the object is on screen, with the latest fire on its
+ * groups (-1 for none) and the clock; returns the fire it runs from, or -1.
+ *
+ * APPROXIMATION: "active when it fired" is "drawn within 0.1 s before it".
+ */
+export function activeOnlyStart(st: ActiveOnlyState, fired: number, t: number): number {
+  if (fired < st.seen) { st.seen = fired; st.at = fired; } // the clock went back (restart, checkpoint)
+  else if (fired > st.seen) { if (fired - st.drawn <= 0.1) st.at = fired; st.seen = fired; }
+  st.drawn = t;
+  return st.at;
+}

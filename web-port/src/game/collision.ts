@@ -26,6 +26,8 @@ export interface Collider {
    * the renderer so a block that has been smashed also stops being drawn.
    */
   index: number;
+  /** `m_objectMaterial` (+0x3fe, key 446): passed with the landing events of a player that lands on it */
+  material?: number;
   /**
    * `GameObjectType::Breakable` (21). Solid in every respect — it is bucketed
    * with the solids and you land and snap on it normally — except that **where
@@ -433,6 +435,8 @@ export class CollisionWorld {
         };
         if (ox || oy) { c.ox = ox; c.oy = oy; }
         if (!propBool(o.props, 511)) c.sec = objectSection(o.x);
+        const material = propInt(o.props, 446, 0);
+        if (material) c.material = material;
         if (def.type === 21) c.breakable = true;
         if (def.kind === "slope") c.slope = slopeCorner(o.props);
         if (groups.some((g) => this.movable.has(g))) {

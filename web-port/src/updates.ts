@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14b",
+    date: "14 Dec 2026",
+    title: "Materials, pickup particles and on-screen animations",
+    items: [
+      "Levels that react differently depending on what you land on (block materials) now tell the surfaces apart.",
+      "Collectible items that have their own particle effect now burst with it instead of the standard puff.",
+      "Animated objects and particles set to animate only while on screen now ignore triggers that fire while they are out of view.",
+    ],
+  },
+  {
     id: "2026-12-14a",
     date: "14 Dec 2026",
     title: "Sound effect pitch",

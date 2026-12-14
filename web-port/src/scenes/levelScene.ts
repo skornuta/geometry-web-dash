@@ -44,6 +44,7 @@ import {
 import { gradientCorners } from "../gd/gradient.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
+  activeOnlyStart, freshActiveOnly, type ActiveOnlyState,
 } from "../gd/objectAnim.ts";
 import { coinPickupPose, type CoinPickup } from "../gd/coinPickup.ts";
 import { ASSET } from "../assetBase.ts";
@@ -276,6 +277,8 @@ interface DrawItem {
    * that instant. 15 objects in Deadlocked, none anywhere else.
    */
   animWait?: boolean;
+  /** key 214 with it: Animate triggers only count while the object is on screen (`activeOnlyStart`) */
+  animActive?: ActiveOnlyState;
   /**
    * One of the four invisible objects (144, 145, 205, 459). Their opacity and
    * colour are recomputed every frame from where they are on screen — see
@@ -763,6 +766,7 @@ export class LevelScene {
   private curSpin = 0;
   private curAnim: AnimTiming | null = null;
   private curAnimWait = false;
+  private curAnimActive = false;
   private curInvisibleHW: number | undefined;
   /** `sheet|base|frames` -> the resolved frame list, shared by every instance */
   private animLists = new Map<string, SpriteFrame[] | null>();
@@ -871,6 +875,7 @@ export class LevelScene {
       invisibleHW: this.curInvisibleHW,
       animFrames, animT: animFrames ? this.curAnim! : undefined,
       animWait: animFrames && this.curAnimWait ? true : undefined,
+      animActive: animFrames && this.curAnimWait && this.curAnimActive ? freshActiveOnly() : undefined,
       animBaseX: animFrames ? bx : undefined,
       animBaseY: animFrames ? by : undefined,
       animKX: animFrames ? kx : undefined,
@@ -1230,6 +1235,7 @@ export class LevelScene {
     this.curSpin = rotationFor(o, i);
     this.curAnim = animationFor(o, i);
     this.curAnimWait = propBool(o.props, P.ANIMATE_ON_TRIGGER);
+    this.curAnimActive = propBool(o.props, 214);
     this.curInvisibleHW = this.invisibleHalfWidth(o);
     // a skewed object is laid out unrotated and `emit` maps it through its axes
     this.curAxes = axesOf(o.props);
@@ -1431,6 +1437,7 @@ export class LevelScene {
         grouped: made.grouped, groups: parseGroups(o),
         quick: propBool(o.props, KEY_QUICK_START),
         animate: propBool(o.props, KEY_ANIMATE_ON_TRIGGER),
+        activeOnly: propBool(o.props, 214),
         seen: -Infinity, pending: false,
         useColor: propBool(o.props, KEY_USE_OBJECT_COLOR),
         uniform: propBool(o.props, KEY_UNIFORM_OBJECT_COLOR),
@@ -1616,7 +1623,7 @@ export class LevelScene {
       if (p.animate && rt) {
         let last = -Infinity;
         for (const g of p.groups) { const t = rt.animated.get(g); if (t !== undefined && t > last) last = t; }
-        if (last > p.seen) { p.seen = last; p.pending = true; }
+        if (last > p.seen) { p.seen = last; if (!p.activeOnly || p.e) p.pending = true; }
       }
       let dx = 0, dy = 0;
       if (rt) for (const g of p.groups) { const gs = groupState(rt, g); dx += gs.dx; dy += gs.dy; }
@@ -1937,6 +1944,7 @@ export class LevelScene {
           // (m1 0x201aa4) clears its trigger flag, sets +0x306 and hides it,
           // and only the Animate trigger shows it again (Dash x 15555's flash
           // drew a white dot the 2.2 playthrough does not have)
+          if (it.animActive) started = activeOnlyStart(it.animActive, started, t);
           if (started < 0) continue;
           at = t - started - it.animT!.offset;
         }
@@ -2437,6 +2445,8 @@ interface CustomParticle {
   quick: boolean;
   /** key 123: an Animate trigger restarts the system */
   animate: boolean;
+  /** key 214: an Animate trigger that fires while the system is off screen is dropped (win 0x1a4b82) */
+  activeOnly?: boolean;
   /** a copy a Spawn Particle trigger (3608) made: fixed in place, dropped when spent */
   oneShot?: { x: number; y: number };
   /** the latest Animate fire on its groups already taken, and one not yet run */

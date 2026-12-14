@@ -187,7 +187,7 @@ export interface SimState {
    * `m_lastGroundObject` (+0x600) as `postCollision`'s stick check uses it:
    * the solid the player last landed on, and whether it was a moving one.
    */
-  stick?: { index: number; moving: boolean };
+  stick?: { index: number; moving: boolean; material?: number };
   /** above this the player dies (`killHeightFor`) */
   killHeight: number;
   /** 2.2 force blocks (2069), world boxes — see `applyForceBlocks` */
@@ -242,6 +242,8 @@ export interface SimEffect {
   id: number;
   /** index into `CollisionWorld.interactives` */
   index: number;
+  /** a collected item that spawned its own particle group (key 440): no default puff */
+  ownParticle?: boolean;
   /** Resolved world coordinates at the event, including moving groups. */
   x: number;
   y: number;
@@ -1377,8 +1379,12 @@ function spendPad(s: SimState, it: Interactive) {
  * (66), 300 high (67), 450 very high (68). The take-off height is taken when
  * the player leaves the ground (`updateJump`, win 0x38c175).
  *
- * APPROXIMATION: the speed is the one the step began with, and the landing
- * surface's material is not passed.
+ * Both go out under the material (`m_objectMaterial`, key 446) of the object
+ * landed on (0x39bf68: 0 for the ground), which an Event trigger's key 447
+ * asks for.
+ *
+ * APPROXIMATION: the speed is the one the step began with, and a landing on a
+ * slope passes no material.
  */
 function stepOne(
   s: SimState, world: CollisionWorld, dt: number, holding: boolean,
@@ -1419,12 +1425,13 @@ function stepOne(
   }
   if (!was && player.onGround) {
     const ev = speed > 14 ? 5 : speed > 8 ? 4 : speed > 4 ? 3 : speed > 1 ? 2 : 0;
-    if (ev) gameEvent(rt, ev, 0, who);
+    const material = s.stick?.material ?? 0;
+    if (ev) gameEvent(rt, ev, material, who);
     const from = fallStart.get(player);
     if (from !== undefined) {
       const d = Math.abs(from - player.y);
       const fall = d > 450 ? 68 : d > 300 ? 67 : d > 150 ? 66 : d > 7.5 ? 65 : 0;
-      if (fall) gameEvent(rt, fall, 0, who);
+      if (fall) gameEvent(rt, fall, material, who);
     }
   }
 }
@@ -2191,7 +2198,7 @@ function stepCore(
       for (const c of near) if (world.isDynamic(c.index) && c.index !== s.stick.index && stickTo(c)) break;
     }
   }
-  s.stick = landedOn ? { index: landedOn.index, moving: world.isDynamic(landedOn.index) } : undefined;
+  s.stick = landedOn ? { index: landedOn.index, moving: world.isDynamic(landedOn.index), ...(landedOn.material ? { material: landedOn.material } : {}) } : undefined;
 
   // **A player who walks off the platform this step is not carried by it**:
   // Dash f543, the real cube leaving a platform that is still easing to a stop
@@ -2478,9 +2485,16 @@ function stepCore(
           s.destroyed.add(it.obj);
           // "pickup item" (the collectible's entry of the table at win 0x232560)
           if (s.triggers) gameEvent(s.triggers.rt, 63);
+          // `destroyObject` (win 0x216106): with a particle id (key 440,
+          // +0x6ac) the item spawns that group's particle objects where it
+          // is, as a Spawn Particle trigger would, in place of its own puff
+          const particle = propInt(it.props, 440, 0), at = toWorld(player, it.x, it.y);
           root.effects.push({ kind: "collect", player: s === root ? 0 : 1,
-            obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
-          if (!skipTriggers && s.triggers) collectPickup(s.triggers.rt, it.props);
+            obj: it.obj, id: it.id, index: it.index, ...at, ...(particle > 0 ? { ownParticle: true } : {}) });
+          if (!skipTriggers && s.triggers) {
+            if (particle > 0) s.triggers.rt.particleSpawns.push({ group: particle, posGroup: 0, x: at.x, y: at.y, dx: 0, dy: 0, rot: 0, scale: 1, matchRot: false });
+            collectPickup(s.triggers.rt, it.props);
+          }
           note(s, `collect ${it.id}`);
         }
         break;

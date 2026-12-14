@@ -1067,7 +1067,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         effectEvents[e.kind]++;
         const coinSfx = gameplaySfx("coin");
         if (coinSfx) void audio.playSfx(coinSfx);
-        if (fxLib) oneShots.add(oneShot(fxLib, "coinPickupEffect", e.x, e.y));
+        if (fxLib && !e.ownParticle) oneShots.add(oneShot(fxLib, "coinPickupEffect", e.x, e.y));
         if (e.kind === "collect") { itemPickups.set(e.obj, 0); scene.pickupFx?.set(e.obj, { dy: 0, scale: 1, alpha: 1 }); }
         if (e.kind === "coin") {
           const object = scene.level.objects[e.obj];

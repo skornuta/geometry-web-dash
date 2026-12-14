@@ -173,3 +173,23 @@ test("Randomize Start (key 106) gives a synced animation its own start offset", 
   assert.ok(a.offset >= 0 && a.offset < 1 && b.offset >= 0 && b.offset < 1);
   assert.notEqual(a.offset, b.offset);
 });
+
+test("Animate Only When Active: a trigger that fires while the object is off screen is dropped", async () => {
+  // `EnhancedGameObject::animationTriggered` (win 0x1a4b70)
+  const { activeOnlyStart, freshActiveOnly } = await import("../src/gd/objectAnim.ts");
+  // on screen every frame, a trigger fires at 1.0: taken
+  let st = freshActiveOnly();
+  assert.equal(activeOnlyStart(st, -1, 0.98), -1, "nothing fired yet");
+  assert.equal(activeOnlyStart(st, 1.0, 1.0), 1.0);
+  assert.equal(activeOnlyStart(st, 1.0, 1.02), 1.0, "and it keeps running from there");
+  // first seen at 3.0, the trigger fired at 1.0 while it was off screen: dropped for good
+  st = freshActiveOnly();
+  assert.equal(activeOnlyStart(st, 1.0, 3.0), -1);
+  assert.equal(activeOnlyStart(st, 1.0, 3.02), -1);
+  // a second trigger while it is on screen is taken
+  assert.equal(activeOnlyStart(st, 3.03, 3.04), 3.03);
+  // it leaves, a third fires, it comes back: still running from the second
+  assert.equal(activeOnlyStart(st, 5.0, 6.0), 3.03);
+  // the attempt restarts and the fires are gone: back to waiting
+  assert.equal(activeOnlyStart(st, -1, 0.01), -1);
+});
