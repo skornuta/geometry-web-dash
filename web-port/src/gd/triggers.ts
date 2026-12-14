@@ -177,11 +177,28 @@ export interface KeyframeAnim {
   target: number;
   /** pose per keyframe: position, accumulated rotation (degrees CW) and scale */
   x: number[]; y: number[]; rot: number[]; sx: number[]; sy: number[];
+  /** `D[i]`: seconds from keyframe `i` to the next, after the time mode has shared them out */
+  D: number[];
   /** `T[i]`: when keyframe `i` is reached (seconds, before the time modifier) */
   T: number[];
   ease: number[]; rate: number[];
-  /** second derivatives of the natural cubic splines x(T), y(T); null = straight segments */
-  mx: number[] | null; my: number[] | null;
+  /**
+   * `run[i]` > 0: keyframe `i` is eased and is followed by reference-only
+   * keyframes; its easing is spread over the whole stretch to the next real
+   * keyframe, this many seconds (`createKeyframeCommand`, win 0x25d6ae-0x25d6b9).
+   */
+  run: number[];
+  /** the segment from keyframe `i` eases by itself: eased, not reference-only, not heading a run */
+  own: boolean[];
+  /** the curved stretches: keyframes `from`..`to` on natural cubic splines of x and y over their own time */
+  splines: { from: number; to: number; T: number[]; mx: number[]; my: number[] }[];
+  /**
+   * `spawn[i]`: the group keyframe `i` spawns as the target arrives at it —
+   * its key 71, after its key 557 seconds; with Prox (377) already at 95 % of
+   * the way there (`createKeyframeCommand` win 0x25d3d3-0x25d3ee,
+   * `prepareMoveActions` 0x25ff13-0x25ff65). Absent when no keyframe spawns.
+   */
+  spawn?: ({ group: number; delay: number; prox: boolean } | undefined)[];
 }
 
 /**
@@ -206,25 +223,53 @@ function naturalSpline(T: number[], v: number[]): number[] {
   return m;
 }
 
-function splineAt(T: number[], v: number[], m: number[], i: number, t: number): number {
+/** the spline's value at `t` in its segment `i`; `v` may be a longer array the spline starts `off` into */
+function splineAt(T: number[], v: number[], m: number[], i: number, t: number, off = 0): number {
   const h = T[i + 1] - T[i], a = (T[i + 1] - t) / h, b = (t - T[i]) / h;
-  return a * v[i] + b * v[i + 1] + ((a * a * a - a) * m[i] + (b * b * b - b) * m[i + 1]) * h * h / 6;
+  return a * v[off + i] + b * v[off + i + 1] + ((a * a * a - a) * m[i] + (b * b * b - b) * m[i + 1]) * h * h / 6;
 }
 
-/** where a keyframe animation has its target `time` seconds in (relative to keyframe 0) */
+/** the segment a keyframe animation is in `time` seconds in (it starts at keyframe `i`), and how far through, eased */
+export function keyframeSegment(k: KeyframeAnim, time: number): { i: number; e: number } {
+  const last = k.D.length;
+  let t = time, i = 0;
+  for (; ; i++) {
+    if (k.run[i] > 0 && k.run[i] > t) t = k.run[i] * easedValue(t / k.run[i], k.ease[i], k.rate[i]);
+    if (k.D[i] > t || i === last - 1) break;
+    t -= k.D[i];
+  }
+  let e = t / k.D[i];
+  if (k.own[i]) e = easedValue(e, k.ease[i], k.rate[i]);
+  return { i, e };
+}
+
+/**
+ * Where a keyframe animation has its target `time` seconds in (relative to
+ * keyframe 0) — the keyframe part of `GJEffectManager::prepareMoveActions`
+ * (win 0x25fc80-0x26003c).
+ *
+ * The clock is first walked along the keyframes; at one that heads a run its
+ * time is eased over the whole run (0x25fcf0-0x25fd30). The segment it lands
+ * in then gives the progress, eased by that keyframe alone only when it is an
+ * ordinary one (0x25fedb-0x25ff0f). Rotation and scale go straight from one
+ * keyframe to the next; the position does too, except inside a curved
+ * stretch, where it is the spline at that stretch's own time (0x25fdc3-0x25fe9d).
+ */
 export function keyframePose(k: KeyframeAnim, time: number): { x: number; y: number; rot: number; sx: number; sy: number } {
-  const n = k.T.length, last = n - 1;
+  const last = k.D.length;
   if (time >= k.T[last]) return { x: k.x[last] - k.x[0], y: k.y[last] - k.y[0], rot: k.rot[last], sx: k.sx[last] / k.sx[0], sy: k.sy[last] / k.sy[0] };
-  let i = 0;
-  while (i < last - 1 && time >= k.T[i + 1]) i++;
-  const e = easedValue(Math.max(0, (time - k.T[i]) / (k.T[i + 1] - k.T[i])), k.ease[i], k.rate[i]);
+  const { i, e } = keyframeSegment(k, time);
   const lerp = (v: number[]) => v[i] + (v[i + 1] - v[i]) * e;
-  const tt = k.T[i] + (k.T[i + 1] - k.T[i]) * e;
-  return {
-    x: (k.mx ? splineAt(k.T, k.x, k.mx, i, tt) : lerp(k.x)) - k.x[0],
-    y: (k.my ? splineAt(k.T, k.y, k.my, i, tt) : lerp(k.y)) - k.y[0],
-    rot: lerp(k.rot), sx: lerp(k.sx) / k.sx[0], sy: lerp(k.sy) / k.sy[0],
-  };
+  let x = lerp(k.x), y = lerp(k.y);
+  const sp = k.splines.find((q) => q.from <= i && i < q.to);
+  if (sp) {
+    const tt = sp.T[i - sp.from] + k.D[i] * e, n = sp.T.length;
+    let j = 0;
+    while (j < n - 2 && tt >= sp.T[j + 1]) j++;
+    x = splineAt(sp.T, k.x, sp.mx, j, tt, sp.from);
+    y = splineAt(sp.T, k.y, sp.my, j, tt, sp.from);
+  }
+  return { x: x - k.x[0], y: y - k.y[0], rot: lerp(k.rot), sx: lerp(k.sx) / k.sx[0], sy: lerp(k.sy) / k.sy[0] };
 }
 
 const keyframeCache = new WeakMap<Level, Map<number, LevelObject[]>>();
@@ -254,39 +299,94 @@ function buildKeyframeAnims(level: Level, t: LevelObject): KeyframeAnim[] {
     if (seen.has(kg)) continue;
     seen.add(kg);
     const kfs = [...byGroup.get(kg)!];
-    // close loop (376): the path returns to the first keyframe
-    if (kfs.length > 1 && kfs.some((k) => propBool(k.props, 376))) kfs.push(kfs[0]);
+    /** the keyframes as placed; a closed loop appends the first again */
+    const m = kfs.length;
+    // close loop (376) is read on the last keyframe: the path then returns to
+    // the first (`createKeyframeCommand`, win 0x25d260, 0x25d43c-0x25d44e)
+    if (m > 1 && propBool(kfs[m - 1].props, 376)) kfs.push(kfs[0]);
     if (kfs.length < 2) continue;
     const target = propInt(t.props, P.TARGET_GROUP_ID, 0) || propInt(o.props, P.TARGET_GROUP_ID, 0);
     if (!(target > 0)) continue;
-    const a: KeyframeAnim = { target, x: [], y: [], rot: [], sx: [], sy: [], T: [], ease: [], rate: [], mx: null, my: null };
-    let acc = 0, time = 0;
+    const n = kfs.length;
+    const a: KeyframeAnim = { target, x: [], y: [], rot: [], sx: [], sy: [], D: [], T: [0], ease: [], rate: [], run: [], own: [], splines: [] };
+    let acc = 0;
     kfs.forEach((k, i) => {
       const scale = propFloat(k.props, P.SCALE, 1);
       a.x.push(k.x); a.y.push(k.y);
       a.sx.push((k.props.has(128) ? propFloat(k.props, 128, 1) : scale) || 1);
       a.sy.push((k.props.has(129) ? propFloat(k.props, 129, 1) : scale) || 1);
       if (i > 0) {
-        const prev = kfs[i - 1];
-        // `createKeyframeCommand` (win 0x25cd10, +0x4ca..0x6b3): the turn to
-        // this keyframe is the difference of the two key-6 rotations, forced
-        // clockwise (536 = 1) or anticlockwise (2), plus 360° per revolution (537)
-        let d = propFloat(k.props, P.ROTATION, 0) - propFloat(prev.props, P.ROTATION, 0);
-        const dir = propInt(prev.props, 536, 0);
-        if (dir === 1 && d < 0) d += 360;
-        else if (dir === 2 && d > 0) d -= 360;
-        d += 360 * propInt(prev.props, 537, 0) * (d < 0 ? -1 : 1);
-        acc += d;
-        // `setupSpline`: each keyframe's duration (key 10) is the time to the next, at least 1e-5
-        time += Math.max(1e-5, propFloat(prev.props, P.DURATION, 0));
+        // The turn into this keyframe (0x25d1e0-0x25d3cb): the difference of
+        // the two key-6 rotations taken the short way round, then forced
+        // clockwise (this keyframe's 536 = 1) or anticlockwise (2), plus its
+        // 537 whole turns — a negative count turns them the other way.
+        let d = propFloat(k.props, P.ROTATION, 0) - propFloat(kfs[i - 1].props, P.ROTATION, 0);
+        const dir = propInt(k.props, 536, 0);
+        if (d > 180) d -= 360;
+        else {
+          if (d > 0 && dir === 2) d -= 360;
+          else if (d < -180) d += 360;
+          else if (d < 0 && dir === 1) d += 360;
+        }
+        acc += d + 360 * propInt(k.props, 537, 0);
       }
-      a.rot.push(acc); a.T.push(time);
+      a.rot.push(acc);
       a.ease.push(propInt(k.props, P.EASING, 0)); a.rate.push(propFloat(k.props, P.EASING_RATE, 0));
+      a.D.push(propFloat(k.props, P.DURATION, 0));
+      a.run.push(0);
     });
-    if (kfs.length >= 3 && propBool(kfs[0].props, 378)) {
-      a.mx = naturalSpline(a.T, a.x);
-      a.my = naturalSpline(a.T, a.y);
+    a.D.length = n - 1;
+    // Reference Only (375) holds from the second keyframe to the last but one
+    // — or to the last, when that closes the loop (0x25d2a1-0x25d2f9)
+    const ref = kfs.map((k, i) => propBool(k.props, 375) && i > 0 && i < m && (i < m - 1 || propBool(k.props, 376)));
+    // A real keyframe followed by reference-only ones heads a run that ends at
+    // the next real keyframe (0x25d4d0-0x25d76d). Its time mode (379) shares
+    // its own duration out over the run's segments — 1: evenly, 2: by the
+    // distance between the keyframes — and its easing covers the whole run.
+    for (let h = 0; h < n - 1;) {
+      let end = h + 1;
+      while (end < n && ref[end]) end++;
+      if (end === h + 1 || end >= n) { h = end; continue; }
+      const segs = end - h, own = a.D[h], mode = propInt(kfs[h].props, 379, 0);
+      let total = own;
+      if (mode === 1) for (let j = h; j < end; j++) a.D[j] = own / segs;
+      else if (mode === 2) {
+        const dist: number[] = [];
+        // (`ccpDistance` is a float)
+        for (let j = h; j < end; j++) dist.push(Math.fround(Math.hypot(a.x[j + 1] - a.x[j], a.y[j + 1] - a.y[j])));
+        const sum = dist.reduce((p, c) => p + c, 0);
+        for (let j = h; j < end; j++) a.D[j] = sum === 0 ? own / segs : dist[j - h] / sum * own;
+      } else for (let j = h + 1; j < end; j++) total += a.D[j];
+      if (a.ease[h] > 0) a.run[h] = total;
+      h = end;
     }
+    // (a segment with no time at all would divide by zero: `setupSpline`'s floor, 1e-5)
+    for (let i = 0; i < n - 1; i++) {
+      a.D[i] = Math.max(1e-5, a.D[i]);
+      a.T.push(a.T[i] + a.D[i]);
+      a.own.push(a.ease[i] > 0 && !ref[i] && !(a.run[i] > 0));
+    }
+    // Curve (378): a keyframe that sits on the one before it straightens that
+    // one (0x25d294-0x25d2be); then each unbroken stretch of two or more
+    // curved keyframes, with the keyframe after it, is one spline
+    // (0x25d860-0x25d95c, `setupSpline`).
+    const curve = kfs.map((k) => propBool(k.props, 378));
+    for (let i = 1; i < n; i++) if (a.x[i] === a.x[i - 1] && a.y[i] === a.y[i - 1]) curve[i - 1] = false;
+    for (let i = 0; i < n;) {
+      let j = i;
+      while (j < n - 1 && curve[j]) j++;
+      if (j - i >= 2) {
+        const T = [0];
+        for (let q = i; q < j; q++) T.push(T[T.length - 1] + a.D[q]);
+        a.splines.push({ from: i, to: j, T, mx: naturalSpline(T, a.x.slice(i, j + 1)), my: naturalSpline(T, a.y.slice(i, j + 1)) });
+      }
+      i = Math.max(j, i + 1);
+    }
+    const spawn = kfs.map((k, i) => {
+      const group = i > 0 ? propInt(k.props, 71, 0) : 0;
+      return group > 0 ? { group, delay: propFloat(k.props, 557, 0), prox: propBool(k.props, 377) } : undefined;
+    });
+    if (spawn.some(Boolean)) a.spawn = spawn;
     out.push(a);
   }
   return out;
@@ -546,6 +646,8 @@ type Tween = Eased & (
     /** the parent's main object (key 71); without one each object turns and scales in place */
     centre?: { x: number; y: number };
     lastX: number; lastY: number; lastRot: number; lastSX: number; lastSY: number;
+    /** how many keyframes' spawns have been dealt with (keyframe 1 is the first that can spawn) */
+    fired?: number;
   }
   | {
     kind: "rotate"; group: number; delta: number; t: number; dur: number;
@@ -4334,7 +4436,21 @@ export function updateTriggers(
       // (Orbit's black orb at x 3990: its keyframes are at x 34187, and
       // scaling about them threw the orb hundreds of units off its path).
       // APPROXIMATION: the pivot is where the parent was placed.
-      const p = keyframePose(w.anim, (done ? w.dur : w.t) / w.timeMod);
+      const at = (done ? w.dur : w.t) / w.timeMod;
+      const p = keyframePose(w.anim, at);
+      const sp = w.anim.spawn;
+      if (sp) {
+        // a keyframe's group spawns once the segment into it is complete, or
+        // 95 % complete with Prox (0x25fed6-0x25ff65)
+        const seg = done ? { i: sp.length, e: 0 } : keyframeSegment(w.anim, at);
+        for (let j = (w.fired ?? 0) + 1; j < sp.length; j++) {
+          const q = sp[j];
+          if (!(seg.i >= j || (seg.i === j - 1 && q?.prox && seg.e > 0.95))) break;
+          w.fired = j;
+          // APPROXIMATION: the delay is taken as seconds from the arrival
+          if (q) rt.pending.push({ at: rt.time + Math.max(0, q.delay), group: q.group, delayed: q.delay > 0 || undefined });
+        }
+      }
       const s = groupState(rt, w.group);
       const x = p.x * w.modX, y = p.y * w.modY, r = p.rot * w.modRot;
       const fx = 1 + (p.sx - 1) * w.modSX, fy = 1 + (p.sy - 1) * w.modSY;

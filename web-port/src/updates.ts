@@ -19,6 +19,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-13c",
+    date: "13 Dec 2026",
+    title: "Keyframe animations",
+    items: [
+      "Objects animated along keyframes now turn the way the game turns them: the short way round unless told otherwise, with each keyframe's own direction and extra spins.",
+      "Paths timed evenly or by distance, and paths with reference-only points, now move at the game's pace, with one easing over the whole stretch.",
+      "Closed loops come back to their starting point, and only the curved part of a path is curved.",
+      "A keyframe can now set off its own group of triggers when the object reaches it.",
+    ],
+  },
+  {
     id: "2026-12-13b",
     date: "13 Dec 2026",
     title: "Level endings and moving pivots",
