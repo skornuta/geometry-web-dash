@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14e",
+    date: "14 Dec 2026",
+    title: "Faster on big levels",
+    items: [
+      "Objects above and below the screen are no longer drawn. In tall levels that was most of the work of every frame: heavy levels run about a third to two thirds faster on a slow machine.",
+      "Levels with a lot of moving blocks no longer slow the game's physics down (the stutters in Grief's first part).",
+    ],
+  },
+  {
     id: "2026-12-14d",
     date: "14 Dec 2026",
     title: "Slopes, dashes, spider orbs and a real leaderboard",

@@ -57,10 +57,19 @@ const gdRelay = (): Plugin => ({
       let out: Response | null = null;
       try { out = await (await (accounts ??= devAccounts()))(request.clone()); }
       catch (e) { console.error("[accounts]", e); }
-      out ??= await handle(request);
-      res.statusCode = out.status;
-      out.headers.forEach((v, k) => res.setHeader(k, v));
-      res.end(Buffer.from(await out.arrayBuffer()));
+      // (an upstream that drops mid-download rejects here; unanswered, that
+      // rejection took the whole dev server down with it)
+      try {
+        out ??= await handle(request);
+        const data = Buffer.from(await out.arrayBuffer());
+        res.statusCode = out.status;
+        out.headers.forEach((v, k) => res.setHeader(k, v));
+        res.end(data);
+      } catch (e) {
+        console.error("[relay]", e);
+        if (!res.headersSent) res.statusCode = 502;
+        res.end();
+      }
     });
   },
 });

@@ -199,6 +199,8 @@ interface DrawItem {
   blend: BlendMode;
   flipX: boolean; flipY: boolean;
   cull: number;
+  /** the object's enter channel (key 343), read once */
+  enterCh?: number;
   /** colour channel that produced r/g/b (M5 re-resolves it per frame), or -1 */
   ch: number;
   /** drawn from the object's detail slot; a pulse's main-only/detail-only reads it */
@@ -378,6 +380,7 @@ export class LevelScene {
   private curMain = false;
   /** the level's enter-effect triggers, in x order (built on first draw) */
   private enterTrigs?: EnterTrigger[];
+  private customEnters?: boolean;
   maxX = 0;
   items: DrawItem[] = [];
   /** where each z-layer run of `items` starts (glows first), for gradients */
@@ -476,6 +479,7 @@ export class LevelScene {
     // Callers treat the result as read-only (they spread before changing it).
     if (this.rgbaCacheRt !== this.rt || this.rgbaCacheTime !== this.rt.time) {
       this.rgbaCache.clear();
+      this.hsvFrame = new WeakMap();
       this.rgbaCacheRt = this.rt;
       this.rgbaCacheTime = this.rt.time;
     }
@@ -514,16 +518,26 @@ export class LevelScene {
 
   /** `col` through an object's HSV; cached per channel and shift until the colours change */
   private hsvShift(col: Rgba, hsv: HSV, key: string): Rgba {
+    // a frame's sprites share a few colour objects (`liveRgba` hands out one
+    // per channel), so look the shift up by that object first: building the
+    // string key for every sprite was the loop's main source of garbage
+    let byKey = this.hsvFrame.get(col);
+    if (!byKey) this.hsvFrame.set(col, byKey = new Map());
+    const quick = byKey.get(key);
+    if (quick) return quick;
     const ck = `${col.ch}|${col.r}|${col.g}|${col.b}|${key}`;
-    const hit = this.hsvCache.get(ck);
-    if (hit) return hit;
-    const t = transformColor({ r: col.r * 255, g: col.g * 255, b: col.b * 255 }, hsv);
-    const out: Rgba = { ...col, r: t.r / 255, g: t.g / 255, b: t.b / 255 };
-    if (this.hsvCache.size > 20000) this.hsvCache.clear();
-    this.hsvCache.set(ck, out);
+    let out = this.hsvCache.get(ck);
+    if (!out) {
+      const t = transformColor({ r: col.r * 255, g: col.g * 255, b: col.b * 255 }, hsv);
+      out = { ...col, r: t.r / 255, g: t.g / 255, b: t.b / 255 };
+      if (this.hsvCache.size > 20000) this.hsvCache.clear();
+      this.hsvCache.set(ck, out);
+    }
+    byKey.set(key, out);
     return out;
   }
   private hsvCache = new Map<string, Rgba>();
+  private hsvFrame = new WeakMap<Rgba, Map<string, Rgba>>();
   private rgbaCacheRt: TriggerRuntime | null = null;
   private rgbaCacheTime = NaN;
 
@@ -1794,11 +1808,20 @@ export class LevelScene {
     return this.uiRuns[run] ?? [];
   }
 
-  private runCandidates(run: number, lo: number, hi: number): number[] {
+  /** scratch lists for one layer run: its candidates, then the two passes' */
+  private candBuf = new Int32Array(4096);
+  private passBuf = new Int32Array(4096);
+  /** fills `candBuf` with the run's candidates in draw order; returns how many */
+  private runCandidates(run: number, lo: number, hi: number): number {
     const ix = this.xIndex![run];
     const stamp = ++this.stampNo;
     const seen = this.seenStamp!;
-    const out: number[] = [];
+    let out = this.candBuf, n = 0, last = -1, sorted = true;
+    const push = (ii: number) => {
+      if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
+      if (ii < last) sorted = false;
+      out[n++] = last = ii;
+    };
     const rt = this.rt;
     for (const c of ix.clusters) {
       let dx = 0, whole = false;
@@ -1817,15 +1840,17 @@ export class LevelScene {
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
         b = l;
       }
-      for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; out.push(ii); }
+      for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; push(ii); }
     }
     const b0 = Math.floor(lo / X_BUCKET), b1 = Math.floor(hi / X_BUCKET);
     for (let b = b0; b <= b1; b++) {
       const list = ix.buckets.get(b);
       if (!list) continue;
-      for (const ii of list) if (seen[ii] !== stamp) { seen[ii] = stamp; out.push(ii); }
+      for (let k = 0; k < list.length; k++) { const ii = list[k]; if (seen[ii] !== stamp) { seen[ii] = stamp; push(ii); } }
     }
-    return out.sort((a, b) => a - b);
+    // (a typed array sorts numerically, with no comparator calls)
+    if (!sorted) out.subarray(0, n).sort();
+    return n;
   }
 
   /**
@@ -1835,7 +1860,7 @@ export class LevelScene {
    * (`ShaderLayer`) takes a sub-range of them (see `shaderZRange`).
    */
   drawObjects(camX: number, viewW: number, playerX = camX, camY = 0, viewH = 320,
-    zLo = -Infinity, zHi = Infinity, ui = false) {
+    zLo = -Infinity, zHi = Infinity, ui = false, cullY = false) {
     const r = this.renderer;
     const uiPos = this.uiPos;
     if (ui && !uiPos?.size) return;
@@ -1849,6 +1874,7 @@ export class LevelScene {
       while (gi < grads.length && grads[gi].z <= z) this.drawGradient(grads[gi++].props, camX, camY, viewW, viewH);
     };
     const left = camX - viewW / 2, right = camX + viewW / 2;
+    const bottom = camY - viewH / 2, top = camY + viewH / 2;
     // area effects in force, and each one's centre for this frame
     const areaFx = this.rt && this.rt.areaFx.length ? this.rt.areaFx : null;
     const areaCentres = areaFx?.map((a) => areaCentre(a, this.level, this.rt!, playerX, this.playerY,
@@ -1857,6 +1883,17 @@ export class LevelScene {
     // the enter effect in force (legacy triggers 22-28/55-59 fire as the
     // player passes them) — see gd/enterEffect.ts
     this.enterTrigs ??= enterTriggers(this.level.objects);
+    // Sprites above or below the view are dropped before any other work. An
+    // enter effect can still carry one in from off screen: the built-in ones
+    // move it 100 units at most (`enterTransform`), so the early test leaves
+    // 400 of room and is off altogether while an area effect or a custom
+    // enter effect — which move by whatever the level says — can apply. The
+    // exact test, on the sprite's final place, is just before the draw.
+    this.customEnters ??= this.enterTrigs.some((e) => e.custom !== undefined);
+    const yRoom = cullY && !ui && !areaFx && !this.customEnters ? 400 : -1;
+    const pickups = this.pickupFx?.size ? this.pickupFx : null;
+    const destroyed = this.destroyed?.size ? this.destroyed : null;
+    const uiMap = uiPos?.size ? uiPos : null;
     // the effects in force per enter channel (key 343 on the object) and side
     const enterCache = new Map<number, ReturnType<typeof activeEnterEffects>>();
     const enterFor = (ch: number, enterSide: boolean) => {
@@ -1887,25 +1924,44 @@ export class LevelScene {
     drawGradsBelow(runs[run].z);
     // a layer with particles but no objects of its own still goes in its place
     if (!ui) pi = this.drawParticlesUpTo(runs[run].z - 1, pi);
-    const visible = ui ? this.uiRunItems(run) : this.runCandidates(run, left - X_MARGIN, right + X_MARGIN);
-    for (let pass = 0; pass < 2; pass++) {
-    for (const ii of visible) {
+    let nVisible: number;
+    if (ui) {
+      const list = this.uiRunItems(run);
+      if (list.length > this.candBuf.length) this.candBuf = new Int32Array(list.length * 2);
+      this.candBuf.set(list);
+      nVisible = list.length;
+    } else nVisible = this.runCandidates(run, left - X_MARGIN, right + X_MARGIN);
+    const visible = this.candBuf;
+    // Split the run into its two passes once: blending sprites first, then
+    // the rest (`passBuf` holds the first from the front and the second from
+    // the back, reversed). Sprites that cannot be on screen drop out here.
+    if (this.passBuf.length < nVisible) this.passBuf = new Int32Array(visible.length);
+    const passBuf = this.passBuf;
+    let nA = 0, nB = 0;
+    for (let k = 0; k < nVisible; k++) {
+      const ii = visible[k];
       const it = this.items[ii];
-      {
-        // (a glow is additive: first pass only — `pass === 0` here drew every
-        // glow in both passes, twice as bright)
-        const own = it.passOwner ?? it;
-        const additive = it.glow ? true
-          : (own.ch >= 0 ? this.liveRgba(own.ch, own).blend : own.blend) === "additive";
-        if (additive !== (pass === 0)) continue;
-      }
+      if (yRoom >= 0 && it.groups.length === 0 && !pickups && !it.beast && !it.spin
+        && (it.y - it.cull - yRoom > top || it.y + it.cull + yRoom < bottom)) continue;
+      // (a glow is additive: first pass only — `pass === 0` here drew every
+      // glow in both passes, twice as bright)
+      const own = it.passOwner ?? it;
+      const additive = it.glow ? true
+        : (own.ch >= 0 ? this.liveRgba(own.ch, own).blend : own.blend) === "additive";
+      if (additive) passBuf[nA++] = ii; else passBuf[nVisible - 1 - nB++] = ii;
+    }
+    for (let pass = 0; pass < 2; pass++) {
+    const count = pass === 0 ? nA : nB;
+    for (let k = 0; k < count; k++) {
+      const ii = pass === 0 ? passBuf[k] : passBuf[nVisible - 1 - k];
+      const it = this.items[ii];
       // Removed objects (including collected coins) no longer draw, apart
       // from a collectible that is still playing its pickup
-      const pf = this.pickupFx?.get(it.obj);
-      if (!pf && this.destroyed?.has(it.obj)) continue;
+      const pf = pickups?.get(it.obj);
+      if (!pf && destroyed?.has(it.obj)) continue;
       if (this.layoutOnly && !this.layoutOnly.has(it.obj)) continue;
       // UI objects (3613) draw in their own pass, at their place on screen
-      const up = uiPos?.get(it.obj);
+      const up = uiMap?.get(it.obj);
       if (ui ? !up : !!up) continue;
       // group transform first: a moved sprite has to be culled where it is now
       let dx = 0, dy = 0, alpha = 1;
@@ -1939,6 +1995,10 @@ export class LevelScene {
         && !it.spin && (this.audioPulse === null || !this.audioObjs.has(it.obj))) {
         const qx = it.x + dx;
         if (qx + it.cull < left || qx - it.cull > right) continue;
+        if (yRoom >= 0 && !pf) {
+          const qy = it.y + dy;
+          if (qy - it.cull - yRoom > top || qy + it.cull + yRoom < bottom) continue;
+        }
       }
       // A rotate trigger orbits the sprite about its group's centre — and the
       // collision world does exactly the same in `near`, so the art cannot end
@@ -2038,9 +2098,9 @@ export class LevelScene {
         // an object part-way through a custom effect keeps that side's list
         // until it is through (`updateVisibility` win 0x3afd27: the
         // object's enter / exit state before the screen centre)
-        const sticky = this.enterSides.get(it.obj);
+        const sticky = this.enterSides.size ? this.enterSides.get(it.obj) : undefined;
         const enterSide = sticky === "enter" ? true : sticky === "exit" ? false : fade.right;
-        const ch = propInt(o.props, 343, 0);
+        const ch = it.enterCh ??= propInt(o.props, 343, 0);
         const eff = enterFor(ch, enterSide);
         const enterCode = eff.code;
         if (enterCode === CUSTOM_ENTER_CODE) {
@@ -2194,6 +2254,11 @@ export class LevelScene {
         x, y: ey, w: ew, h: eh,
         r: col.r, g: col.g, b: col.b, a: col.a * alpha * invisibleA * edgeA, blend: col.blend, ch: it.ch,
       });
+      if (cullY && !ui) {
+        // the same reach the x test uses, grown with whatever scaled the sprite
+        const reach = cull * Math.max(1, iw ? Math.abs(ew / iw) : 1, ih ? Math.abs(eh / ih) : 1);
+        if (ey - reach > top || ey + reach < bottom) continue;
+      }
       let mat = it.mat;
       if (mat && irot !== it.rot) {
         const c = Math.cos(irot - it.rot), sn = Math.sin(irot - it.rot);

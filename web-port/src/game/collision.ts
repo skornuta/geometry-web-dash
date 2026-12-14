@@ -532,12 +532,25 @@ export class CollisionWorld {
 
   /** is this collider (by object index) one that triggers move? */
   isDynamic(index: number): boolean {
-    return this.dynamic.some((c) => c.index === index);
+    return this.dynamicAt().has(index);
+  }
+  /**
+   * The trigger-moved colliders by object index (the first of an object's, as
+   * a scan of the list finds it). The sim asks several times a step, and a
+   * scan of Grief's list was a tenth of its frame.
+   */
+  private dynByIndex: Map<number, Collider> | null = null;
+  private dynamicAt(): Map<number, Collider> {
+    if (!this.dynByIndex) {
+      this.dynByIndex = new Map();
+      for (const c of this.dynamic) if (!this.dynByIndex.has(c.index)) this.dynByIndex.set(c.index, c);
+    }
+    return this.dynByIndex;
   }
 
   /** a trigger-moved collider's current position, or null while disabled */
   placedCollider(index: number, rt: TriggerRuntime): { x: number; y: number } | null {
-    const c = this.dynamic.find((d) => d.index === index);
+    const c = this.dynamicAt().get(index);
     if (!c) return null;
     const t = placeInGroups(c.x, c.y, c.groups, rt);
     return t && { x: t.x, y: t.y };

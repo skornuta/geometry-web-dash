@@ -2239,7 +2239,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const drawLayers = (from: number, to: number) => {
       for (let idx = from; idx <= to; idx++) {
         layerOpen(idx);
-        scene.drawObjects(vX, zvWObj, drawX, vY, zvH, Z_RANGE[idx][0], Z_RANGE[idx][1]);
+        scene.drawObjects(vX, zvWObj, drawX, vY, zvH, Z_RANGE[idx][0], Z_RANGE[idx][1], false, true);
         if (idx !== 8) layerClose(idx);
       }
     };
