@@ -1960,14 +1960,17 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // --- the ending (presentation; `sim.ended` is the rule) ---
     if (sim.ended && !endSeq) {
       // `checkForEnd` re-reads the portal's height before triggering it
-      // An End trigger (3600) ends the level where the player stands: no
-      // pull and no camera settle — APPROXIMATION of its default presentation
+      // An End trigger (3600) flies the player to its target instead
+      // (`sim.endAt`, `EndSequence`'s `trigger`)
+      // (the camera is left where it is: `playPlatformerEndAnimationToPos` does not move it)
       portalY = sim.endByTrigger ? camY + viewH / 2 : endPortalY(camY + viewH / 2, player.mode === "ship");
       endSeq = new EndSequence({
         practice,
         start: { x: player.x, y: player.y },
         startP2: sim.dual ? { x: sim.dual.player.x, y: sim.dual.player.y } : undefined,
-        portal: sim.endByTrigger ? { x: player.x, y: player.y } : { x: L, y: portalY },
+        portal: sim.endAt ? { x: sim.endAt.x, y: sim.endAt.y }
+          : sim.endByTrigger ? { x: player.x, y: player.y } : { x: L, y: portalY },
+        trigger: sim.endAt && { noEffects: sim.endAt.noEffects, noSFX: sim.endAt.noSFX, instant: sim.endAt.instant },
         viewW, viewH,
       });
       endCamY0 = camY;
@@ -1994,7 +1997,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
             for (const ord of pending.ordinals()) save.recordCoin(levelNum, ord, false);
           }
           pending.clear();
-          if (!practice) void audio.playSfx(SFX.complete);
+          if (!practice && endSeq.sfx) void audio.playSfx(SFX.complete);
         } else if (ev === "text" && fxLib) {
           // `showCompleteText` +432..792: two levelComplete01 bursts at the
           // banner, the first tinted the player's colour
@@ -2830,8 +2833,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
             false, who.gravityFlipped && who.mode !== "cube",
             P1.r, P1.g, P1.b, alpha, "additive");
         });
-        drawPlayerIcon({ ...player, x: pose1!.x, y: pose1!.y }, pose1!.spin, limbAnim.p1, 0);
-        if (sim.dual) {
+        // (an End trigger's ending fades the players out in 0.1 s: drawn until half gone)
+        const shown = endSeq.playerAlpha() > 0.5;
+        if (shown) drawPlayerIcon({ ...player, x: pose1!.x, y: pose1!.y }, pose1!.spin, limbAnim.p1, 0);
+        if (sim.dual && shown) {
           const p2 = endSeq.pose(2);
           drawPlayerIcon({ ...sim.dual.player, x: p2.x, y: p2.y }, p2.spin, limbAnim.p2, 1);
         }

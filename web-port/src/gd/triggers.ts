@@ -68,7 +68,7 @@ export interface GroupState {
    * with the centre object, radians CCW (`processTransformActions`, win
    * 0x22cb9a-0x22cbb8 and the `setRotation` pair at 0x22cd15-0x22cd4b).
    * APPROXIMATION: one angle for the whole scale, the centre's at the last
-   * step; the game composes each step's increment at that step's angle.
+   * step that scaled; the game composes each step's increment at that step's angle.
    */
   sAng?: number;
   /** Only Move (key 133): the objects are carried but keep their own size (0x22d0e4) */
@@ -126,7 +126,7 @@ export interface Trigger {
    * A rotate trigger's centre of rotation, resolved at build time from the
    * group named by key 71. Static level data, so it never needs recomputing.
    */
-  centre?: { x: number; y: number; groups?: readonly number[]; rot?: number };
+  centre?: { x: number; y: number; groups?: readonly number[]; rot?: number; rel?: readonly number[] };
   /**
    * A move trigger in "target pos" mode (key 100). `moveTo` is the members of
    * the group named by key 71 — where the move lands — and `moveFrom` the
@@ -549,9 +549,9 @@ type Tween = Eased & (
   }
   | {
     kind: "rotate"; group: number; delta: number; t: number; dur: number;
-    cx: number; cy: number; lockRot: boolean; kPrev: number;
-    /** no pivot: the objects turn in place */
-    own?: boolean;
+    lockRot: boolean; kPrev: number;
+    /** the pivot object; without one the objects turn in place */
+    centre?: { x: number; y: number; groups?: readonly number[]; rel?: readonly number[] };
   }
   /**
    * A Move trigger with Dynamic (key 397) in target or direction mode
@@ -566,11 +566,15 @@ type Tween = Eased & (
   /** a Rotate trigger with Dynamic in aim or follow mode (type 1): each step turns by the wanted angle over `easing` */
   | {
     kind: "dynRotate"; group: number; refs: AimRefs; easing: number;
-    centre?: { x: number; y: number; groups?: readonly number[] }; lockRot: boolean; t: number; dur: number;
+    centre?: { x: number; y: number; groups?: readonly number[]; rel?: readonly number[] }; lockRot: boolean; t: number; dur: number;
   }
   | {
     kind: "scale"; group: number; fx: number; fy: number; t: number; dur: number;
     kPrev: number;
+    /** the centre object; without one each object scales in place */
+    centre?: { x: number; y: number; groups?: readonly number[]; rot?: number; rel?: readonly number[] };
+    /** Relative Rotation (key 452) */
+    relRot: boolean;
   }
   | { kind: "zoom"; group: number; from: number; to: number; t: number; dur: number }
   | { kind: "camOffX" | "camOffY" | "camRot" | "mgOff"; group: number; from: number; to: number; t: number; dur: number }
@@ -843,6 +847,8 @@ export interface TriggerRuntime {
    */
   /** an End trigger (3600) has been passed — the sim ends the level */
   endHit: boolean;
+  /** the End trigger (3600) that set `endHit`, by its index in the trigger list */
+  endBy?: number;
   /**
    * The ghost trail (objects 32 on / 33 off → `PlayLayer::toggleGhostEffect`
    * m1 0xabc14, see `gd/ghostTrail.ts`). Off at the start of every attempt
@@ -1499,6 +1505,96 @@ function aimAngle(rt: TriggerRuntime, a: AimRefs, playerX: number, playerY: numb
   return wrapAngle(want - cur + a.offset, 180);
 }
 
+/**
+ * Turn a group by `rad` (CCW) about where its pivot object is **now**. The
+ * per-step rotation (win 0x22b940-0x22c04b) reads the pivot object's position
+ * every step and swings each object about it, so a pivot carried by a Move
+ * trigger takes the group's orbit with it, and a group moved away from a
+ * pivot that stayed behind swings its whole offset round.
+ *
+ * A group's objects sit at `c + R(rot)(p − c) + d`, with `c` where the pivot
+ * was placed. Turning that about a point `q` by `rad` is the same form with
+ * `rot + rad` and `d` swung about `q − c`.
+ */
+function turnGroup(
+  rt: TriggerRuntime, s: GroupState, rad: number,
+  centre: { x: number; y: number; groups?: readonly number[]; rel?: readonly number[] }, lockRot: boolean,
+) {
+  // a group not yet turned sits at `p + d` whatever `c` is: take this pivot's
+  if (s.rot === 0) { s.cx = centre.x; s.cy = centre.y; }
+  // (`rel`: only what moves the pivot against the group's objects — see `buildTriggers`)
+  const via = centre.rel ?? centre.groups;
+  const q = via ? pointNow({ x: centre.x, y: centre.y, groups: via as number[] }, rt) : centre;
+  const ux = q.x - s.cx, uy = q.y - s.cy;
+  if (ux !== s.dx || uy !== s.dy) {
+    const ca = Math.cos(rad), sa = Math.sin(rad), vx = s.dx - ux, vy = s.dy - uy;
+    s.dx = ux + vx * ca - vy * sa;
+    s.dy = uy + vx * sa + vy * ca;
+  }
+  s.rot += rad;
+  s.lockRot = lockRot;
+  if (centre.groups) s.pivotGroups = centre.groups;
+}
+
+/**
+ * Scale a group by a step's factors about where its centre object is **now**
+ * (`processTransformActions`, win 0x22c680, reads the centre object's
+ * position and rotation each step). Like `turnGroup`: the group's objects sit
+ * at `sc + S(p − sc) + d`, and scaling that about a point `q` scales `d`
+ * about `q − sc`. With no centre each object scales in place.
+ * APPROXIMATION (both this and `turnGroup`): one transform a group, so an
+ * object that is also in a moving group the others are not in is placed as
+ * the others are.
+ * APPROXIMATION: a group that is also turned about a pivot of its own keeps
+ * `d` when the centre rides in it; the two do not commute in the game.
+ */
+function scaleGroup(
+  rt: TriggerRuntime, group: number, mx: number, my: number,
+  centre: { x: number; y: number; groups?: readonly number[]; rot?: number; rel?: readonly number[] } | undefined, relRot: boolean,
+) {
+  const s = groupState(rt, group);
+  if (!centre) { s.scaleOwn = true; s.sAng = 0; s.sx *= mx; s.sy *= my; return; }
+  if ((s.sx === 1 && s.sy === 1) || s.scaleOwn) { s.scx = centre.x; s.scy = centre.y; }
+  s.scaleOwn = false;
+  const live = centre.groups && { x: centre.x, y: centre.y, groups: centre.groups as number[], rot: centre.rot };
+  s.sAng = relRot && live ? -rotNow(live, rt) * Math.PI / 180 : 0;
+  if (!(s.rot && centre.groups?.includes(group))) {
+    const via = centre.rel ?? centre.groups;
+    const q = via ? pointNow({ x: centre.x, y: centre.y, groups: via as number[] }, rt) : centre;
+    const ux = q.x - s.scx, uy = q.y - s.scy;
+    if (ux !== s.dx || uy !== s.dy) {
+      const v = scalePoint(s.dx, s.dy, ux, uy, mx, my, s.sAng);
+      s.dx = v.x; s.dy = v.y;
+    }
+  }
+  s.sx *= mx; s.sy *= my;
+}
+
+/** what an End trigger (3600) asks of the ending */
+export interface EndTriggerInfo {
+  /** where the player is sent */
+  x: number; y: number;
+  /** key 460 (+0x740), key 461 (+0x741), key 487 (+0x742) */
+  noEffects: boolean; noSFX: boolean; instant: boolean;
+}
+
+/**
+ * `PlayLayer::activatePlatformerEndTrigger` (win 0x3ac35f-0x3ac3c5): the
+ * target is the trigger's own position, or — with a group in key 71 that has
+ * a main object — that object's, both as they stand now.
+ */
+export function endTriggerInfo(rt: TriggerRuntime, t: Trigger): EndTriggerInfo {
+  const at = t.centre?.groups
+    ? pointNow({ x: t.centre.x, y: t.centre.y, groups: t.centre.groups as number[] }, rt)
+    : pointNow({ x: t.x, y: t.y, groups: t.groups as number[] }, rt);
+  return {
+    x: at.x, y: at.y,
+    noEffects: propBool(t.props, 460), noSFX: propBool(t.props, 461), instant: propBool(t.props, 487),
+  };
+}
+
+const TWEEN_PHASE: Partial<Record<Tween["kind"], number>> = { dynRotate: 0, scale: 1, rotate: 2, dynMove: 3 };
+
 /** where a placed point is now: scaled and turned about its groups' centres, then moved */
 function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
   let x = p.x, y = p.y;
@@ -1529,19 +1625,42 @@ function advMembers(level: Level, group: number): { g: number; pt: GroupPoint; r
 export function buildTriggers(level: Level): Trigger[] {
   const out: Trigger[] = [];
   const members = new Map<number, GroupPoint[]>();
+  const shared = new Map<number, Set<number>>();
   for (const o of level.objects) {
     if (!isTrigger(o.id)) continue;
-    let centre: { x: number; y: number; groups?: readonly number[]; rot?: number } | undefined;
+    let centre: { x: number; y: number; groups?: readonly number[]; rot?: number; rel?: readonly number[] } | undefined;
     const membersOf = (g: number) => {
       if (!(g > 0)) return undefined;
       if (!members.has(g)) members.set(g, groupMembers(level, g));
       const m = members.get(g)!;
       return m.length ? m : undefined;
     };
+    // The groups that move a pivot *relative to* the objects it turns or
+    // scales: the target group itself, and any group of the pivot's that the
+    // target's objects are not all in. A group they all share carries pivot
+    // and objects alike, and is no movement between them.
+    const relGroups = (lead: GroupPoint) => {
+      const target = propInt(o.props, P.TARGET_GROUP_ID, -1);
+      if (!shared.has(target)) {
+        let common: Set<number> | undefined;
+        for (const m of membersOf(target) ?? []) {
+          common = common ? new Set(m.groups.filter((g) => common!.has(g))) : new Set(m.groups);
+          if (common.size <= 1) break;
+        }
+        shared.set(target, common ?? new Set());
+      }
+      const common = shared.get(target)!;
+      return lead.groups.filter((g) => g === target || !common.has(g));
+    };
     if (o.id === 1346 || o.id === 3033) {
       // The pivot is one object: the centre group's parent, or its only
       // member; a group of several with no parent gives no pivot (win
       // 0x22b972-0x22b9c4).
+      const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
+      if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups, rel: relGroups(lead) };
+    }
+    if (o.id === 3600) {
+      // the spot the player is sent to: the main object of group 71 (win 0x3ac370-0x3ac385)
       const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
       if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups };
     }
@@ -1550,7 +1669,7 @@ export function buildTriggers(level: Level): Trigger[] {
       // only member; several with no parent is no centre at all, and the
       // objects scale in place (`processTransformActions` win 0x22c680)
       const lead = followLeader(level, propInt(o.props, P.SECONDARY_GROUP_ID, -1));
-      if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups, rot: lead.rot };
+      if (lead) centre = { x: lead.x, y: lead.y, groups: lead.groups, rot: lead.rot, rel: relGroups(lead) };
     }
     let moveTo: GroupPoint[] | undefined;
     let moveFrom: GroupPoint[] | undefined;
@@ -1725,6 +1844,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.shader = freshShaderState();
   rt.shaderZ = [1, 15];
   rt.endHit = false;
+  rt.endBy = undefined;
   rt.ghost = false;
   rt.playerHidden = false;
   rt.options = freshOptions();
@@ -1820,6 +1940,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.shader = { ...snap.shader };
   rt.shaderZ = [...snap.shaderZ];
   rt.endHit = snap.endHit;
+  if (!snap.endHit) rt.endBy = undefined;
   rt.ghost = snap.ghost;
   rt.playerHidden = snap.playerHidden;
   rt.options = { ...snap.options };
@@ -1888,7 +2009,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
     colors, groups, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
-    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, yRing: { ...rt.yRing, buf: rt.yRing.buf.slice() }, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
+    cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, endBy: rt.endBy, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, yRing: { ...rt.yRing, buf: rt.yRing.buf.slice() }, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
     gradients: new Map(rt.gradients),
     shader: { ...rt.shader },
@@ -2490,14 +2611,14 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   // the level's last object). `PlayLayer::activatePlatformerEndTrigger` (win
   // 0x3ac2d0): nothing once the level has ended (`[0x3570]`, 0x3ac2f4);
   // otherwise group 51 is spawned first (0x3ac308-0x3ac33b), then the level is
-  // marked complete. APPROXIMATION: the end position (the trigger, or group
-  // 71's object, 0x3ac370) and keys 460 / 461 / 487 are not read; the scene
-  // plays the usual ending at the player.
+  // marked complete. Where the player is sent and the trigger's three options
+  // are `endTriggerInfo`, for the scene.
   if (t.id === 3600) {
     if (rt.endHit) return;
     const g = propInt(t.props, P.TARGET_GROUP_ID, 0);
     if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, uid: t.index });
     rt.endHit = true;
+    rt.endBy = t.index;
     return;
   }
   // (1931 reaches `activateEndTrigger`, win branch 0x4a6f13)
@@ -3268,8 +3389,8 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // group orbits it, and each object also turns by the same angle unless
       // key 70 locks it (0x22bb00-0x22bb1a). Without one nothing moves: each
       // object turns in place, and a locked rotation does nothing at all
-      // (0x22bf73-0x22bf7e). APPROXIMATION: the pivot is where its object was
-      // placed; the game reads the object's position each step.
+      // (0x22bf73-0x22bf7e). The pivot is read where its object is each step
+      // (`turnGroup`).
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group < 0) return;
       let deg = propFloat(t.props, P.ROTATE_DEGREES, 0)
@@ -3305,22 +3426,15 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       if (!t.centre) {
         if (lockRot) return;
         if (dur <= 0) s.spin += delta;
-        else rt.tweens.push({ kind: "rotate", group, delta, t: 0, dur, ...ease, cx: 0, cy: 0, lockRot, kPrev: 0, own: true });
+        else rt.tweens.push({ kind: "rotate", group, delta, t: 0, dur, ...ease, lockRot, kPrev: 0 });
         return;
       }
-      s.cx = t.centre.x;
-      s.cy = t.centre.y;
-      s.lockRot = lockRot;
-      s.pivotGroups = t.centre.groups;
       if (dur <= 0) {
-        s.rot += delta;
+        turnGroup(rt, s, delta, t.centre, lockRot);
         return;
       }
       // rotations stack, exactly like moves
-      rt.tweens.push({
-        kind: "rotate", group, delta, t: 0, dur, ...ease,
-        cx: t.centre.x, cy: t.centre.y, lockRot, kPrev: 0,
-      });
+      rt.tweens.push({ kind: "rotate", group, delta, t: 0, dur, ...ease, centre: t.centre, lockRot, kPrev: 0 });
       return;
     }
     case 1913: { // zoom camera
@@ -3664,13 +3778,11 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         if (cx !== 0) fx = (fx - 1) / cx + 1;
         if (cy !== 0) fy = (fy - 1) / cy + 1;
       }
-      if (t.centre) { s.scx = t.centre.x; s.scy = t.centre.y; s.scaleOwn = false; } else s.scaleOwn = true;
       s.sMove = propBool(t.props, 133);
       // Relative Rotation (key 452): along the centre object's own axes
-      s.sAng = t.centre?.groups && propBool(t.props, 452)
-        ? -rotNow({ x: t.centre.x, y: t.centre.y, groups: [...t.centre.groups], rot: t.centre.rot }, rt) * Math.PI / 180 : 0;
-      if (dur <= 0) { s.sx *= fx; s.sy *= fy; return; }
-      rt.tweens.push({ kind: "scale", group, fx, fy, t: 0, dur, ...ease, kPrev: 0 });
+      const relRot = propBool(t.props, 452);
+      if (dur <= 0) { scaleGroup(rt, group, fx, fy, t.centre, relRot); return; }
+      rt.tweens.push({ kind: "scale", group, fx, fy, t: 0, dur, ...ease, kPrev: 0, centre: t.centre, relRot });
       return;
     }
     case 1007: { // alpha
@@ -4109,8 +4221,14 @@ export function updateTriggers(
     rt.stopped = undefined;
   }
 
+  // `processMoveActionsStep` (win 0x22b5d0) runs a step's actions by kind:
+  // dynamic rotations (0x22b6fb), scales (0x22b706), rotations (0x22b70e),
+  // dynamic moves (0x22b71b), then moves (0x22b723) and the follows. So a
+  // rotation swings about where its pivot was before this step's move.
+  for (let phase = 0; phase < 5; phase++)
   for (let i = rt.tweens.length - 1; i >= 0; i--) {
     const w = rt.tweens[i];
+    if ((TWEEN_PHASE[w.kind] ?? 4) !== phase) continue;
     // **An action starts moving on the step after the one that fired it**:
     // Geometrical Dominator f5813, a ship lands on a platform that group 11's
     // move is lowering and is carried down exactly one step behind where the
@@ -4144,7 +4262,7 @@ export function updateTriggers(
       } else {
         // the angle still wanted, over key 403 (at least 1) (0x22e6e6-0x22e70a)
         const rad = -(aimAngle(rt, w.refs, playerX, playerY) / w.easing) * Math.PI / 180;
-        if (w.centre) { s.rot += rad; s.cx = w.centre.x; s.cy = w.centre.y; s.lockRot = w.lockRot; s.pivotGroups = w.centre.groups; }
+        if (w.centre) turnGroup(rt, s, rad, w.centre, w.lockRot);
         else if (!w.lockRot) s.spin += rad;
       }
       continue;
@@ -4248,22 +4366,15 @@ export function updateTriggers(
       rt.camAngle = w.from + (w.to - w.from) * k;
     } else if (w.kind === "scale") {
       // factors compound: the group is at 1 + (f-1)·k of its start
-      const s = groupState(rt, w.group);
       // (a negative factor passes through 0 on the way: the game holds the
       // running factor at least 0.01 from 0, and 0 itself at +0.01)
       const m = (f: number, q: number) => { const v = 1 + (f - 1) * q; return Math.abs(v) < 0.01 ? (v < 0 ? -0.01 : 0.01) : v; };
-      s.sx *= m(w.fx, k) / m(w.fx, w.kPrev);
-      s.sy *= m(w.fy, k) / m(w.fy, w.kPrev);
+      scaleGroup(rt, w.group, m(w.fx, k) / m(w.fx, w.kPrev), m(w.fy, k) / m(w.fy, w.kPrev), w.centre, w.relRot);
       w.kPrev = k;
     } else if (w.kind === "rotate") {
       const s = groupState(rt, w.group);
-      if (w.own) s.spin += (k - w.kPrev) * w.delta;
-      else {
-        s.rot += (k - w.kPrev) * w.delta;
-        s.cx = w.cx;
-        s.cy = w.cy;
-        s.lockRot = w.lockRot;
-      }
+      if (!w.centre) s.spin += (k - w.kPrev) * w.delta;
+      else turnGroup(rt, s, (k - w.kPrev) * w.delta, w.centre, w.lockRot);
       w.kPrev = k;
     } else {
       groupState(rt, w.group).alpha = w.from + (w.to - w.from) * k;

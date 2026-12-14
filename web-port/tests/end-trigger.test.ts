@@ -51,3 +51,15 @@ test("an End trigger whose group is toggled off does nothing", async () => {
   const s = await run("1,1049,2,100,3,15,51,4;1,3600,2,300,3,15,57,4;", 900);
   assert.equal(s.ended, false);
 });
+
+// `activatePlatformerEndTrigger` 0x3ac35f-0x3ac3c5: the player is sent to the
+// trigger, or to the main object of key 71's group; keys 460 / 461 / 487 are
+// No Effects, No SFX and Instant
+test("the ending is told where to send the player and which options are set", async () => {
+  const plain = await run("1,3600,2,300,3,115;", 900);
+  assert.deepEqual(plain.endAt, { x: 300, y: 115, noEffects: false, noSFX: false, instant: false });
+  const aimed = await run("1,3600,2,300,3,115,71,8,460,1,487,1;1,1,2,700,3,405,57,8;", 900);
+  assert.deepEqual(aimed.endAt, { x: 700, y: 405, noEffects: true, noSFX: false, instant: true });
+  const touched = await run("1,3600,2,300,3,15,11,1,461,1;", 900);
+  assert.deepEqual(touched.endAt, { x: 300, y: 15, noEffects: false, noSFX: true, instant: false });
+});

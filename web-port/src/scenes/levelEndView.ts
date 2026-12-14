@@ -21,7 +21,7 @@ import type { Renderer } from "../engine/renderer.ts";
 import { HD } from "./levelScene.ts";
 import {
   END_GRADIENT_DX, END_GRADIENT_FRAME, END_WALL_FRAME, END_WALL_HEIGHT_MULT,
-  END_WALL_ROTATION, GHOST_FADE, GHOST_OPACITY, GHOST_SCALE, COMPLETE_FLASH,
+  END_WALL_ROTATION, GHOST_FADE, GHOST_OPACITY, GHOST_SCALE,
   endWallSquares, type Point,
 } from "../gd/levelEnd.ts";
 import type { EndGhost, EndSequence, EndTint } from "../gd/endSequence.ts";
@@ -157,14 +157,14 @@ export function drawEndWorld(
       wave.spec.outline, tint(wave.tint, colors), opacity);
   }
   // `endHeight`: the screen diagonal sqrt(w² + (h/2)²) + 10 (showCompleteEffect +260..304)
-  const endHeight = Math.hypot(viewW, viewH / 2) + COMPLETE_FLASH.endHeightPad;
+  const endHeight = Math.hypot(viewW, viewH / 2) + seq.flash.endHeightPad;
   const c = colors.p1;
   const t = tx.trapezoid;
   for (const { strip, width, height } of seq.liveStrips(endHeight)) {
     if (height <= 0) continue;
     // `setRotation` is degrees clockwise about the base; the strip reaches up
     const r = (-strip.rotation * Math.PI) / 180;
-    const cx = seq.portal.x - Math.sin(r) * height / 2;
+    const cx = seq.portal.x + seq.flash.offsetX - Math.sin(r) * height / 2;
     const cy = seq.portal.y + Math.cos(r) * height / 2;
     renderer.draw(t.tex, t.texW, t.texH, t.frame, cx, cy, width, height, r,
       c.r, c.g, c.b, strip.opacity, "additive");

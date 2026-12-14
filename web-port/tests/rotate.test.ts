@@ -65,6 +65,9 @@ test("the centre comes from the group named by key 71", () => {
   const rt = createRuntime(level);
   const triggers = buildTriggers(level);
   updateTriggers(rt, triggers, 60, 0);
+  // the pivot is taken on the first step that turns the group
+  updateTriggers(rt, triggers, 60, 0.1);
+  updateTriggers(rt, triggers, 60, 0.1);
   const s = groupState(rt, 5);
   assert.equal(s.cx, 375);
   assert.equal(s.cy, 210);

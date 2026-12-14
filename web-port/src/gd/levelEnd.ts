@@ -140,49 +140,106 @@ export function pullPose(start: Point, portal: Point, t: number, dir = 1) {
   };
 }
 
+/* ---------------- an End trigger's ending (playPlatformerEndAnimationToPos, win 0x3ac3e0) ---------------- */
+
+/** the three options of an End trigger (3600): keys 460, 461 and 487 */
+export interface EndTriggerOptions { noEffects: boolean; noSFX: boolean; instant: boolean }
+
+/** `CCBezierTo::create(1.0, …)` and `CCRotateBy::create(1.0, 360)`, each in `CCEaseIn(1.8)` (0x3ac636-0x3ac692) */
+export const TRIGGER_PULL_DURATION = 1.0;
+export const TRIGGER_PULL_EASE_RATE = 1.8;
+/** `PlayerObject::playCompleteEffect` (win 0x384121): `CCFadeTo(0.1, 0)` once the player arrives */
+export const TRIGGER_PLAYER_FADE = 0.1;
+
+/**
+ * Where a player is drawn `t` seconds after an End trigger fired: a Bezier
+ * from where it stood to the trigger's target, its controls the start itself
+ * and the midpoint (0x3ac5be-0x3ac629), spinning one full turn. With Instant
+ * (key 487) there is no flight at all (0x3ac571).
+ */
+export function triggerPullPose(start: Point, target: Point, t: number, instant = false) {
+  if (instant) return { x: start.x, y: start.y, spin: 0 };
+  const e = easedValue(Math.min(1, Math.max(0, t / TRIGGER_PULL_DURATION)), 2, TRIGGER_PULL_EASE_RATE);
+  const mx = start.x + (target.x - start.x) * 0.5, my = start.y + (target.y - start.y) * 0.5;
+  return {
+    x: bezierAt(start.x, start.x, mx, target.x, e),
+    y: bezierAt(start.y, start.y, my, target.y, e),
+    spin: SPIN_DEGREES * e,
+  };
+}
+
+/**
+ * `PlayerObject::playCompleteEffect` (win 0x384355-0x384469), unless No
+ * Effects: three filled waves on the player — 20→80 over 0.72 s and 30→20
+ * over 0.96 s in its colour 1, 30→50 over 0.84 s in its colour 2, the last
+ * two at 0.8 opacity. (Its `explodeEffectVortex.plist` burst is not drawn.)
+ */
+export const TRIGGER_COMPLETE_WAVES: readonly { spec: CircleWaveSpec; tint: "p1" | "p2"; opacity: number }[] = [
+  { spec: { from: 20, to: 80, duration: 0.72, fadeIn: false, outline: false, lineWidth: 4 }, tint: "p1", opacity: 1 },
+  { spec: { from: 30, to: 50, duration: 0.84, fadeIn: false, outline: false, lineWidth: 4 }, tint: "p2", opacity: 0.8 },
+  { spec: { from: 30, to: 20, duration: 0.96, fadeIn: false, outline: false, lineWidth: 4 }, tint: "p1", opacity: 0.8 },
+];
+
 /* ---------------- the timeline after the pull ---------------- */
 
 /**
- * `showCompleteEffect` (`0xa211c`) schedules `showCompleteText` after
- * `0.5 * (16 + 2) * 0.195` s — its strip count and interval, reused as a
- * delay (+664..692). In practice `levelComplete` skips the effect and calls
- * `showCompleteText` after a flat 0.1 s instead (+2672..2740).
+ * `CCLightFlash::playEffect` as `showCompleteEffect` (win 0x3a8f30) calls it
+ * (0x3a925c-0x3a934c), in the binding's parameter order, tinted the player's
+ * colour 1. `endHeight` is the screen diagonal `sqrt(w² + (h/2)²)` plus
+ * `endHeightPad`.
+ *
+ * A classic level's end portal throws a fan: 8 strips over 90 degrees,
+ * pointing back the way the player came (`-90·dir` ± 45), from 30 units
+ * inside the portal (0x3a901e-0x3a90ac). An End trigger's ending (or a
+ * platformer level's) is the full circle instead — 16 strips, every time
+ * halved (0x3a90b9-0x3a90e4).
  */
-export const COMPLETE_TEXT_DELAY = 0.5 * (16 + 2) * 0.195;
+export function completeFlash(wide: boolean, dir = 1) {
+  const k = wide ? 0.5 : 1, off = wide ? 0 : 30 * dir;
+  return {
+    startWidth: 1, startWidthVariation: 0,
+    endWidth: 30, endWidthVariation: 20,
+    endHeightPad: 10 + off, offsetX: off,
+    stripDuration: k * 0.18, stripDurationVariance: k * 0.04,
+    stripInterval: k * 0.195,
+    stripStartDelay: k * 0.04, stripStartDelayVariation: k * 0.04,
+    stripRotation: wide ? 0 : -90 * dir, stripRotationVariation: wide ? 180 : 45,
+    stripOpacity: 155, stripOpacityVariation: 100,
+    stripCount: wide ? 16 : 8, circleRotation: true, fadeIn: false, delay: 0.4,
+  };
+}
+export type CompleteFlash = ReturnType<typeof completeFlash>;
+export const COMPLETE_FLASH = completeFlash(false);
+
+/**
+ * `showCompleteEffect` schedules `showCompleteText` after
+ * `(strips + 2) · 0.195` s, halved for the wide flash (0x3a935f-0x3a93f5):
+ * 1.95 s at an end portal, 1.755 s after an End trigger. The camera shakes
+ * for as long, strength 3 (0x3a939e-0x3a93a7). In practice `levelComplete`
+ * skips the effect and calls `showCompleteText` after a flat 0.1 s instead.
+ */
+export function completeTextDelay(wide: boolean): number {
+  return (wide ? 0.5 * (16 + 2) : 8 + 2) * 0.195;
+}
+export const COMPLETE_TEXT_DELAY = completeTextDelay(false);
 export const PRACTICE_TEXT_DELAY = 0.1;
 /** `showCompleteText` +2188..2240: `EndLevelLayer` drops 1.5 s after the text */
 export const END_LAYER_DELAY = 1.5;
 
-/** seconds after the trigger at which each step of the ending runs */
-export function endTimeline(practice: boolean) {
-  const complete = PULL_DURATION;
-  const text = complete + (practice ? PRACTICE_TEXT_DELAY : COMPLETE_TEXT_DELAY);
+/**
+ * Seconds after the trigger at which each step of the ending runs. An End
+ * trigger with Instant completes at once (0x3ac6b3), and with all three
+ * options set the text follows with no wait at all (0x3a9053-0x3a9073, 0x3a93d0).
+ */
+export function endTimeline(practice: boolean, trigger?: EndTriggerOptions) {
+  const complete = trigger ? (trigger.instant ? 0 : TRIGGER_PULL_DURATION) : PULL_DURATION;
+  const bare = !!trigger && trigger.noEffects && trigger.noSFX && trigger.instant;
+  const text = complete + (practice ? PRACTICE_TEXT_DELAY : bare ? 0 : completeTextDelay(!!trigger));
   return { complete, text, endLayer: text + END_LAYER_DELAY };
 }
 
-/**
- * `showCompleteEffect` +596..624: `shakeCamera(0.5 * (16 + 2) * 0.195, 3, 0)`
- * — the flash's own duration, strength 3.
- */
 export const COMPLETE_SHAKE_DURATION = COMPLETE_TEXT_DELAY;
 export const COMPLETE_SHAKE_STRENGTH = 3;
-
-/**
- * `CCLightFlash::playEffect` as `showCompleteEffect` calls it (+392..584), in
- * the binding's parameter order. Positioned on the portal, tinted the player's
- * colour 1. `endHeight` is the screen diagonal `sqrt(w² + (h/2)²)` plus 10.
- */
-export const COMPLETE_FLASH = {
-  startWidth: 1, startWidthVariation: 0,
-  endWidth: 30, endWidthVariation: 20,
-  endHeightPad: 10,
-  stripDuration: 0.5 * 0.18, stripDurationVariance: 0.5 * 0.04,
-  stripInterval: 0.5 * 0.195,
-  stripStartDelay: 0.5 * 0.04, stripStartDelayVariation: 0.5 * 0.04,
-  stripRotation: 0, stripRotationVariation: 180,
-  stripOpacity: 155, stripOpacityVariation: 100,
-  stripCount: 16, circleRotation: true, fadeIn: false, delay: 0.4,
-} as const;
 
 /**
  * A `CCCircleWave` — an additive circle (`glBlendFunc(SRC_ALPHA, ONE)`) whose

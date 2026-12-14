@@ -144,12 +144,12 @@ test("the pull is a 1 s eased bezier that ends 50 past and 20 under the portal",
   assert.ok(pullPose(start, portal, 0.5).x - 1000 < 175);
 });
 
-test("the timeline: levelComplete at 1 s, the text 1.755 s later, results 1.5 s after", () => {
+test("the timeline: levelComplete at 1 s, the text 1.95 s later, results 1.5 s after", () => {
   const n = endTimeline(false);
   close(n.complete, 1);
-  close(COMPLETE_TEXT_DELAY, 1.755);
-  close(n.text, 2.755);
-  close(n.endLayer, 2.755 + END_LAYER_DELAY);
+  close(COMPLETE_TEXT_DELAY, 1.95);
+  close(n.text, 2.95);
+  close(n.endLayer, 2.95 + END_LAYER_DELAY);
   // practice skips the flash: the text follows after 0.1 s
   const p = endTimeline(true);
   close(p.text, 1.1);
@@ -165,8 +165,9 @@ test("the sequence fires its events once each, in order", () => {
   for (let i = 0; i < 400; i++) seen.push(...seq.update(1 / 60));
   assert.deepEqual(seen, ["complete", "text", "endLayer"]);
   assert.ok(seq.resultsShown);
-  // the flash: sixteen strips, then the white layer
-  assert.equal(seq.strips.length, 16);
+  // the flash: a fan of eight strips pointing back at the player, then the white layer
+  assert.equal(seq.strips.length, 8);
+  for (const st of seq.strips) assert.ok(st.rotation >= -135 && st.rotation <= -45, `strip at ${st.rotation}`);
   assert.ok(seq.flashLayer);
   // ten fireworks and the waves are queued
   assert.ok(seq.waves.length >= 10 + 5 + 5 + 2);
@@ -225,4 +226,44 @@ test("a timestamped level measures progress by steps (Dash: 21940)", () => {
   assert.equal(progressPercent(0, 24085, 30000, 21940), 100);
   // no timestamp: x over the length, as before
   assert.equal(progressPercent(12042.5, 24085, 0), 50);
+});
+
+// ---- an End trigger's ending: `playPlatformerEndAnimationToPos` (win 0x3ac3e0),
+// `showCompleteEffect` (0x3a8f30), `playCompleteEffect` (0x384020)
+test("an End trigger flies the player to its target in a second, and the flash is the full circle", async () => {
+  const { triggerPullPose, completeTextDelay } = await import("../src/gd/levelEnd.ts");
+  const start = { x: 100, y: 50 }, target = { x: 300, y: 250 };
+  assert.deepEqual(triggerPullPose(start, target, 0), { x: 100, y: 50, spin: 0 });
+  const end = triggerPullPose(start, target, 1);
+  close(end.x, 300); close(end.y, 250); close(end.spin, 360);
+  // EaseIn 1.8 over a Bezier whose controls are the start and the midpoint: slow to leave
+  const mid = triggerPullPose(start, target, 0.5);
+  assert.ok(mid.x > 100 && mid.x < 150, `x ${mid.x}`);
+  close(completeTextDelay(true), 1.755);
+  const seq = new EndSequence({
+    practice: false, start, portal: target, viewW: 569, viewH: 320, rand: () => 0.5,
+    trigger: { noEffects: false, noSFX: false, instant: false },
+  });
+  for (let i = 0; i < 400; i++) seq.update(1 / 60);
+  assert.equal(seq.strips.length, 16);
+  assert.equal(seq.playerAlpha(), 0);
+  assert.equal(seq.sfx, true);
+});
+
+test("an End trigger's options: Instant skips the flight, No Effects the show, No SFX the sound", () => {
+  const base = { practice: false, start: { x: 100, y: 50 }, portal: { x: 300, y: 250 }, viewW: 569, viewH: 320, rand: () => 0.5 };
+  const instant = new EndSequence({ ...base, trigger: { noEffects: false, noSFX: false, instant: true } });
+  assert.deepEqual(instant.update(1 / 60), ["complete"]);
+  assert.deepEqual(instant.pose(1), { x: 100, y: 50, spin: 0 });
+  assert.equal(instant.playerAlpha(), 0);
+  const quiet = new EndSequence({ ...base, trigger: { noEffects: true, noSFX: true, instant: false } });
+  for (let i = 0; i < 400; i++) quiet.update(1 / 60);
+  assert.equal(quiet.strips.length, 0);
+  assert.equal(quiet.waves.length, 0);
+  assert.equal(quiet.ghosts.length, 0);
+  assert.equal(quiet.shaking(), false);
+  assert.equal(quiet.sfx, false);
+  // all three: the text comes with the completion itself
+  const bare = new EndSequence({ ...base, trigger: { noEffects: true, noSFX: true, instant: true } });
+  assert.deepEqual(bare.update(1 / 60), ["complete", "text"]);
 });

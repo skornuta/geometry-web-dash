@@ -62,3 +62,55 @@ test("solids, breakables and slopes keep their facing; the rest turn", async () 
   }
   for (const type of [2, 7, 11, 20]) assert.equal(turnsWithGroup(level, type, false), true, `type ${type}`);
 });
+
+// The pivot is read where its object is on each step (0x22b940-0x22c04b), not
+// where it was placed.
+import { orbitGroups } from "../src/gd/triggers.ts";
+const at = (rt: Parameters<typeof orbitGroups>[0], x: number, y: number, groups = [5]) => {
+  const o = orbitGroups(rt, groups, x, y);
+  return [o.x + o.dx, o.y + o.dy];
+};
+
+test("a pivot carried away by a Move trigger takes the orbit with it", async () => {
+  // the pivot (group 9) is moved 100 right first (28 is in tenths of a block… units of 1), then group 5 turns 90 about it
+  const { rt } = await play("1,901,2,5,3,0,51,9,28,100,29,0;1,1346,2,10,3,0,51,5,71,9,68,90;1,8,2,300,3,15,57,5;1,1,2,400,3,15,57,9;");
+  const [x, y] = at(rt, 300, 15);
+  near(x, 500); near(y, 215);
+});
+
+test("a group moved off a pivot that stayed behind swings its offset round", async () => {
+  const { rt } = await play("1,901,2,5,3,0,51,5,28,100,29,0;1,1346,2,10,3,0,51,5,71,9,68,90;1,8,2,300,3,15,57,5;1,1,2,500,3,15,57,9;");
+  const [x, y] = at(rt, 300, 15);
+  near(x, 500); near(y, 115);
+});
+
+test("a pivot inside the moved group keeps its place in it", async () => {
+  const { rt } = await play("1,901,2,5,3,0,51,5,28,100,29,0;1,1346,2,10,3,0,51,5,71,9,68,90;1,8,2,300,3,15,57,5;1,1,2,400,3,15,57,5.9;");
+  const [x, y] = at(rt, 300, 15);
+  near(x, 500); near(y, 115);
+  const [px, py] = at(rt, 400, 15, [5, 9]);
+  near(px, 500); near(py, 15);
+});
+
+test("a pivot moving while the group turns: each step swings about where the pivot is then", async () => {
+  // both run for the same second in ten steps: the pivot goes 10 right a step, the group 9 degrees
+  const { rt } = await play("1,901,2,5,3,0,51,9,28,100,29,0,10,1;1,1346,2,5,3,0,51,5,71,9,68,90,10,1;1,8,2,400,3,115,57,5;1,1,2,400,3,15,57,9;");
+  let px = 400, x = 400, y = 115;
+  const a = -9 * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  for (let i = 0; i < 10; i++) {
+    // rotations run before moves within a step (`processMoveActionsStep`, win 0x22b70e, 0x22b723)
+    const vx = x - px, vy = y - 15;
+    x = px + vx * ca - vy * sa; y = 15 + vx * sa + vy * ca;
+    px += 10;
+  }
+  const [gx, gy] = at(rt, 400, 115);
+  near(gx, x); near(gy, y);
+});
+
+test("a pivot and its objects carried together by a shared group: the shared move is no pivot movement", async () => {
+  // group 7 carries both 100 right; group 5 then turns 90 about group 9's object
+  const { rt, s } = await play("1,901,2,5,3,0,51,7,28,100,29,0;1,1346,2,10,3,0,51,5,71,9,68,90;1,8,2,300,3,15,57,5.7;1,8,2,330,3,15,57,5.7;1,1,2,400,3,15,57,7.9;");
+  assert.equal(s.dx, 0); assert.equal(s.dy, 0);
+  const [x, y] = at(rt, 300, 15, [5, 7]);
+  near(x, 500); near(y, 115);
+});

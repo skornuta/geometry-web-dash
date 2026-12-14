@@ -18,10 +18,11 @@
  */
 
 import {
-  COMPLETE_FLASH, COMPLETE_SHAKE_DURATION, COMPLETE_WAVE, FIREWORK_BASES,
+  COMPLETE_WAVE, FIREWORK_BASES,
   FIREWORK_JITTER, FIREWORK_MARGIN, GHOST_FADE, GHOST_INTERVAL, SPAWN_CIRCLE_DELAYS,
   bannerScale, circleWaveAt, endTimeline, fireworkWave, pullPose, spawnCircleWave,
-  textWaves, type CircleWaveSpec, type Point,
+  textWaves, completeFlash, completeTextDelay, triggerPullPose, TRIGGER_COMPLETE_WAVES,
+  TRIGGER_PLAYER_FADE, type CircleWaveSpec, type Point, type EndTriggerOptions, type CompleteFlash,
 } from "./levelEnd.ts";
 
 export type EndEvent = "complete" | "text" | "endLayer";
@@ -38,6 +39,8 @@ export interface EndWave {
   /** start time on the sequence clock */
   at: number;
   tint: EndTint;
+  /** an opacity multiplier (`CCCircleWave` +0x168); 1 when absent */
+  opacity?: number;
 }
 
 export interface EndStrip {
@@ -65,8 +68,10 @@ export interface EndSequenceOptions {
   /** each player's position the moment the ending triggered */
   start: Point;
   startP2?: Point;
-  /** the end portal, `(m_levelLength, updateEndPos's y)` */
+  /** the end portal, `(m_levelLength, updateEndPos's y)` — or an End trigger's target */
   portal: Point;
+  /** the ending came from an End trigger (3600), with these options */
+  trigger?: EndTriggerOptions;
   viewW: number;
   viewH: number;
   /** `rand() / RAND_MAX`, injectable so tests are deterministic */
@@ -80,6 +85,9 @@ export class EndSequence {
   readonly start: Point;
   readonly startP2?: Point;
   readonly portal: Point;
+  readonly trigger?: EndTriggerOptions;
+  /** the light flash this ending throws */
+  readonly flash: CompleteFlash;
   readonly times: ReturnType<typeof endTimeline>;
   readonly waves: EndWave[] = [];
   readonly strips: EndStrip[] = [];
@@ -107,7 +115,9 @@ export class EndSequence {
     this.viewW = o.viewW;
     this.viewH = o.viewH;
     this.rand = o.rand ?? Math.random;
-    this.times = endTimeline(o.practice);
+    this.trigger = o.trigger;
+    this.flash = completeFlash(!!o.trigger);
+    this.times = endTimeline(o.practice, o.trigger);
   }
 
   /** the `EndLevelLayer` has been told to drop */
@@ -122,8 +132,29 @@ export class EndSequence {
 
   /** where player `n` is drawn, and how far it has spun (degrees CW) */
   pose(n: 1 | 2 = 1) {
+    return this.poseAt(n, this.t);
+  }
+
+  private poseAt(n: 1 | 2, t: number) {
     const from = n === 2 && this.startP2 ? this.startP2 : this.start;
-    return pullPose(from, this.portal, this.t);
+    return this.trigger ? triggerPullPose(from, this.portal, t, this.trigger.instant) : pullPose(from, this.portal, t);
+  }
+
+  /** whether the ending plays its sound (an End trigger's No SFX, 0x3a904c) */
+  get sfx(): boolean {
+    return !this.trigger?.noSFX;
+  }
+
+  /**
+   * The players' opacity: an End trigger's ending fades them out over 0.1 s
+   * once they arrive, or hides them at once when Instant
+   * (`playCompleteEffect`, win 0x38411d-0x384159). At an end portal they
+   * simply fly into it.
+   */
+  playerAlpha(): number {
+    if (!this.trigger || this.t < this.times.complete) return 1;
+    if (this.trigger.instant) return 0;
+    return Math.max(0, 1 - (this.t - this.times.complete) / TRIGGER_PLAYER_FADE);
   }
 
   /** the banner's scale, 0 when not shown */
@@ -133,9 +164,9 @@ export class EndSequence {
 
   /** a shake in flight, as `shakeCamera(1.755, 3, 0)` leaves it */
   shaking(): boolean {
-    if (this.practice) return false;
+    if (this.practice || this.trigger?.noEffects) return false;
     const s = this.t - this.times.complete;
-    return s >= 0 && s < COMPLETE_SHAKE_DURATION;
+    return s >= 0 && s < completeTextDelay(!!this.trigger);
   }
 
   /** every live wave with its radius and opacity */
@@ -143,7 +174,7 @@ export class EndSequence {
     const out: { wave: EndWave; radius: number; opacity: number }[] = [];
     for (const w of this.waves) {
       const s = circleWaveAt(w.spec, this.t - w.at);
-      if (s) out.push({ wave: w, ...s });
+      if (s) out.push({ wave: w, radius: s.radius, opacity: s.opacity * (w.opacity ?? 1) });
     }
     return out;
   }
@@ -169,10 +200,11 @@ export class EndSequence {
     // `GhostTrailEffect::trailSnapshot`, scheduled every 0.05 s while the
     // player is being pulled; the ghost stays in the object layer where it was
     // taken and fades on its own
+    // (an End trigger with No Effects leaves the trail off, 0x3ac55f)
+    const trail = !(this.trigger && (this.trigger.noEffects || this.trigger.instant));
     while (this.nextGhost <= Math.min(this.t, this.times.complete)) {
-      for (const n of (this.startP2 ? [1, 2] : [1]) as (1 | 2)[]) {
-        const p = pullPose(n === 2 && this.startP2 ? this.startP2 : this.start,
-          this.portal, this.nextGhost);
+      for (const n of (trail ? (this.startP2 ? [1, 2] : [1]) : []) as (1 | 2)[]) {
+        const p = this.poseAt(n, this.nextGhost);
         this.ghosts.push({ x: p.x, y: p.y, spin: p.spin, born: this.nextGhost, player: n });
       }
       this.nextGhost += GHOST_INTERVAL;
@@ -185,7 +217,21 @@ export class EndSequence {
   private onEvent(e: EndEvent, at: number) {
     const sr = this.viewW;
     const px = this.portal.x, py = this.portal.y;
+    // No Effects: none of the waves, the flash or the fireworks
+    // (`levelComplete` 0x3a8744, `showCompleteEffect` 0x3a90eb, `showCompleteText` 0x3a8c62)
+    if (this.trigger?.noEffects) return;
     if (e === "complete") {
+      if (this.trigger) {
+        // the players burst where they arrived (`playCompleteEffect`, called
+        // only for this kind of ending: 0x3a7af1-0x3a7b22)
+        const ends = this.startP2 ? [1, 2] as const : [1] as const;
+        for (const n of ends) {
+          const p = this.poseAt(n, at);
+          for (const w of TRIGGER_COMPLETE_WAVES) {
+            this.waves.push({ spec: w.spec, x: p.x, y: p.y, screen: false, at, tint: w.tint, opacity: w.opacity });
+          }
+        }
+      }
       // `levelComplete` +2232..2668: five spawnCircles and one filled wave
       for (const d of SPAWN_CIRCLE_DELAYS) {
         this.waves.push({ spec: spawnCircleWave(sr), x: px, y: py, screen: false, at: at + d, tint: "p1" });
@@ -221,7 +267,7 @@ export class EndSequence {
    * removed, and after 0.5 s it fades out over 1.5 s (`CCEaseInOut(2)`).
    */
   private playFlash(at: number) {
-    const f = COMPLETE_FLASH;
+    const f = this.flash;
     const angles: number[] = [];
     const lo = f.stripRotation - f.stripRotationVariation;
     const span = 2 * f.stripRotationVariation;
@@ -271,7 +317,7 @@ export class EndSequence {
       if (k < 0) continue;
       // `CCLightStrip::init`: width and height tween over `duration`, `CCEaseOut(2)`
       const e = Math.sqrt(Math.min(1, k));
-      const f = COMPLETE_FLASH;
+      const f = this.flash;
       out.push({
         strip: s,
         width: f.startWidth + (s.toWidth - f.startWidth) * e,

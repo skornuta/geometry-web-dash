@@ -19,6 +19,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-13b",
+    date: "13 Dec 2026",
+    title: "Level endings and moving pivots",
+    items: [
+      "Finishing a level at the end wall now throws its light rays back across the screen in a fan, as in the game, instead of a full circle.",
+      "Levels that finish with an End trigger fly your icon to the trigger's spot with a spin and a burst, and honour its No Effects, No SFX and Instant options.",
+      "Objects that spin or grow around a centre which is itself moving now follow that centre.",
+      "Rotations, scales and moves that run at the same moment are applied in the game's order.",
+    ],
+  },
+  {
     id: "2026-12-13a",
     date: "13 Dec 2026",
     title: "Scale trigger options, instant camera",

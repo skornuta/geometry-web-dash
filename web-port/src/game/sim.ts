@@ -36,7 +36,7 @@ import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type Wor
 import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
-  pairKey, pairA, pairB, collectPickup, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
+  pairKey, pairA, pairB, collectPickup, endTriggerInfo, type EndTriggerInfo, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
   handleBlockCollision, activateCustomRing, groupAnchor, gameEvent, groupIndex,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
@@ -204,6 +204,8 @@ export interface SimState {
    * real player just stays where it locked (Dash f21714 on, no pull).
    */
   endByTrigger?: boolean;
+  /** that End trigger's target and options, for the scene's ending */
+  endAt?: EndTriggerInfo;
   /**
    * Jumps made this attempt, both players together: every ground jump of the
    * cube, robot and ball (`updateJump` +5724 → `incrementJumps`) and every orb
@@ -744,6 +746,7 @@ export function cloneSim(s: SimState): SimState {
     forces: s.forces,
     ended: s.ended,
     endByTrigger: s.endByTrigger,
+    endAt: s.endAt,
     jumps: s.jumps,
     steps: s.steps,
     player: s.player.ns ? { ...s.player, ns: cloneNativeSlope(s.player.ns) } : { ...s.player },
@@ -802,6 +805,7 @@ export function restoreSim(s: SimState, snap: SimState) {
   s.dead = snap.dead;
   s.ended = snap.ended;
   s.endByTrigger = snap.endByTrigger;
+  if (!snap.endByTrigger) s.endAt = undefined;
   // `jumps` is deliberately not restored — see its field note
   s.steps = snap.steps;
   s.deathCause = snap.deathCause;
@@ -2729,13 +2733,20 @@ export function simStep(
   // x-activated one ends the level on this step: Dash locks at f21714. One
   // that is touch- or spawn-triggered, or whose group is off, does nothing
   // when merely walked past.
-  const endPassed = s.triggers !== undefined && (s.triggers.rt.endHit
-    || (!s.player.sideways && endTriggersOf(s.triggers.list).some((t) => t.channel === s.triggers!.rt.channel
+  const endHit = !!s.triggers?.rt.endHit;
+  const endTrig = !s.triggers ? undefined
+    : endHit ? (s.triggers.rt.endBy !== undefined ? s.triggers.list[s.triggers.rt.endBy] : undefined)
+    : s.player.sideways ? undefined
+    : endTriggersOf(s.triggers.list).find((t) => t.channel === s.triggers!.rt.channel
       && !t.touch && !t.spawnTriggered && !t.groups.some((g) => !groupState(s.triggers!.rt, g).enabled)
-      && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x))));
+      && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x));
+  const endPassed = endHit || !!endTrig;
   if (!s.dead && (s.player.x >= endTriggerX(s.levelLength) || endPassed)) {
     s.ended = true;
-    if (endPassed && s.player.x < endTriggerX(s.levelLength)) s.endByTrigger = true;
+    if (endPassed && s.player.x < endTriggerX(s.levelLength)) {
+      s.endByTrigger = true;
+      if (endTrig && s.triggers) s.endAt = endTriggerInfo(s.triggers.rt, endTrig);
+    }
     note(s, "level end");
   }
 }

@@ -41,3 +41,24 @@ test("Only Move is recorded for the group", async () => {
   const { s } = await run("1,2067,2,10,3,0,51,5,71,7,150,2,151,2,133,1;1,1,2,330,3,15,57,5;1,1,2,300,3,15,57,7;");
   assert.equal(s.sMove, true);
 });
+
+// `processTransformActions` reads the centre object's position each step
+test("a centre carried away by a Move trigger takes the scale's fixed point with it", async () => {
+  const { s } = await run("1,901,2,5,3,0,51,7,28,100,29,0;1,2067,2,10,3,0,51,5,71,7,150,2,151,2;1,1,2,330,3,45,57,5;1,1,2,300,3,15,57,7;");
+  const p = scalePoint(330, 45, s.scx, s.scy, s.sx, s.sy, s.sAng);
+  // about (400, 15): 400 + 2·(330 − 400), 15 + 2·(45 − 15)
+  near(p.x + s.dx, 260); near(p.y + s.dy, 75);
+});
+
+test("a centre inside the moved group keeps the scale about itself", async () => {
+  const { s } = await run("1,901,2,5,3,0,51,5,28,100,29,0;1,2067,2,10,3,0,51,5,71,7,150,2,151,2;1,1,2,330,3,45,57,5;1,1,2,300,3,15,57,5.7;");
+  const p = scalePoint(330, 45, s.scx, s.scy, s.sx, s.sy, s.sAng);
+  near(p.x + s.dx, 460); near(p.y + s.dy, 75);
+});
+
+test("a centre and its objects carried together by a shared group: the scale stays about the centre", async () => {
+  const { rt, s } = await run("1,901,2,5,3,0,51,9,28,100,29,0;1,2067,2,10,3,0,51,5,71,7,150,2,151,2;1,1,2,330,3,45,57,5.9;1,1,2,360,3,45,57,5.9;1,1,2,300,3,15,57,7.9;");
+  assert.equal(s.dx, 0); assert.equal(s.dy, 0);
+  const p = scalePoint(330, 45, s.scx, s.scy, s.sx, s.sy, s.sAng);
+  near(p.x + groupState(rt, 9).dx, 460); near(p.y, 75);
+});
