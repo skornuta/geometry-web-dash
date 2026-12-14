@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14c",
+    date: "14 Dec 2026",
+    title: "More animated decoration",
+    items: [
+      "About 80 more kinds of animated decoration now actually animate: drips, lightning, the 2.2 animated pieces and pixel-art creatures that used to sit on a single frame.",
+    ],
+  },
+  {
     id: "2026-12-14b",
     date: "14 Dec 2026",
     title: "Materials, pickup particles and on-screen animations",

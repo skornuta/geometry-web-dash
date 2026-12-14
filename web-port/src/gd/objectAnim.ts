@@ -151,40 +151,55 @@ function anim(frames: number, frameTime: number, randomStart: boolean, randomRat
  * | +2256  | 1 (untouched)         | none          |
  * | +2520  | `rand()*0.5 + 0.8`    | `rand()*0.5`  |
  *
- * Ids 1516, 1583, 1591 and 1840 have a `setupGameAnimations` entry but are
- * never flagged `m_hasCustomAnimation`, so they stay static — 1591 and 1840
- * are single-frame entries anyway.
+ * The table below is every `setupGameAnimations` entry (win 0x1ab7f0, 135
+ * `addGameAnimation` calls) with more than one frame whose id
+ * `EnhancedGameObject::customSetup` (win 0x1a4f70) flags
+ * `m_hasCustomAnimation` (+0x57a) — found by running that routine for ids
+ * 1..4699 twice, with `rand()` at 0 and at `RAND_MAX`, and reading what it
+ * stores: +0x56c the frame-time divisor (0.8 then 1.2 or 1.3), +0x558 the
+ * start offset (0 then 0.5). An earlier hand-traced table had 42 of these 122
+ * ids, so most 2.2 animated decoration stood still. Ids 1329 and 2058–2060
+ * have an entry but are not flagged by this class; 1591, 1593 and 1839–1842
+ * are single-frame entries. 142 is flagged by `EffectGameObject::customSetup`.
  */
 export const OBJECT_ANIMATION: ReadonlyMap<number, AnimationDef> = new Map([
-  // +2256 — the wave decorations, fully synced
-  [1050, anim(10, 0.05, false, 0)], [1051, anim(10, 0.05, false, 0)],
-  [1052, anim(10, 0.05, false, 0)], [1054, anim(7, 0.06, false, 0)],
-  [3000, anim(10, 0.05, false, 0)], [3001, anim(10, 0.05, false, 0)],
-  [3002, anim(10, 0.05, false, 0)], [1053, anim(6, 0.045, false, 0)],
-  [1592, anim(8, 0.045, false, 0)],
-  // +1400 — fire, water and the star
-  [920, anim(9, 0.08, true, 0.4)], [921, anim(11, 0.08, true, 0.4)],
-  [923, anim(9, 0.08, true, 0.4)], [924, anim(9, 0.08, true, 0.4)],
-  [1518, anim(6, 0.05, true, 0.4)], [1519, anim(11, 0.06, true, 0.4)],
-  [1936, anim(13, 0.07, true, 0.4)], [1937, anim(8, 0.07, true, 0.4)],
-  [1938, anim(8, 0.07, true, 0.4)], [1939, anim(8, 0.07, true, 0.4)],
-  // +112 — the bubble and the lightning
-  [1856, anim(14, 0.07, true, 0.4)], [1857, anim(3, 0.06, true, 0.4)],
-  // +412 — the 2.2 animated decoration
-  [2024, anim(5, 0.05, true, 0.4)], [2027, anim(9, 0.05, true, 0.4)],
-  [2031, anim(6, 0.05, true, 0.4)], [2032, anim(8, 0.05, true, 0.4)],
-  [2041, anim(12, 0.05, true, 0.4)], [2042, anim(7, 0.05, true, 0.4)],
-  [2043, anim(9, 0.05, true, 0.4)], [2044, anim(5, 0.05, true, 0.4)],
-  [2047, anim(11, 0.04, true, 0.4)], [2864, anim(8, 0.06, true, 0.4)],
-  [2865, anim(8, 0.06, true, 0.4)], [2887, anim(5, 0.06, true, 0.4)],
-  [2888, anim(6, 0.06, true, 0.4)], [2893, anim(4, 0.05, true, 0.4)],
-  // +1816 — the pixel-art creatures (2694 skips the frame-time jitter)
-  [2629, anim(8, 0.1, false, 0.4)], [2630, anim(4, 0.1, false, 0.4)],
-  [2694, anim(5, 0.16, false, 0)], [4300, anim(4, 0.08, false, 0.4)],
-  // +2520 — the zigzag
-  [1697, anim(3, 0.06, true, 0.5)],
-  // EffectGameObject::customSetup — the coins
-  [142, anim(4, 0.115, false, 0)], [1614, anim(4, 0.12, false, 0)],
+  // synced: no jitter, no start offset
+  [142, anim(4, 0.115, false, 0)], [1050, anim(10, 0.05, false, 0)], [1051, anim(10, 0.05, false, 0)], [1052, anim(10, 0.05, false, 0)],
+  [1053, anim(6, 0.045, false, 0)], [1054, anim(7, 0.06, false, 0)], [1516, anim(10, 0.05, false, 0)], [1592, anim(8, 0.045, false, 0)],
+  [1614, anim(4, 0.12, false, 0)], [2605, anim(8, 0.1, false, 0)], [2694, anim(5, 0.16, false, 0)], [3000, anim(10, 0.05, false, 0)],
+  [3001, anim(10, 0.05, false, 0)], [3002, anim(10, 0.05, false, 0)],
+  // frame time ÷ (rand × 0.4 + 0.8), start offset rand × 0.5
+  [920, anim(9, 0.08, true, 0.4)], [921, anim(11, 0.08, true, 0.4)], [923, anim(9, 0.08, true, 0.4)], [924, anim(9, 0.08, true, 0.4)],
+  [1518, anim(6, 0.05, true, 0.4)], [1519, anim(11, 0.06, true, 0.4)], [1583, anim(4, 0.08, true, 0.4)], [1618, anim(7, 0.05, true, 0.4)],
+  [1849, anim(6, 0.07, true, 0.4)], [1850, anim(5, 0.1, true, 0.4)], [1851, anim(8, 0.07, true, 0.4)], [1852, anim(8, 0.07, true, 0.4)],
+  [1853, anim(8, 0.08, true, 0.4)], [1854, anim(14, 0.07, true, 0.4)], [1855, anim(16, 0.06, true, 0.4)], [1856, anim(14, 0.07, true, 0.4)],
+  [1857, anim(3, 0.06, true, 0.4)], [1858, anim(8, 0.08, true, 0.4)], [1860, anim(11, 0.05, true, 0.4)], [1936, anim(13, 0.07, true, 0.4)],
+  [1937, anim(8, 0.07, true, 0.4)], [1938, anim(8, 0.07, true, 0.4)], [1939, anim(8, 0.07, true, 0.4)], [2020, anim(6, 0.05, true, 0.4)],
+  [2021, anim(6, 0.05, true, 0.4)], [2022, anim(6, 0.05, true, 0.4)], [2023, anim(3, 0.06, true, 0.4)], [2024, anim(5, 0.05, true, 0.4)],
+  [2025, anim(12, 0.05, true, 0.4)], [2026, anim(6, 0.05, true, 0.4)], [2027, anim(9, 0.05, true, 0.4)], [2028, anim(5, 0.05, true, 0.4)],
+  [2029, anim(11, 0.05, true, 0.4)], [2030, anim(7, 0.05, true, 0.4)], [2031, anim(6, 0.05, true, 0.4)], [2032, anim(8, 0.05, true, 0.4)],
+  [2033, anim(8, 0.05, true, 0.4)], [2034, anim(5, 0.08, true, 0.4)], [2035, anim(6, 0.05, true, 0.4)], [2036, anim(5, 0.05, true, 0.4)],
+  [2037, anim(9, 0.05, true, 0.4)], [2038, anim(4, 0.05, true, 0.4)], [2039, anim(8, 0.05, true, 0.4)], [2040, anim(6, 0.05, true, 0.4)],
+  [2041, anim(12, 0.05, true, 0.4)], [2042, anim(7, 0.05, true, 0.4)], [2043, anim(9, 0.05, true, 0.4)], [2044, anim(5, 0.05, true, 0.4)],
+  [2045, anim(12, 0.05, true, 0.4)], [2046, anim(9, 0.05, true, 0.4)], [2047, anim(11, 0.04, true, 0.4)], [2048, anim(3, 0.05, true, 0.4)],
+  [2049, anim(3, 0.05, true, 0.4)], [2050, anim(4, 0.05, true, 0.4)], [2051, anim(9, 0.05, true, 0.4)], [2052, anim(7, 0.05, true, 0.4)],
+  [2053, anim(7, 0.05, true, 0.4)], [2054, anim(8, 0.05, true, 0.4)], [2055, anim(9, 0.05, true, 0.4)], [2864, anim(8, 0.06, true, 0.4)],
+  [2865, anim(8, 0.06, true, 0.4)], [2867, anim(12, 0.06, true, 0.4)], [2868, anim(3, 0.06, true, 0.4)], [2869, anim(13, 0.05, true, 0.4)],
+  [2870, anim(12, 0.05, true, 0.4)], [2871, anim(8, 0.05, true, 0.4)], [2872, anim(12, 0.05, true, 0.4)], [2873, anim(5, 0.05, true, 0.4)],
+  [2874, anim(4, 0.05, true, 0.4)], [2875, anim(7, 0.05, true, 0.4)], [2876, anim(8, 0.05, true, 0.4)], [2877, anim(10, 0.06, true, 0.4)],
+  [2878, anim(12, 0.06, true, 0.4)], [2879, anim(4, 0.06, true, 0.4)], [2880, anim(12, 0.05, true, 0.4)], [2881, anim(9, 0.05, true, 0.4)],
+  [2882, anim(7, 0.05, true, 0.4)], [2883, anim(7, 0.05, true, 0.4)], [2884, anim(6, 0.05, true, 0.4)], [2885, anim(8, 0.05, true, 0.4)],
+  [2886, anim(5, 0.05, true, 0.4)], [2887, anim(5, 0.06, true, 0.4)], [2888, anim(6, 0.06, true, 0.4)], [2889, anim(4, 0.06, true, 0.4)],
+  [2890, anim(8, 0.05, true, 0.4)], [2891, anim(4, 0.05, true, 0.4)], [2892, anim(2, 0.05, true, 0.4)], [2893, anim(4, 0.05, true, 0.4)],
+  [2894, anim(8, 0.05, true, 0.4)],
+  // frame time ÷ (rand × 0.5 + 0.8), start offset rand × 0.5 — the zigzags
+  [1697, anim(3, 0.06, true, 0.5)], [1698, anim(2, 0.06, true, 0.5)], [1699, anim(2, 0.06, true, 0.5)],
+  // frame time ÷ (rand × 0.4 + 0.8), no start offset — the pixel-art creatures
+  [2223, anim(4, 0.1, false, 0.4)], [2246, anim(8, 0.1, false, 0.4)], [2629, anim(8, 0.1, false, 0.4)], [2630, anim(4, 0.1, false, 0.4)],
+  [3119, anim(5, 0.16, false, 0.4)], [3120, anim(12, 0.16, false, 0.4)], [3121, anim(10, 0.16, false, 0.4)], [3219, anim(8, 0.16, false, 0.4)],
+  [3303, anim(4, 0.12, false, 0.4)], [3304, anim(5, 0.12, false, 0.4)], [3482, anim(6, 0.12, false, 0.4)], [3483, anim(6, 0.12, false, 0.4)],
+  [3484, anim(6, 0.12, false, 0.4)], [3492, anim(4, 0.12, false, 0.4)], [3493, anim(4, 0.12, false, 0.4)], [4211, anim(4, 0.12, false, 0.4)],
+  [4300, anim(4, 0.08, false, 0.4)],
 ]);
 
 /**

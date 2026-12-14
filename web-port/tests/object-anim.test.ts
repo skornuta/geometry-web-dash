@@ -193,3 +193,17 @@ test("Animate Only When Active: a trigger that fires while the object is off scr
   // the attempt restarts and the fires are gone: back to waiting
   assert.equal(activeOnlyStart(st, -1, 0.01), -1);
 });
+
+test("every id the game's setup flags as animated has its frame count and timing", async () => {
+  // `setupGameAnimations` (win 0x1ab7f0) x `EnhancedGameObject::customSetup` (win 0x1a4f70)
+  const { OBJECT_ANIMATION } = await import("../src/gd/objectAnim.ts");
+  assert.equal(OBJECT_ANIMATION.size, 123);
+  const row = (id: number) => { const a = OBJECT_ANIMATION.get(id)!; return [a.frames, a.frameTime, a.randomStart, a.randomRate]; };
+  assert.deepEqual(row(2049), [3, 0.05, true, 0.4], "2.2 animated decoration");
+  assert.deepEqual(row(2871), [8, 0.05, true, 0.4]);
+  assert.deepEqual(row(1852), [8, 0.07, true, 0.4], "the drops");
+  assert.deepEqual(row(1698), [2, 0.06, true, 0.5], "a zigzag");
+  assert.deepEqual(row(3120), [12, 0.16, false, 0.4], "a pixel-art creature");
+  assert.deepEqual(row(2605), [8, 0.1, false, 0], "synced");
+  for (const id of [1591, 1593, 1839, 1840, 2058, 1329]) assert.equal(OBJECT_ANIMATION.has(id), false, `${id} stays still`);
+});
