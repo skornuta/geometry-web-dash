@@ -758,12 +758,13 @@ test("a spider with nothing above it lands on the mode's ceiling, not the level'
   assert.ok(band, "the spider has a floor and ceiling band like the ball");
   // measured from Fingerdash's real run: the spider rests exactly 106.5 from the camera centre
   // (a 120 edge less its half-size 13.5)
-  assert.equal(band.above, 106.5);
+  // and its ceiling is 270 over that floor, not 240 (B's spike over the spider portal)
+  assert.equal(band.above, 136.5);
   assert.equal(band.below, 106.5);
   const up = playerAt("spider", { y: 240, cameraYCenter: 240 });
   spiderTeleport(up, world);
   assert.equal(up.gravityFlipped, true);
-  assert.equal(up.y, 240 + 106.5, "teleport up with no ceiling stops at the band's top");
+  assert.equal(up.y, 240 + 136.5, "teleport up with no ceiling stops at the band's top");
   const down = playerAt("spider", { y: 300, cameraYCenter: 240, gravityFlipped: true });
   spiderTeleport(down, world);
   assert.equal(down.gravityFlipped, false);
@@ -771,7 +772,7 @@ test("a spider with nothing above it lands on the mode's ceiling, not the level'
   // a free-mode spider has no band: it keeps the old far fallbacks rather than sticking
   const free = playerAt("spider", { y: 240, cameraYCenter: 240, freeMode: true });
   spiderTeleport(free, world);
-  assert.ok(free.y > 240 + 106.5, "a free spider is unconfined");
+  assert.ok(free.y > 240 + 136.5, "a free spider is unconfined");
 });
 
 test("a free-mode portal's camera settings (112 / 113 / 114) stay until another portal edits them", () => {

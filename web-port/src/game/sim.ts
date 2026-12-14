@@ -1219,6 +1219,10 @@ function fireTouchedOrb(
   } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
   linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
+  // the click went to the ring: a UFO does not flap on it as well. Under a
+  // gravity ring the flap pointed the other way and undid the ring's launch,
+  // so a UFO holding a blue orb turned back instead of carrying on.
+  player.justHeld = false;
   // The button itself (+0x985) is another flag. A jump ring clears it for a
   // ball, a swing or a spider (`ringJump`, win 0x3995be-0x399601), but the
   // drop ring (type 32, the black orb) takes its own branch at 0x3991f8,

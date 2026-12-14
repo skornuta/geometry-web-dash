@@ -82,6 +82,8 @@ export const DEFAULT_CAMERA_Y_CENTER = 240 - GD_Y_OFFSET;
  * flying modes, 120 for the ball. The player's centre stops that edge minus its
  * own half-size short of it.
  */
+/** the distance between the spider's floor and ceiling */
+const SPIDER_HEIGHT = 270;
 const BAND_EDGE: Partial<Record<Gamemode, number>> = { ship: 150, ufo: 150, wave: 150, ball: 120, spider: 120 };
 
 /**
@@ -139,6 +141,13 @@ export function bandFor(mode: Gamemode, mini: boolean, zoom = 1): { below: numbe
   if (base === undefined) return null;
   const edge = scaledBandEdge(base, zoom);
   const reach = edge - bandHalf(mode, mini);
+  // The spider's ground pair is 270 apart (`getModeHeight`, win 0x211d50:
+  // 270 for every mode that is not a flier or a ball), with the floor where
+  // the 240 band puts it: Fingerdash's real spider rests 106.5 under the
+  // centre, and B (online 87175350, 84 %) hangs a spike 129 over and under
+  // its spider portal to kill whoever lands on either ground - one a 240 band
+  // never reaches.
+  if (mode === "spider") return { below: reach, above: scaledBandEdge(SPIDER_HEIGHT / 2, zoom) * 2 - edge - bandHalf(mode, mini) };
   return { below: reach, above: reach };
 }
 

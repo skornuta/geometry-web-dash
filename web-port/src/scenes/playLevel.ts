@@ -1579,9 +1579,17 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       [inner * k, 0.65, 1, 1, 1],
     ];
     if (gigaHack().solidWaveTrail) passes.length = 1;
-    // One ribbon, not a quad per segment: `updateStroke` (win 0x2b8ef0) offsets
-    // each point once and neighbouring segments share it, so a turn is a
-    // sharp mitre. Separate quads left a V notch on the outside of every turn.
+    // `updateStroke` (win 0x2b8ef0) draws one quad per segment. Its offset is
+    // the segment's own perpendicular (0x2b928f-0x2b92ff); each end is then
+    // pushed out along the segment by width x tan(slope) on one side only
+    // (0x2b943a-0x2b95d3) - the outside of the turn, where it meets the next
+    // segment's in a point - while the inside keeps the plain perpendicular
+    // and the two quads overlap there. The narrow white pass pulls that inside
+    // end in by the same amount instead, so its quads meet without overlapping.
+    // (Joining both sides through one shared mitre folded the quad over
+    // whenever the newest segment was shorter than the mitre, which threw a
+    // spike out of the trail at every turn.) APPROXIMATION: the small forward
+    // shift the game gives the head point (0x2b9366-0x2b9416) is left out.
     const pts: number[] = [];
     w.forEachSegment((x0, y0, x1, y1) => {
       if (pts.length === 0) pts.push(x0, y0);
@@ -1589,33 +1597,41 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     });
     const n = pts.length / 2;
     if (n < 2) return;
-    // unit normal of each segment, then the mitre at each point
-    const nx: number[] = [], ny: number[] = [];
+    // each segment's unit direction and length
+    const dx: number[] = [], dy: number[] = [], len: number[] = [];
     for (let i = 0; i + 1 < n; i++) {
-      const dx = pts[2 * i + 2] - pts[2 * i], dy = pts[2 * i + 3] - pts[2 * i + 1];
-      const l = Math.hypot(dx, dy) || 1;
-      nx.push(-dy / l); ny.push(dx / l);
+      const ex = pts[2 * i + 2] - pts[2 * i], ey = pts[2 * i + 3] - pts[2 * i + 1];
+      const l = Math.hypot(ex, ey);
+      dx.push(l > 0 ? ex / l : 1); dy.push(l > 0 ? ey / l : 0); len.push(l);
     }
-    const mx: number[] = [], my: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const a = Math.max(0, i - 1), b = Math.min(n - 2, i);
-      let ax = nx[a] + nx[b], ay = ny[a] + ny[b];
-      const l = Math.hypot(ax, ay);
-      if (l < 1e-6) { ax = nx[b]; ay = ny[b]; } else { ax /= l; ay /= l; }
-      // 1/cos of half the turn, capped as a mitre limit
-      const k = 1 / Math.max(0.25, ax * nx[b] + ay * ny[b]);
-      mx.push(ax * k); my.push(ay * k);
+    // at each inner point: which side is outside the turn (+1 left of travel,
+    // -1 right, 0 straight) and tan of half the turn, capped as a mitre limit
+    const side: number[] = [0], reach: number[] = [0];
+    for (let i = 1; i + 1 < n; i++) {
+      const cross = dx[i - 1] * dy[i] - dy[i - 1] * dx[i], dot = dx[i - 1] * dx[i] + dy[i - 1] * dy[i];
+      side.push(len[i - 1] === 0 || len[i] === 0 ? 0 : -Math.sign(cross));
+      reach.push(Math.min(4, Math.abs(cross) / Math.max(1e-6, 1 + dot)));
     }
-    for (const [half, a, r, g, b] of passes) {
-      if (half <= 0) continue;
+    side.push(0); reach.push(0);
+    passes.forEach(([half, a, r, g, b], pass) => {
+      if (half <= 0) return;
       for (let i = 0; i + 1 < n; i++) {
+        if (len[i] === 0) continue;
         const x0 = pts[2 * i], y0 = pts[2 * i + 1], x1 = pts[2 * i + 2], y1 = pts[2 * i + 3];
-        const o0x = mx[i] * half, o0y = my[i] * half, o1x = mx[i + 1] * half, o1y = my[i + 1] * half;
+        const ux = dx[i], uy = dy[i], px = -uy * half, py = ux * half;
+        // how far each end's left / right corner slides along the segment
+        // (positive = outward, past the point)
+        const slide = (at: number, left: boolean) => {
+          const out = side[at] === (left ? 1 : -1);
+          if (out) return reach[at] * half;
+          return pass === 0 || side[at] === 0 ? 0 : -Math.min(reach[at] * half, len[i] / 2);
+        };
+        const aL = slide(i, true), aR = slide(i, false), bL = slide(i + 1, true), bR = slide(i + 1, false);
         renderer.drawQuadRaw(white.tex, "normal",
-          x0 + o0x, y0 + o0y, 0, 0, a, x1 + o1x, y1 + o1y, 1, 0, a,
-          x1 - o1x, y1 - o1y, 1, 1, a, x0 - o0x, y0 - o0y, 0, 1, a, r, g, b);
+          x0 - ux * aL + px, y0 - uy * aL + py, 0, 0, a, x1 + ux * bL + px, y1 + uy * bL + py, 1, 0, a,
+          x1 + ux * bR - px, y1 + uy * bR - py, 1, 1, a, x0 - ux * aR - px, y0 - uy * aR - py, 0, 1, a, r, g, b);
       }
-    }
+    });
   };
 
   let last = performance.now();

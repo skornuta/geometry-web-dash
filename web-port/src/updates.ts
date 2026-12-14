@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14f",
+    date: "14 Dec 2026",
+    title: "Wave trail, blue orbs and the spider's ceiling",
+    items: [
+      "The wave's trail no longer throws a spike out of every turn: each stretch is drawn on its own, the way the game draws it.",
+      "A UFO that clicks and holds a blue or green orb keeps going the way the orb sent it instead of turning back until you click again.",
+      "The spider's ceiling is where the game puts it, one block higher than before. Levels that guard the ceiling with a spike (B at 84%) kill you there again instead of letting you run along it.",
+    ],
+  },
+  {
     id: "2026-12-14e",
     date: "14 Dec 2026",
     title: "Faster on big levels",
