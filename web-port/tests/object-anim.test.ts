@@ -155,3 +155,11 @@ test("an object animated on trigger ignores a plain single frame", async () => {
   const held = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 123: 1, 462: 4 }), 0)!;
   for (const t of [0, 0.07, 0.31]) assert.equal(frameIndexAt(held, t), frameIndexAt(plain, t));
 });
+
+test("a single-colour object set to Base (key 497 = 1) no longer counts as detail for pulses", async () => {
+  // getRelativeSpriteColor 0x1a1ab0-0x1a1af9
+  const { soleColourIsDetail } = await import("../src/gd/triggers.ts");
+  assert.equal(soleColourIsDetail((await objectOf({ 1: 1836, 2: 0, 3: 0, 21: 16 })).props), true);
+  assert.equal(soleColourIsDetail((await objectOf({ 1: 1836, 2: 0, 3: 0, 21: 16, 497: 1 })).props), false);
+  assert.equal(soleColourIsDetail((await objectOf({ 1: 1836, 2: 0, 3: 0, 21: 16, 497: 2 })).props), true);
+});

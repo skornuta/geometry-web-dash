@@ -2330,6 +2330,21 @@ export function scaledHSV(hsv: HSV, f: number): HSV {
 const GROUP_HITS: Pulse[] = [];
 
 /**
+ * Whether the one colour of a single-colour object whose art is detail-typed
+ * counts as its detail colour — what Main Only / Detail Only pulses go by.
+ * `GameObject::getRelativeSpriteColor` (win 0x1a1ab0), kept in +0x416 by
+ * `setupCustomSprites` (0x1c2222) and read by `colorForMode` (0x1a205b): it
+ * does, unless the object's Custom Colour Type (key 497, `m_customColorType`
+ * +0x418) is 1, "Base".
+ * APPROXIMATION: with the type left at 0 the game asks a per-object flag
+ * (+0x514, set for a few ids in `customSetup`) that is not ported; those ids
+ * are taken as detail.
+ */
+export function soleColourIsDetail(props: Map<number, string>): boolean {
+  return propInt(props, 497, 0) !== 1;
+}
+
+/**
  * Every live group pulse laid over a colour, in 0..255.
  *
  * `mainOnly` (key 65) and `detailOnly` (key 66) choose which of an object's two

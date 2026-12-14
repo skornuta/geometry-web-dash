@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-13d",
+    date: "13 Dec 2026",
+    title: "Gradient shapes",
+    items: [
+      "Gradients set to vertex mode are now drawn as the four-cornered shape their creator placed, instead of a plain rectangle.",
+      "A single-colour object set to use its colour as Base now answers Main Only and Detail Only pulses that way.",
+    ],
+  },
+  {
     id: "2026-12-13c",
     date: "13 Dec 2026",
     title: "Keyframe animations",

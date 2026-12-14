@@ -40,7 +40,8 @@ import {
 } from "../gd/enterEffect.ts";
 import {
   buildTriggers, groupState, orbitGroups, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
-  resolveColor as channelColor, applyGroupPulses, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup, scalePoint, scaleSize } from "../gd/triggers.ts";
+  resolveColor as channelColor, applyGroupPulses, soleColourIsDetail, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup, scalePoint, scaleSize } from "../gd/triggers.ts";
+import { gradientCorners } from "../gd/gradient.ts";
 import {
   animationFor, frameIndexAt, rotationFor, type AnimTiming,
 } from "../gd/objectAnim.ts";
@@ -591,7 +592,8 @@ export class LevelScene {
           ? propInt(props, P.SECONDARY_COLOR, secondaryCh)
           : propInt(props, P.MAIN_COLOR, propInt(props, P.SECONDARY_COLOR, primaryCh));
         const c = this.boundChannel(ch) ?? fallback;
-        return withOpacity({ ...c, detail: true });
+        // (a single-colour object set to "Base" answers pulses as a base colour)
+        return withOpacity({ ...c, detail: secondaryCh >= 0 || soleColourIsDetail(props) });
       }
       default:
         return withOpacity(fallback);
@@ -2255,17 +2257,10 @@ export class LevelScene {
     const S = tone(propInt(props, P.MAIN_COLOR, 0), alpha);
     const E = tone(propInt(props, P.SECONDARY_COLOR, 0), alpha);
     if (S.a <= 0 && E.a <= 0) return;
-    let x0 = camX - viewW / 2 - 20, x1 = camX + viewW / 2 + 20;
-    let y0 = camY - viewH / 2 - 20, y1 = camY + viewH / 2 + 20;
-    const up = this.groupAnchor(propInt(props, 203, 0));
-    const down = this.groupAnchor(propInt(props, 204, 0));
-    const l = this.groupAnchor(propInt(props, 205, 0));
-    const rr = this.groupAnchor(propInt(props, 206, 0));
-    if (down) y0 = down.y;
-    if (up) y1 = up.y;
-    if (l) x0 = l.x;
-    if (rr) x1 = rr.x;
-    if (x1 <= x0 || y1 <= y0) return;
+    const q = gradientCorners(props, {
+      x0: camX - viewW / 2 - 20, x1: camX + viewW / 2 + 20, y0: camY - viewH / 2 - 20, y1: camY + viewH / 2 + 20,
+    }, (g) => this.groupAnchor(g));
+    if (!q) return;
     const th = (-propFloat(props, P.ROTATION, 0) * Math.PI) / 180;
     let ux = Math.cos(th), uy = Math.sin(th);
     const c = Math.SQRT2, h2 = 1 / (Math.abs(ux) + Math.abs(uy));
@@ -2284,7 +2279,7 @@ export class LevelScene {
     }
     const blend: BlendMode = propInt(props, 174, 0) === 1 ? "additive" : "normal";
     r.drawColorQuad(this.whiteTex, 0.5, 0.5, blend, [
-      { x: x0, y: y1, ...tl }, { x: x1, y: y1, ...tr }, { x: x1, y: y0, ...br }, { x: x0, y: y0, ...bl },
+      { ...q.tl, ...tl }, { ...q.tr, ...tr }, { ...q.br, ...br }, { ...q.bl, ...bl },
     ]);
   }
 
