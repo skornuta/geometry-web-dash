@@ -1815,7 +1815,7 @@ function stepCore(
   player.dartSlideT = Math.max(0, (player.dartSlideT ?? 0) - 1);
   player.hitHeadT = Math.max(0, (player.hitHeadT ?? 0) - 1);
   player.flipOnHitT = Math.max(0, (player.flipOnHitT ?? 0) - 1);
-  for (const it of world.nearInteractives(b, s.triggers?.rt)) {
+  for (const it of world.nearInteractives(b, s.triggers?.rt, true)) {
     if (it.kind !== "special" || !touchesRect(b, it)) continue;
     switch (SPECIAL_BLOCKS.get(it.id)) {
       case "D": player.dartSlideT = 2; break;
@@ -1841,7 +1841,7 @@ function stepCore(
   // first. Same rules as the main pass below, which then skips these.
   const padsFired = new Set<number>();
   const padBox: Box = player.mode === "wave" ? ib : b;
-  for (const it of world.nearInteractives(padBox, s.triggers?.rt)) {
+  for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
     if (it.id === 67 && !gravityPadFaces(it, player)) continue;
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
@@ -1868,8 +1868,8 @@ function stepCore(
   // this runs 240x a second across thousands of autopilot clones — so only pay
   // for the copy when something has actually been broken.
   const near = s.destroyed.size === 0
-    ? world.near(b, rt)
-    : world.near(b, rt).filter((c) => !s.destroyed.has(c.index));
+    ? world.near(b, rt, true)
+    : world.near(b, rt, true).filter((c) => !s.destroyed.has(c.index));
   // **Native slopes** (`NATIVE_SLOPES`): the transcribed routine, driven as
   // the game drives it — flags aged in `preCollision`, each slope offered to
   // `collidedWithSlope`, the ride-end launch in `postCollision` (below).
@@ -2295,7 +2295,7 @@ function stepCore(
   /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
   let passBox = pb;
   const startedWave = player.mode === "wave";
-  for (const it of world.nearInteractives(pb, s.triggers?.rt)) {
+  for (const it of world.nearInteractives(pb, s.triggers?.rt, true)) {
     const was = s.touching.has(it.index);
     // **The box is the one the pass started with**, whatever a portal earlier
     // in the pass turns the player into (`getObjectRect()` reads the size the

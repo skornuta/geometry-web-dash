@@ -249,7 +249,10 @@ export function animationFor(o: LevelObject, index: number): AnimTiming | null {
   const out: AnimTiming = {
     frames: def.frames,
     frameTime,
-    offset: def.randomStart ? hash01(index, 4) * 0.5 : 0,
+    // `EnhancedGameObject::saveActiveColors` (win 0x1a4bd0): with Randomize
+    // Start (key 106, +0x590) an object the table gave no offset starts
+    // `rand() / 32767` seconds in; without it the offset is cleared.
+    offset: def.randomStart ? hash01(index, 4) * 0.5 : propInt(o.props, 106, 0) !== 0 ? hash01(index, 4) : 0,
     reversed: useSpeed && speed < 0,
   };
   const single = propInt(o.props, 462, 0);

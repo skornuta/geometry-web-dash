@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-13e",
+    date: "13 Dec 2026",
+    title: "Extended collision and random starts",
+    items: [
+      "Objects stretched to a huge size now only register a touch near their middle, unless the level's creator switched on Extended Collision for them. This is how the game behaves, and some levels rely on it.",
+      "Animated decorations set to Randomize Start no longer all move in step.",
+    ],
+  },
+  {
     id: "2026-12-13d",
     date: "13 Dec 2026",
     title: "Gradient shapes",

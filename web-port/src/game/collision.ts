@@ -49,6 +49,8 @@ export interface Collider {
   oy?: number;
   /** group ids this collider belongs to (M5); empty for the vast majority */
   groups: number[];
+  /** the section the object is filed under (`objectSection`); absent with Extended Collision — always tested */
+  sec?: number;
   /** set for round hazards (saws/blades) — tested as a circle, not a box */
   radius?: number;
   /** a round hazard tested circle-vs-circle — see `hitsHazard` */
@@ -68,6 +70,9 @@ export interface Collider {
 export type InteractiveKind = "portal" | "orb" | "pad" | "speed" | "coin" | "collect" | "special";
 
 export interface Interactive {
+  /** as `Collider.sec`; `sox` is the hitbox's x offset from the object, when it has one */
+  sec?: number;
+  sox?: number;
   kind: InteractiveKind;
   /** index into CollisionWorld.interactives — the trigger identity */
   index: number;
@@ -106,6 +111,27 @@ export interface Box {
 
 /** column width for the spatial index */
 const COL = 60;
+
+/**
+ * **Sections.** `GJBaseGameLayer::addToSection` (win 0x226500) files every
+ * object under the 100-unit column its position is in (the scale at +0x36a0
+ * is 0.01; a position at or left of 0 is column 0), and
+ * `GJBaseGameLayer::checkCollisions` (0x2141ac-0x21444e) only tests the
+ * player against the objects of its own column and the one either side. So
+ * an object scaled far past its column is only ever hit near its middle —
+ * unless it has **Extended Collision** (key 511, `m_hasExtendedCollision`
+ * +0x280), which puts it on a list that is always tested (+0x35e0,
+ * 0x226a5a-0x226ab9, 0x214453-0x21446e).
+ * The row scale (+0x36a4) is 0 outside platformer levels (0x23adf0-0x23ae17),
+ * so there every object is in the one row.
+ */
+export function objectSection(x: number): number {
+  return x > 0 ? Math.trunc(x * Math.fround(0.01)) : 0;
+}
+/** the column the player is in (its position is a float) */
+export function playerSection(x: number): number {
+  return x > 0 ? Math.trunc(Math.fround(Math.fround(x) * Math.fround(0.01))) : 0;
+}
 
 /**
  * Fallback only — see `HITBOXES` in `src/gd/hitboxes.ts` for the real thing.
@@ -406,6 +432,7 @@ export class CollisionWorld {
           index: objIndex,
         };
         if (ox || oy) { c.ox = ox; c.oy = oy; }
+        if (!propBool(o.props, 511)) c.sec = objectSection(o.x);
         if (def.type === 21) c.breakable = true;
         if (def.kind === "slope") c.slope = slopeCorner(o.props);
         if (groups.some((g) => this.movable.has(g))) {
@@ -426,6 +453,7 @@ export class CollisionWorld {
         // Deadlocked's teleports at -53 and -46 degrees: the enclosing box
         // fired them at its empty corners, frames before the real runs
         if (obb) it.obb = obb;
+        if (!propBool(o.props, 511)) { it.sec = objectSection(o.x); if (ox) it.sox = ox; }
         if (groups.some((g) => this.movable.has(g))) {
           it.groups = groups;
           this.interactives.push(it);
@@ -468,13 +496,20 @@ export class CollisionWorld {
   private idynClusters: DynCluster<Interactive>[] | null = null;
   private scratch: number[] = [];
 
-  near(box: Box, rt?: TriggerRuntime): Collider[] {
+  /**
+   * `player`: `box` is the player's, in its collision pass — the section rule
+   * applies (see `objectSection`). Other probes (the spider's column, a whole
+   * view to draw) see every collider.
+   */
+  near(box: Box, rt?: TriggerRuntime, player = false): Collider[] {
     const from = Math.floor((box.x - box.hw) / COL);
     const to = Math.floor((box.x + box.hw) / COL);
     const out: Collider[] = [];
+    const ps = player ? playerSection(box.x) : -1;
+    const off = (sec: number | undefined) => ps >= 0 && sec !== undefined && (sec - ps > 1 || ps - sec > 1);
     for (let i = from; i <= to; i++) {
       const bucket = this.columns.get(i);
-      if (bucket) for (const b of bucket) out.push(b);
+      if (bucket) for (const b of bucket) if (!off(b.sec)) out.push(b);
     }
     this.dynClusters ??= buildClusters(this.dynamic, this.movable);
     for (const di of dynCandidates(this.dynClusters, box.x, box.hw + COL, rt, this.scratch)) {
@@ -482,6 +517,8 @@ export class CollisionWorld {
       const t = placeInGroups(c.x, c.y, c.groups, rt);
       if (!t) continue;
       if (Math.abs(t.x - box.x) > box.hw + c.hw + COL) continue;
+      // (a moved object is filed again where it now is, `updateObjectSection`)
+      if (c.sec !== undefined && off(objectSection(t.x - (c.ox ?? 0)))) continue;
       const cs = t.sx !== 1 || t.sy !== 1 ? { ...c, hw: c.hw * Math.abs(t.sx), hh: c.hh * Math.abs(t.sy) } : c;
       if (!t.rot && !t.face) { out.push(t.x !== c.x || t.y !== c.y || cs !== c ? { ...cs, x: t.x, y: t.y } : c); continue; }
       out.push(rotated(cs, t.x, t.y, t.face));
@@ -509,13 +546,15 @@ export class CollisionWorld {
    * units before the ship reaches them — left in place, they fired on a ship
    * that the real run flies underneath (f5266, f5342).
    */
-  nearInteractives(box: Box, rt?: TriggerRuntime): Interactive[] {
+  nearInteractives(box: Box, rt?: TriggerRuntime, player = false): Interactive[] {
     const from = Math.floor((box.x - box.hw) / COL);
     const to = Math.floor((box.x + box.hw) / COL);
     const out: Interactive[] = [];
+    const ps = player ? playerSection(box.x) : -1;
+    const off = (sec: number | undefined) => ps >= 0 && sec !== undefined && (sec - ps > 1 || ps - sec > 1);
     for (let i = from; i <= to; i++) {
       const bucket = this.icolumns.get(i);
-      if (bucket) for (const b of bucket) out.push(b);
+      if (bucket) for (const b of bucket) if (!off(b.sec)) out.push(b);
     }
     this.idynClusters ??= buildClusters(this.idynamic, this.movable);
     for (const di of dynCandidates(this.idynClusters, box.x, box.hw + COL, rt, this.scratch)) {
@@ -523,6 +562,7 @@ export class CollisionWorld {
       const t = placeInGroups(it.x, it.y, it.groups!, rt);
       if (!t) continue;
       if (Math.abs(t.x - box.x) > box.hw + it.hw + COL) continue;
+      if (it.sec !== undefined && off(objectSection(t.x - (it.sox ?? 0)))) continue;
       out.push(t.x !== it.x || t.y !== it.y ? { ...it, x: t.x, y: t.y } : it);
     }
     return out;

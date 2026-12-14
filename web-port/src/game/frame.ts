@@ -100,12 +100,12 @@ export class LocalWorld {
     this.frame = { sideways: frame.sideways, reversed: frame.reversed };
   }
 
-  near(box: Box, rt?: TriggerRuntime): Collider[] {
-    return this.world.near(boxToWorld(this.frame, box), rt).map((c) => colliderToLocal(this.frame, c));
+  near(box: Box, rt?: TriggerRuntime, player = false): Collider[] {
+    return this.world.near(boxToWorld(this.frame, box), rt, player).map((c) => colliderToLocal(this.frame, c));
   }
 
-  nearInteractives(box: Box, rt?: TriggerRuntime): Interactive[] {
-    return this.world.nearInteractives(boxToWorld(this.frame, box), rt)
+  nearInteractives(box: Box, rt?: TriggerRuntime, player = false): Interactive[] {
+    return this.world.nearInteractives(boxToWorld(this.frame, box), rt, player)
       .map((it) => interactiveToLocal(this.frame, it));
   }
 

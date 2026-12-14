@@ -163,3 +163,13 @@ test("a single-colour object set to Base (key 497 = 1) no longer counts as detai
   assert.equal(soleColourIsDetail((await objectOf({ 1: 1836, 2: 0, 3: 0, 21: 16, 497: 1 })).props), false);
   assert.equal(soleColourIsDetail((await objectOf({ 1: 1836, 2: 0, 3: 0, 21: 16, 497: 2 })).props), true);
 });
+
+test("Randomize Start (key 106) gives a synced animation its own start offset", async () => {
+  // EnhancedGameObject::saveActiveColors 0x1a4bd0: rand() / 32767 seconds, per object
+  const plain = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100 }), 5)!;
+  assert.equal(plain.offset, 0);
+  const a = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 106: 1 }), 5)!;
+  const b = animationFor(await objectOf({ 1: 3002, 2: 100, 3: 100, 106: 1 }), 6)!;
+  assert.ok(a.offset >= 0 && a.offset < 1 && b.offset >= 0 && b.offset < 1);
+  assert.notEqual(a.offset, b.offset);
+});
