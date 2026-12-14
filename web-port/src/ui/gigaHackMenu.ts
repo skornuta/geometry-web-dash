@@ -126,6 +126,15 @@ function entryRow(e: GigaHackEntry, sub: boolean, options: HTMLElement | null): 
     repaint.push(paint);
     input.addEventListener("input", () => { setGigaHack({ [e.id]: Number(input.value) }); paint(); applyTheme(); });
     row.append(text, value, input);
+  } else if (e.kind === "color") {
+    row.style.cursor = "default";
+    const input = css(document.createElement("input"), "width:34px;height:16px;padding:0;border:1px solid rgba(255,255,255,.25);background:none;cursor:pointer");
+    input.type = "color";
+    const paint = () => { input.value = String(gigaHack()[e.id]); };
+    repaint.push(paint);
+    paint();
+    input.addEventListener("input", () => setGigaHack({ [e.id]: input.value }));
+    row.append(text, input);
   } else if (e.kind === "text") {
     row.style.cursor = "default";
     const input = css(document.createElement("input"),

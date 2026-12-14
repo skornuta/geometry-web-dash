@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14g",
+    date: "14 Dec 2026",
+    title: "Pick your wave trail colour",
+    items: [
+      "Giga-Hack (Tab, also while paused) has Custom Wave Trail Colour under Cosmetic: turn it on and pick any colour for the wave's trail.",
+      "Noclip no longer freezes you in mid-air when you fly off the top of a level.",
+    ],
+  },
+  {
     id: "2026-12-14f",
     date: "14 Dec 2026",
     title: "Wave trail, blue orbs and the spider's ceiling",

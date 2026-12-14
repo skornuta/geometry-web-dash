@@ -95,6 +95,8 @@ export const GIGAHACK_DEFAULTS = {
   autoPickupCoins: false,
   solidWaveTrail: false,
   waveTrailSize: 1,
+  customWaveTrail: false,
+  waveTrailColor: "#ffffff",
   noGlow: false,
   noOrbRing: false,
   noDashFire: false,
@@ -137,6 +139,7 @@ export type GigaHackEntry =
   | { kind: "slider"; id: GigaHackId; label: string; hint: string; min: number; max: number; step: number; sub?: boolean }
   | { kind: "select"; id: GigaHackId; label: string; hint: string; options: string[]; sub?: boolean }
   | { kind: "text"; id: GigaHackId; label: string; hint: string; sub?: boolean }
+  | { kind: "color"; id: GigaHackId; label: string; hint: string }
   | { kind: "button"; action: string; label: string; hint: string }
   | { kind: "note"; label: string };
 
@@ -223,6 +226,8 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "noWaveTrail", label: "No Wave Trail", hint: "Disables the wave's trail" },
       { kind: "toggle", id: "solidWaveTrail", label: "Solid Wave Trail", hint: "The wave's trail is one flat colour, without the white core" },
       { kind: "slider", id: "waveTrailSize", label: "Wave Trail Size (x)", min: 0.25, max: 3, step: 0.05, hint: "How thick the wave's trail is" },
+      { kind: "toggle", id: "customWaveTrail", label: "Custom Wave Trail Colour", hint: "The wave's trail takes the colour below instead of your icon's" },
+      { kind: "color", id: "waveTrailColor", label: "Wave Trail Colour", hint: "The colour Custom Wave Trail Colour uses" },
       { kind: "toggle", id: "noShipFire", label: "No Ship Fire", hint: "Removes the flame and thrust behind the ship and ufo" },
       { kind: "toggle", id: "noSwingFire", label: "No Swing Fire", hint: "Removes the swing's bursts" },
       { kind: "toggle", id: "noTrailBehindWave", label: "No Trail Behind Wave", hint: "Hides the regular trail while in wave mode" },

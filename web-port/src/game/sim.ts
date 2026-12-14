@@ -1529,7 +1529,9 @@ function stepOneCore(
     rt.gravityMods.length = 0;
   }
   // Above this the original destroys the player outright, whatever the mode.
-  if (player.y > s.killHeight) { die(s, "kill-height", 0); return; }
+  // (with noclip on the death is skipped and the step carries on: returning
+  // here left the player frozen above the level for the rest of the attempt)
+  if (player.y > s.killHeight) { die(s, "kill-height", 0); if (s.dead || !debugFlags.noclip) return; }
   // Time Warp shortens the step only when it slows the game: the step is
   // min(1, warp)/240 (win 0x2377db: 1.0 @622c24, 1/240 @622be8). A warp above
   // 1 keeps the 1/240 step and the frame runs more of them (`timeWarpSteps`).

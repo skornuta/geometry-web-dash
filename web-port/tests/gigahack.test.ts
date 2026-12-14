@@ -63,7 +63,7 @@ test("the menu's settings default sensibly, survive bad storage, and every entry
     assert.ok(e.id in GIGAHACK_DEFAULTS, e.id);
     assert.ok(!ids.has(e.id), `${e.id} is listed once`);
     ids.add(e.id);
-    assert.equal(typeof GIGAHACK_DEFAULTS[e.id], e.kind === "toggle" ? "boolean" : e.kind === "text" ? "string" : "number", e.id);
+    assert.equal(typeof GIGAHACK_DEFAULTS[e.id], e.kind === "toggle" ? "boolean" : e.kind === "text" || e.kind === "color" ? "string" : "number", e.id);
   }
   assert.equal(ids.size, Object.keys(GIGAHACK_DEFAULTS).length, "every setting has a menu entry");
   assert.deepEqual(parseGigaHackLayout('{"binds":{"noclip":"KeyN","nope":"KeyX"},"pos":{"Level":{"x":5,"y":6}}}'),

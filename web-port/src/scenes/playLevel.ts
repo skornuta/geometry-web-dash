@@ -1571,8 +1571,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const drawWaveTrail = (w: WaveTrail) => {
     if (!w.active || gigaHack().noWaveTrail) return;
     w.clearBehind(player.x - resolveView(renderer.canvas.width, renderer.canvas.height).viewW);
-    const c = w.color;
-    const k = gigaHack().waveTrailSize;
+    const gh = gigaHack();
+    const hex = /^#[0-9a-f]{6}$/i.test(gh.waveTrailColor) ? parseInt(gh.waveTrailColor.slice(1), 16) : 0xffffff;
+    const c = gh.customWaveTrail ? [hex >> 16, (hex >> 8) & 255, hex & 255] : w.color;
+    const k = gh.waveTrailSize;
     const [outer, inner] = waveTrailHalfWidths(scene.audioPulse ?? 0.5);
     const passes: [number, number, number, number, number][] = [
       [outer * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
