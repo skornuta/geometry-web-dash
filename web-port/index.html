@@ -43,10 +43,10 @@
       #boot.menu, #boot.level { background: #000; gap: 3vh; }
       #boot.menu canvas, #boot.menu h1, #boot.menu .bar, #boot.menu p, #boot.level canvas, #boot.level h1 { display: none; }
       #boot.menu .ring { display: block; position: absolute; right: 4vh; bottom: 4vh; width: 5vh; height: 5vh; border-width: .7vh; }
-      /* going into a level: the ring in the middle, over the bar and a line */
-      #boot.level .ring { display: block; width: 11vh; height: 11vh; border-width: 1.3vh; border-top-color: var(--accent, #fff); }
-      #boot.level .bar { width: min(34vw, 360px); height: 1.6vh; min-height: 8px; }
-      #boot.level p { min-height: 0; -webkit-text-stroke: 0; opacity: .8; }
+      /* going into a level: only the ring, where the play button's ring was */
+      #boot.level .bar, #boot.level p { display: none; }
+      #boot.level .ring { display: block; position: absolute; left: 50%; top: 50%; width: 11vh; height: 11vh; margin: -5.5vh;
+        border-width: 1.3vh; }
       #boot.error { display: flex; align-items: center; justify-content: center; background: #000;
         font: 600 20px/1.4 system-ui, sans-serif; color: #ffb4b4; pointer-events: auto; }
       /* phones and tablets held upright: the game is landscape-only, as the original is */
@@ -74,11 +74,20 @@
       (function () {
         // Three screens. Opening the site (or reloading) gets the titled one;
         // moving between the game's screens gets a black one with a small ring;
-        // going into a level gets the ring in the middle with the bar under it.
+        // going into a level gets only a ring, where the play button's ring was.
         var again = false, nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
         try { again = !!sessionStorage.getItem('gw-up') && !(nav && nav.type === 'reload'); sessionStorage.setItem('gw-up', '1'); } catch (e) {}
         var kind = !again ? 'boot' : /[?&](level|custom)=/.test(location.search) ? 'level' : 'menu';
         if (kind !== 'boot') document.getElementById('boot').classList.add(kind);
+        if (kind === 'level') try {
+          var at = JSON.parse(sessionStorage.getItem('gw-ring') || 'null'), rg = document.querySelector('#boot .ring');
+          sessionStorage.removeItem('gw-ring');
+          if (at) {
+            var d = at.fs * innerHeight;
+            rg.style.left = (at.fx * 100) + '%'; rg.style.top = (at.fy * 100) + '%';
+            rg.style.width = rg.style.height = d + 'px'; rg.style.margin = (-d / 2) + 'px'; rg.style.borderWidth = (d * 0.12) + 'px';
+          }
+        } catch (e) {}
         var boot = document.getElementById('boot'), bar = boot.querySelector('.bar i'), line = boot.querySelector('p');
         // The backdrop: a made-up stage in one of a few colour sets, different each
         // visit: a sky, far and near blocks, platforms, spikes and a ground.
@@ -163,7 +172,6 @@
         if (signedIn) TIPS.splice(1, 3);
         else if (Math.random() < 0.25) TIPS = TIPS.slice(1, 4);
         line.textContent = first && !signedIn ? TIPS[1] : TIPS[Math.floor(Math.random() * TIPS.length)];
-        if (kind === 'level') line.textContent = 'Loading level';
         // the bar eases toward full while the game loads, and fills when it is up
         var shown = Date.now(), p = 0;
         var tick = setInterval(function () { p += (0.92 - p) * 0.06; bar.style.width = (p * 100) + '%'; }, 60);

@@ -9,7 +9,17 @@ if (typeof addEventListener === "function") {
   addEventListener("keydown", () => { last = null; }, { capture: true });
 }
 
-export function showPressSpinner() {
+/** where the ring is, as fractions of the window, for the level's loading screen to carry on from */
+function remember(fx: number, fy: number, fs: number) {
+  try { sessionStorage.setItem("gw-ring", JSON.stringify({ fx, fy, fs })); } catch { /* storage off */ }
+}
+
+/**
+ * With `at`, the caller draws its own ring there (fractions of the window: centre
+ * and diameter over the height) and this only hands the place on.
+ */
+export function showPressSpinner(at?: { fx: number; fy: number; fs: number }) {
+  if (at) { remember(at.fx, at.fy, at.fs); return; }
   if (typeof document === "undefined" || document.getElementById("gw-press-ring")) return;
   if (!document.getElementById("gw-press-style")) {
     const st = document.createElement("style");
@@ -28,5 +38,6 @@ export function showPressSpinner() {
     transform: "translate(-50%, -50%)", animation: "gw-press .8s linear infinite",
     filter: "drop-shadow(0 0 3px rgba(0,0,0,.8))",
   } satisfies Partial<CSSStyleDeclaration>);
+  remember((last?.x ?? innerWidth / 2) / innerWidth, (last?.y ?? innerHeight / 2) / innerHeight, size / innerHeight);
   document.body.appendChild(ring);
 }

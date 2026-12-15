@@ -239,6 +239,9 @@ export async function startOnlineLevels(renderer: Renderer) {
   let levels: OnlineLevel[] = [];
   let total = 0;
   let status = "";
+  /** the play button's height on a level's page, and the loading ring drawn on it */
+  const PLAY_Y = 211, PLAY_RING = 58, DOWNLOADING = "Downloading...";
+  let keepRing = false;
   let busy = false;
   let request = 0;
   let scroll = 0; // how far the list is scrolled down from its top, in units
@@ -391,7 +394,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   const play = async () => {
     if (!level || busy || fade.leaving) return;
     busy = true;
-    status = "Downloading...";
+    status = DOWNLOADING;
     try {
       let custom;
       try {
@@ -406,7 +409,10 @@ export async function startOnlineLevels(renderer: Renderer) {
       }
       storeCustomLevel({ ...custom, name: level.name, stars: level.stars });
       persist();
-      showPressSpinner();
+      // the ring stays on while the screen fades, and the level's page keeps it in the same place
+      const vh = resolveView(renderer.canvas.width, renderer.canvas.height).viewH;
+      showPressSpinner({ fx: 0.5, fy: 1 - PLAY_Y / vh, fs: PLAY_RING / vh });
+      keepRing = true;
       fade.go(() => { location.href = "?custom=1"; });
     } catch (e) {
       status = e instanceof DOMException ? "That level is too large for this browser" : "Download failed";
@@ -949,11 +955,13 @@ export async function startOnlineLevels(renderer: Renderer) {
     else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
     for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
 
-    if (busy) {
-      const y = view === "info" ? 160 - viewH / 2 - 15 : 0;
-      renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, 40, 40, -spin * 360, 1, 1, 1, 0.9);
+    if (busy || keepRing) {
+      // on a level's page the wait shows on its play button, which is at (0, 211)
+      const y = view === "info" ? PLAY_Y - viewH / 2 : 0, d = view === "info" ? PLAY_RING : 40;
+      if (view === "info") renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, d + 6, d + 6, -spin * 360, 0, 0, 0, 0.55);
+      renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, d, d, -spin * 360, 1, 1, 1, 0.95);
     }
-    if (status) label(font, status, 0, view === "info" ? 160 - viewH / 2 - 15 + (busy ? -32 : 0) : busy ? -34 : 0, 0.5);
+    if (status && status !== DOWNLOADING) label(font, status, 0, view === "info" ? 160 - viewH / 2 - 15 + (busy ? -32 : 0) : busy ? -34 : 0, 0.5);
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();
