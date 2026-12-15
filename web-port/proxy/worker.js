@@ -7,9 +7,10 @@
 // with more CPU time than the free one; otherwise runs wait for
 // scripts/verify-pending.mjs). Secrets: PEPPER, ADMIN_KEY, RESEND_API_KEY,
 // MAIL_FROM.
+import { edgeAudio, edgeLevels } from "./edge.js";
 import { handleAccounts } from "./accounts.js";
 import { makeGlue, resendMailer } from "./glue.ts";
-import { handle } from "./relay.js";
+import { cors, handle } from "./relay.js";
 import { Bridge, bridgedUpstream, bridgeKeyOk } from "./bridge.js";
 import sizes from "./frame-sizes.json";
 
@@ -35,7 +36,7 @@ function helperClient(url, key) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     // the level server refuses Cloudflare, so questions for it go through a connected host (bridge.js)
     const bridge = env.BRIDGE.get(env.BRIDGE.idFromName("host"));
     if (new URL(request.url).pathname === "/bridge") {
@@ -45,7 +46,12 @@ export default {
     // with a helper on another host (proxy/helper/, scripts/deploy-helper.sh) the
     // questions go there; without one, to a machine connected over /bridge
     const helper = env.HELPER_URL ? helperClient(env.HELPER_URL, env.HELPER_KEY) : null;
-    const upstream = bridgedUpstream({ db: env.DB, bridge: helper?.bridge ?? bridge });
+    // level downloads are kept in Cloudflare's cache (edge.js), search answers and song lookups in the database
+    const later = (p) => ctx.waitUntil(p);
+    const upstream = edgeLevels(
+      bridgedUpstream({ db: env.DB, bridge: helper?.bridge ?? bridge, skip: new Set(["downloadGJLevel22.php"]) }),
+      { cache: caches.default, later },
+    );
     const fetchLevelText = (id) => upstream("downloadGJLevel22.php", { levelID: String(id) });
     const glue = makeGlue({ siteUrl: env.SITE_URL ?? "https://geometryweb.me", fetchLevelText, frameSize });
     const answer = await handleAccounts(request, env, {
@@ -55,6 +61,17 @@ export default {
     });
     if (answer) return answer;
     const allowedOrigins = (env?.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const allowed = allowedOrigins.length ? allowedOrigins : ["*"];
+    const origin = request.headers.get("Origin");
+    // songs and sounds: from the cache when it has them (the same callers as `handle` lets in)
+    if (allowed.includes("*") || !origin || allowed.includes(origin)) {
+      const audio = await edgeAudio(request, {
+        cache: caches.default, later,
+        make: () => handle(request, { allowedOrigins, upstream }),
+        withCors: (h) => { for (const [k, v] of Object.entries(cors(origin, allowed))) h.set(k, v); },
+      });
+      if (audio) return audio;
+    }
     return handle(request, { allowedOrigins, upstream });
   },
 };

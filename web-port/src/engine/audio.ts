@@ -1,3 +1,4 @@
+import { keptFetch } from "../gd/deviceCache.ts";
 import { pitchShift } from "./pitchShift.ts";
 import { ASSET } from "../assetBase.ts";
 // WebAudio: music (streamed, one at a time) + sfx (decoded buffers).
@@ -67,7 +68,7 @@ export class AudioEngine {
     this.ensure();
     const cached = this.buffers.get(url);
     if (cached) return cached;
-    const res = await fetch(url);
+    const res = await keptFetch(url);
     // a missing file must not reach the decoder: the dev server answers an unknown
     // path with index.html (200), which would only fail later as a decode error
     if (!res.ok) throw new Error(`audio ${url}: HTTP ${res.status}`);
@@ -101,7 +102,7 @@ export class AudioEngine {
       if (!s) return;
       for (const url of s) {
         try {
-          const res = await fetch(url);
+          const res = await keptFetch(url);
           if (res.ok && /audio|octet-stream|ogg|mpeg/.test(res.headers.get("Content-Type") ?? "")) { await res.arrayBuffer(); break; }
           await res.body?.cancel();
         } catch { /* the next source, or none */ }

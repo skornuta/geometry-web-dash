@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15j",
+    date: "15 Dec 2026",
+    title: "Faster online levels",
+    items: [
+      "A level you have played before opens straight from your device, unless its creator has updated it.",
+      "Songs and sounds of online levels are kept on your device after the first download.",
+      "Level and song downloads are quicker for everyone when many people are playing.",
+    ],
+  },
+  {
     id: "2026-12-15i",
     date: "15 Dec 2026",
     title: "Smoother heavy levels, search cursor",

@@ -55,6 +55,8 @@ export interface OnlineLevel {
   songArtist: string;
   songSize: number;
   objects: number;
+  /** the level's version: its creator's updates raise it (absent on records saved before this was read) */
+  version?: number;
   /** 0 none, 1 featured, 2 epic, 3 legendary, 4 mythic */
   rating: number;
   twoPlayer: boolean;
@@ -145,6 +147,7 @@ function levelFrom(m: Map<string, string>, creators: Map<number, string>, songs:
     songArtist: songs.get(songId)?.artist ?? "",
     songSize: songs.get(songId)?.size ?? 0,
     objects: int(m.get("45")),
+    version: int(m.get("5")),
     rating: epic > 0 ? epic + 1 : int(m.get("19")) > 0 ? 1 : 0,
     twoPlayer: m.get("31") === "1",
   };

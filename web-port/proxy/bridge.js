@@ -77,14 +77,16 @@ export async function prune(db, now, hard = false) {
 /**
  * The relay's way to the level server on Cloudflare: a kept answer while it is
  * fresh, else the host, else the kept answer however old, else a refusal.
- * @param {{ db: any, bridge: { fetch: (r: Request) => Promise<Response> }, now?: () => number }} o
+ * `skip` names questions whose answers are not kept here (they are kept elsewhere).
+ * @param {{ db: any, bridge: { fetch: (r: Request) => Promise<Response> }, now?: () => number, skip?: Set<string> }} o
  */
 export function bridgedUpstream(o) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   return async (endpoint, fields) => {
     if (!BRIDGE_ENDPOINTS.has(endpoint)) throw new Error("unknown question");
     const key = `${endpoint}?${new URLSearchParams(Object.entries(fields).sort()).toString()}`;
-    const kept = await o.db.prepare("SELECT body, fetched FROM upstream WHERE key = ?").bind(key).first();
+    const unkept = o.skip?.has(endpoint) ?? false;
+    const kept = unkept ? null : await o.db.prepare("SELECT body, fetched FROM upstream WHERE key = ?").bind(key).first();
     if (kept && now() - kept.fetched < FRESH[endpoint]) return kept.body;
     let problem = "";
     try {
@@ -92,7 +94,7 @@ export function bridgedUpstream(o) {
       if (res.ok) {
         const body = await res.text();
         // "-1" is the server's "nothing": not worth keeping in place of a real answer
-        if (body.length <= MAX_KEPT && body.trim() !== "-1") {
+        if (!unkept && body.length <= MAX_KEPT && body.trim() !== "-1") {
           const keep = () => o.db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, fetched = excluded.fetched")
             .bind(key, body, now()).run();
           // Keeping the answer is a convenience: the person still gets it when the

@@ -272,7 +272,8 @@ export async function startOnlineLevels(renderer: Renderer) {
     // the level's other songs and sounds come from its own data (kept a visit, by level id)
     let rest = levelSounds.get(l.id);
     if (!rest) {
-      levelSounds.set(l.id, rest = downloadLevel(l.id).then(async (d) => {
+      const kept = l.version ? getSaved(l.id).catch(() => undefined) : Promise.resolve(undefined);
+      levelSounds.set(l.id, rest = kept.then((k) => k && k.level.version === l.version ? k.custom : downloadLevel(l.id)).then(async (d) => {
         const lv = await decodeLevelString(d.data);
         const used = levelAudio(lv.objects);
         return [
@@ -409,7 +410,10 @@ export async function startOnlineLevels(renderer: Renderer) {
     try {
       let custom;
       try {
-        custom = await downloadLevel(level.id, (got, total) => {
+        // The copy kept on this device is the level, as long as its creator has
+        // not updated it since: no download at all then.
+        const have = level.version ? await getSaved(level.id).catch(() => undefined) : undefined;
+        custom = have && have.level.version === level.version ? have.custom : await downloadLevel(level.id, (got, total) => {
           const of = total || guess;
           ring?.set(of ? Math.min(0.97, got / of) : null);
         });

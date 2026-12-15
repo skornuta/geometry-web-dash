@@ -51,7 +51,7 @@ export const fetchLevelText = (id) => post("downloadGJLevel22.php", { levelID: S
 
 const digits = (v, max = 12) => typeof v === "string" && v.length <= max && /^\d+$/.test(v);
 
-function cors(origin, allowed) {
+export function cors(origin, allowed) {
   const ok = allowed.includes("*") || (origin && allowed.includes(origin));
   return {
     "Access-Control-Allow-Origin": allowed.includes("*") ? "*" : ok ? origin : allowed[0] ?? "null",
