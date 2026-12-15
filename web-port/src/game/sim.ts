@@ -993,13 +993,13 @@ function stepCollisionBlocks(s: SimState) {
   const rt = t.rt;
   const now = new Set<number>();
   const live = t.blocks.map((b) => {
+    // every block is where its groups have moved it, and gone while one of
+    // them is off; key 94 only decides whether it tests other blocks (below)
     let dx = 0, dy = 0, hidden = false;
-    if (b.dynamic) {
-      for (const g of b.groups) {
-        const gs = groupState(rt, g);
-        dx += gs.dx; dy += gs.dy;
-        if (!gs.enabled) hidden = true;
-      }
+    for (const g of b.groups) {
+      const gs = groupState(rt, g);
+      dx += gs.dx; dy += gs.dy;
+      if (!gs.enabled) hidden = true;
     }
     return { b, x: b.x + dx, y: b.y + dy, hidden };
   });

@@ -74,8 +74,43 @@ export class AudioEngine {
     const data = await res.arrayBuffer();
     const buf = await this.ctx!.decodeAudioData(data);
     this.buffers.set(url, buf);
+    // a decoded song is tens of megabytes: a level with dozens of them keeps
+    // only the latest few decoded (the files themselves stay in the HTTP cache)
+    if (buf.duration > 30) {
+      this.longBuffers = this.longBuffers.filter((u) => u !== url);
+      this.longBuffers.push(url);
+      while (this.longBuffers.length > 6) {
+        const old = this.buffers.get(this.longBuffers.shift()!);
+        for (const [k, v] of this.buffers) if (v === old) this.buffers.delete(k);
+      }
+    }
     return buf;
   }
+  private longBuffers: string[] = [];
+
+  /**
+   * Download songs ahead of time, two at a time, without decoding them: the
+   * browser's cache then answers when a Song trigger asks. `sets` holds each
+   * song's sources in order, as `loadAny` takes them.
+   */
+  prefetch(sets: string[][]) {
+    const queue = sets.filter((s) => s.length && !this.buffers.has(s[0]) && !this.prefetched.has(s[0]));
+    for (const s of queue) this.prefetched.add(s[0]);
+    const next = async (): Promise<void> => {
+      const s = queue.shift();
+      if (!s) return;
+      for (const url of s) {
+        try {
+          const res = await fetch(url);
+          if (res.ok && /audio|octet-stream|ogg|mpeg/.test(res.headers.get("Content-Type") ?? "")) { await res.arrayBuffer(); break; }
+          await res.body?.cancel();
+        } catch { /* the next source, or none */ }
+      }
+      return next();
+    };
+    void next(); void next();
+  }
+  private prefetched = new Set<string>();
 
   /**
    * The first of `urls` that loads — a bundled file, then where it can be
@@ -214,6 +249,7 @@ export class AudioEngine {
     this.ensure();
     const request = this.channelRequest;
     let buf: AudioBuffer;
+    const asked = this.ctx!.currentTime;
     try { buf = await this.loadAny(url); } catch (e) { this.warnOnce(typeof url === "string" ? url : url[0], e); return; }
     if (request !== this.channelRequest) return;
     if (channel === 0) { try { this.musicSource?.stop(); } catch { /* not started */ } this.musicSource = null; }
@@ -222,8 +258,12 @@ export class AudioEngine {
     const src = ctx.createBufferSource(), gain = ctx.createGain();
     src.buffer = buf;
     src.playbackRate.value = pitchForIdx(o.speed);
-    const from = Math.min(Math.max(0, o.start / 1000), buf.duration);
     const to = o.end > 0 ? Math.min(o.end / 1000, buf.duration) : buf.duration;
+    // A song that had to be fetched first joins where it would be by now, so it
+    // stays in step with the level (the game has every song on disk before play).
+    const late = o.loop ? 0 : Math.max(0, now - asked) * src.playbackRate.value;
+    const from = Math.min(Math.max(0, o.start / 1000) + (late > 0.05 ? late : 0), buf.duration);
+    if (!o.loop && from >= to) return;
     src.loop = o.loop;
     if (o.loop) { src.loopStart = from; src.loopEnd = to; }
     // the volume is capped at 2 (`playEffectAdvanced` win 0x571bc)

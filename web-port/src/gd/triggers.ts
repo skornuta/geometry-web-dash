@@ -107,6 +107,8 @@ export interface Trigger {
   multi: boolean;
   /** the spawn remap this copy was fired under (Event triggers only) */
   inRemap?: ReadonlyMap<number, number>;
+  /** the group-derived fields above, worked out again for other props (a spawn remap's copy) */
+  rederive?: (props: Map<number, string>) => Partial<Trigger>;
   /** key 284 (`[0x6dc]`): both players share one touch instead of one each */
   singleTouch?: boolean;
   /** half-width / half-height of the trigger's object rect (30x30 x scale) */
@@ -865,6 +867,8 @@ export interface Pulse {
  * (multi-activate) is set.
  */
 export interface CountListener {
+  /** the spawn remap the trigger was fired under (`m_remapKeys`), handed to the group it toggles */
+  remap?: ReadonlyMap<number, number>;
   /** the registering trigger's groups and control id, and a Stop trigger's pause — as on `Eased` */
   src?: number[]; ctl?: number; paused?: boolean;
   item: number;
@@ -883,6 +887,8 @@ export interface CountListener {
  * matches when the blocks start (or, with key 93, stop) overlapping.
  */
 export interface CollisionListener {
+  /** the spawn remap the trigger was fired under (`m_remapKeys`), handed to the group it toggles */
+  remap?: ReadonlyMap<number, number>;
   /** the registering trigger's groups and control id, and a Stop trigger's pause — as on `Eased` */
   src?: number[]; ctl?: number; paused?: boolean;
   a: number;
@@ -1023,9 +1029,9 @@ export interface TriggerRuntime {
    * Timers (Time trigger 3614): the value runs at `mod` per second while
    * active; reaching `target` with `stop` set halts it and spawns `group`.
    */
-  timers: Map<number, { t: number; active: boolean; mod: number; target: number; stop: boolean; group: number; ignoreWarp: boolean }>;
+  timers: Map<number, { t: number; active: boolean; mod: number; target: number; stop: boolean; group: number; ignoreWarp: boolean; remap?: ReadonlyMap<number, number> }>;
   /** Time Event triggers (3615) armed: spawn `group` when timer `id` crosses `at` */
-  timeEvents: { id: number; at: number; group: number; multi: boolean; last: number }[];
+  timeEvents: { id: number; at: number; group: number; multi: boolean; last: number; remap?: ReadonlyMap<number, number> }[];
   /** the points an Item Edit can write (target type 3) */
   points: number;
   /**
@@ -1508,7 +1514,7 @@ function stepTimers(rt: TriggerRuntime, dt: number) {
       if (tm.stop && ((tm.target > from && to >= tm.target) || (from > tm.target && tm.target >= to))) {
         to = tm.target;
         tm.active = false;
-        if (tm.group > 0) spawnNow(rt, { group: tm.group });
+        if (tm.group > 0) spawnNow(rt, { group: tm.group, remap: tm.remap });
       }
       tm.t = to;
     }
@@ -1516,7 +1522,7 @@ function stepTimers(rt: TriggerRuntime, dt: number) {
       const e = rt.timeEvents[i];
       if (e.id !== id) continue;
       if ((e.at > e.last && tm.t >= e.at && tm.mod > 0) || (e.last > e.at && e.at >= tm.t && tm.mod < 0)) {
-        if (e.group > 0) spawnNow(rt, { group: e.group });
+        if (e.group > 0) spawnNow(rt, { group: e.group, remap: e.remap });
         if (!e.multi) { rt.timeEvents.splice(i--, 1); continue; }
       }
       e.last = Math.fround(tm.t);
@@ -1732,6 +1738,8 @@ export function buildTriggers(level: Level): Trigger[] {
   const shared = new Map<number, Set<number>>();
   for (const o of level.objects) {
     if (!isTrigger(o.id)) continue;
+    const d = deriveTrigger(o), self = o;
+    function deriveTrigger(o: typeof self): Partial<Trigger> {
     let centre: { x: number; y: number; groups?: readonly number[]; rot?: number; rel?: readonly number[] } | undefined;
     const membersOf = (g: number) => {
       if (!(g > 0)) return undefined;
@@ -1795,6 +1803,16 @@ export function buildTriggers(level: Level): Trigger[] {
       const turned = propInt(o.props, P.TARGET_GROUP_ID, -1), c = propInt(o.props, P.SECONDARY_GROUP_ID, 0);
       aimSrc = { pivot: of(c > 0 ? c : turned), obj: of(turned), target: of(propInt(o.props, 401, 0)), bounds: [516, 517, 518, 519].map((k) => of(propInt(o.props, k, 0))) };
     }
+    return {
+      centre, moveTo, moveFrom, moveToLead, moveFromLead, aimSrc,
+      followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 || o.id === 1934 || o.id === 3602 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
+      proxSrc: (o.id === 1934 || o.id === 3602) && propInt(o.props, P.TARGET_GROUP_ID, 0) > 0 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, 0)) : undefined,
+      advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
+      adv: o.id === 3016 || o.id === 3660 ? advMembers(level, propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
+      followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
+      keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
+    };
+    }
     // the object rect a touch trigger is hit against: the editor sprite is one
     // 30x30 block, scaled by key 32 and (2.2) the per-axis keys 128/129
     const scale = propFloat(o.props, P.SCALE, 1);
@@ -1810,13 +1828,9 @@ export function buildTriggers(level: Level): Trigger[] {
       spawnTriggered: propBool(o.props, P.SPAWN_TRIGGERED),
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
       groups: parseGroups(o),
-      centre, moveTo, moveFrom, moveToLead, moveFromLead, aimSrc,
-      followLeader: o.id === 1347 || o.id === 3016 || o.id === 3661 || o.id === 1934 || o.id === 3602 ? followLeader(level, propInt(o.props, 71, -1)) : undefined,
-      proxSrc: (o.id === 1934 || o.id === 3602) && propInt(o.props, P.TARGET_GROUP_ID, 0) > 0 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, 0)) : undefined,
-      advRefs: o.id === 3016 || o.id === 3660 ? advRefs(level, o) : undefined,
-      adv: o.id === 3016 || o.id === 3660 ? advMembers(level, propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
-      followYOf: o.id === 1814 ? membersOf(propInt(o.props, P.TARGET_GROUP_ID, -1)) : undefined,
-      keyframeAnims: o.id === 3033 ? buildKeyframeAnims(level, o) : undefined,
+      ...d,
+      // the same fields for a copy whose ids a spawn remap has swapped
+      rederive: (props) => deriveTrigger({ ...self, props }),
     });
   }
   // `orderSpawnObjects` (win 0x245d70, comparator 0x324c80): by
@@ -2497,10 +2511,10 @@ function easing(t: Trigger): Eased {
  * custom ring. The plain toggle trigger (1049) does **not** — `triggerObject`
  * +1820 tail-calls the bare `toggleGroup`.
  */
-function toggleGroupTriggered(rt: TriggerRuntime, group: number, activate: boolean) {
+function toggleGroupTriggered(rt: TriggerRuntime, group: number, activate: boolean, remap?: ReadonlyMap<number, number>) {
   if (group <= 0) return;
   groupState(rt, group).enabled = activate;
-  if (activate) spawnNow(rt, { group });
+  if (activate) spawnNow(rt, { group, remap });
 }
 
 /**
@@ -2567,7 +2581,7 @@ export function setItemCount(rt: TriggerRuntime, item: number, count: number) {
     fired.push(c);
     return c.multi;
   });
-  for (const c of fired) toggleGroupTriggered(rt, c.group, c.activate);
+  for (const c of fired) toggleGroupTriggered(rt, c.group, c.activate, c.remap);
 }
 
 /**
@@ -2635,7 +2649,7 @@ export function handleBlockCollision(
   for (const c of rt.collisions) {
     if (c.onExit !== onExit || c.paused) continue;
     if ((c.a === a && c.b === b) || (c.a === b && c.b === a)) {
-      toggleGroupTriggered(rt, c.group, c.activate);
+      toggleGroupTriggered(rt, c.group, c.activate, c.remap);
     }
   }
 }
@@ -2735,7 +2749,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
   if (t.id === 3600) {
     if (rt.endHit) return;
     const g = propInt(t.props, P.TARGET_GROUP_ID, 0);
-    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, uid: t.index });
+    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
     rt.endHit = true;
     rt.endBy = t.index;
     return;
@@ -2834,7 +2848,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     // **State block**: touching it spawns group 51 (`triggerObject` branch
     // win 0x4a7d83) and registers it; the "off" half is in `fireTouchTriggers`
     const g = propInt(t.props, 51, 0);
-    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
+    if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
     return;
   }
   if (t.id === 2066) {
@@ -2888,7 +2902,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         group,
         activate: propBool(t.props, P.ACTIVATE_GROUP),
         multi: propBool(t.props, P.MULTI_ACTIVATE_TRIGGER),
-        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined,
+        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, remap: t.inRemap,
       });
       return;
     }
@@ -2900,7 +2914,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // +64..164: mode 0 equal, 1 "larger" (have > want), 2 "smaller"
       const mode = propInt(t.props, P.INSTANT_COUNT_COMPARISON, 0);
       const hit = mode === 1 ? have > want : mode === 2 ? have < want : have === want;
-      if (hit) toggleGroupTriggered(rt, group, propBool(t.props, P.ACTIVATE_GROUP));
+      if (hit) toggleGroupTriggered(rt, group, propBool(t.props, P.ACTIVATE_GROUP), t.inRemap);
       return;
     }
     case 3620: {
@@ -2931,7 +2945,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         case 5: ok = Math.abs(a - b) > tol; break; // !=
       }
       const group = propInt(t.props, ok ? 51 : 71, 0);
-      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
       return;
     }
     case 3641: {
@@ -2989,7 +3003,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const b = propInt(t.props, P.BLOCK_B_ID, 0);
       const add = (a: number, bb: number) => rt.collisions.push({
         a, b: bb, onExit: propBool(t.props, P.TRIGGER_ON_EXIT), group, activate: propBool(t.props, P.ACTIVATE_GROUP),
-        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined,
+        src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, remap: t.inRemap,
       });
       if (propBool(t.props, 201)) add(PLAYER1_BLOCK, PLAYER2_BLOCK);
       else {
@@ -3012,7 +3026,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         if (!hit && p1 && p2) hit = rt.collidingPairs.has(pairKey(PLAYER2_BLOCK, b));
       }
       const group = propInt(t.props, hit ? P.TARGET_GROUP_ID : P.SECONDARY_GROUP_ID, 0);
-      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
       return;
     }
     case 3016: {
@@ -3261,6 +3275,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const id = propInt(t.props, 80, 0);
       const old = rt.timers.get(id);
       rt.timers.set(id, {
+        remap: t.inRemap,
         t: old && propBool(t.props, 468) ? old.t : Math.fround(propFloat(t.props, 467, 0)),
         active: !propBool(t.props, 471), mod: t.props.has(470) ? propFloat(t.props, 470, 1) : 1,
         target: Math.fround(propFloat(t.props, 473, 0)), stop: propBool(t.props, 474), group: propInt(t.props, P.TARGET_GROUP_ID, 0),
@@ -3270,7 +3285,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
     }
     case 3615: { // time event: spawn 51 when timer 80 passes 473 (475 = every time); each firing adds one
       rt.timeEvents.push({ id: propInt(t.props, 80, 0), at: Math.fround(propFloat(t.props, 473, 0)),
-        group: propInt(t.props, P.TARGET_GROUP_ID, 0), multi: propBool(t.props, 475), last: 0 });
+        group: propInt(t.props, P.TARGET_GROUP_ID, 0), multi: propBool(t.props, 475), last: 0, remap: t.inRemap });
       return;
     }
     case 3617: { // time control: 472 = 0 starts timer 80, 1 stops it (an unknown timer is left alone)
@@ -3315,7 +3330,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         st.idx = idx;
         group = chancePick(list, idx);
       }
-      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
+      if (group > 0) spawnNow(rt, { group, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
       return;
     }
     case 1814: { // follow player Y (`EffectGameObject` keys 90 speed, 91 delay, 92 offset, 105 max speed)
@@ -3942,7 +3957,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       const base = rt.ctx?.base ?? rt.time;
       const item = {
         group, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, uid: t.index,
-        remap: spawnRemap(t.props),
+        remap: childRemap(t),
         ordered: propBool(t.props, P.SPAWN_ORDERED) || undefined,
       };
       if (base + delay <= rt.time && rt.ctx) {
@@ -4011,9 +4026,9 @@ function spawnNow(rt: TriggerRuntime, item: SpawnItem) {
   if (only) { spawnOne(rt, only, remap, ctx.x, ctx.y); return; }
   if (group <= 0 || !groupState(rt, group).enabled) return;
   // the key: the group, the spawning trigger (only with the level's 2.2
-  // changes, `[0x887]`), and minus the remap's last entry
-  let last = 0;
-  if (remap) for (const v of remap.values()) last = v;
+  // changes, `[0x887]`), and the trigger that began the remap chain (minus
+  // the keys' last element, 0x21abf7-0x21ac1c)
+  const last = remap ? remapRoot.get(remap) ?? 0 : 0;
   const key = `${group}:${ctx.uid22 ? item.uid ?? -1 : -1}:${last}`;
   if (rt.spawnGuard.has(key)) return;
   rt.spawnGuard.add(key);
@@ -4060,22 +4075,103 @@ function spawnRemap(props: Map<number, string>): ReadonlyMap<number, number> | u
   return m.size ? m : undefined;
 }
 
-/** `t` with its target groups passed through a spawn remap */
+/** the spawn trigger a remap chain began at (the keys' last element, `-m_uniqueID`, win 0x4b9187) */
+const remapRoot = new WeakMap<ReadonlyMap<number, number>, number>();
+
+/**
+ * The remap the group a trigger spawns runs under.
+ *
+ * `SpawnTriggerGameObject::updateRemapKeys` (win 0x4b90f0) builds a spawn
+ * trigger's keys as [its own remap, the keys it was spawned under..., the
+ * root trigger], and `applyRemap` walks them in that order reading each
+ * field's already rewritten value — so the trigger's own remap applies first
+ * and each enclosing one after it. Reset Remap (key 581, `[0x788]`) drops the
+ * inherited part. Any other trigger hands on the keys it was given, except an
+ * Instant Collision without key 600, which passes none (0x4a7c83-0x4a7d2a).
+ */
+function childRemap(t: Trigger): ReadonlyMap<number, number> | undefined {
+  const outer = t.inRemap;
+  if (t.id !== 1268) return t.id === 3609 && !propBool(t.props, 600) ? undefined : outer;
+  const own = spawnRemap(t.props), reset = propBool(t.props, 581);
+  if (!own) return reset ? undefined : outer;
+  // one map per (trigger, enclosing remap), so the copies made under it are reused
+  const under = outer && !reset ? outer : undefined;
+  let made: WeakMap<Trigger, ReadonlyMap<number, number>> | undefined = under ? childRemaps.get(under) : rootRemaps;
+  if (!made) childRemaps.set(under!, made = new WeakMap());
+  const had = made.get(t);
+  if (had) return had;
+  const m = new Map<number, number>();
+  made.set(t, m);
+  if (outer && !reset) {
+    for (const [from, to] of own) m.set(from, outer.get(to) ?? to);
+    for (const [from, to] of outer) if (!m.has(from)) m.set(from, to);
+    remapRoot.set(m, remapRoot.get(outer) ?? t.index + 1);
+  } else {
+    for (const [from, to] of own) m.set(from, to);
+    remapRoot.set(m, t.index + 1);
+  }
+  return m;
+}
+
+const rootRemaps = new WeakMap<Trigger, ReadonlyMap<number, number>>();
+const childRemaps = new WeakMap<ReadonlyMap<number, number>, WeakMap<Trigger, ReadonlyMap<number, number>>>();
+const remapCopies = new WeakMap<ReadonlyMap<number, number>, Map<Trigger, Trigger>>();
+
+/** the keys `applyRemap` rewrites on every object (win 0x21b260-0x21b911) */
+const REMAP_KEYS = [P.TARGET_GROUP_ID, P.SECONDARY_GROUP_ID, 80, 95, 534, 76];
+/** and the ones it rewrites by object id (the switch at 0x21b911) */
+const REMAP_KEYS_BY_ID = new Map<number, number[]>();
+for (const [ids, keys] of [
+  [[901], [395]],
+  [[1346], [401, 516, 517, 518, 519]],
+  [[2903], [203, 204, 205, 206, 209]],
+  [[3602, 3603], [392, 455, 457, 416]],
+  [[1934, 3605], [392, 455, 457, 416, 432]],
+  [[3006, 3007, 3008, 3009, 3010, 3017, 3018, 3019, 3020, 3021, 3023], [225, 344, 343]],
+  [[3016, 3660, 3661], [366, 560, 565]],
+  [[3604], [447, 525]],
+] as [number[], number[]][]) for (const id of ids) REMAP_KEYS_BY_ID.set(id, keys);
+
+/**
+ * `t` as `GJBaseGameLayer::applyRemap` (win 0x21b1c0) leaves it for the one
+ * `triggerObject` call: every id field above that has an entry in the remap
+ * is swapped, an id with no entry stays. A Random or Sequence trigger's
+ * group list (2068 / 3607) has its groups swapped too (`remapChanceObjects`
+ * 0x4b40d0). The copy remembers the remap, to hand on to what it spawns.
+ */
 function remapped(t: Trigger, remap: ReadonlyMap<number, number>): Trigger {
-  // an Event trigger keeps its own group 51 and stores a copy of the remap
-  // it was spawned with, which its listener applies when the event spawns
-  // the group (`triggerObject` win 0x4b88c0 passes it to
-  // `activateEventTrigger`, which copies it into the entry at 0x2322f8)
-  if (t.id === 3604) return { ...t, inRemap: remap };
+  let copies = remapCopies.get(remap);
+  if (!copies) remapCopies.set(remap, copies = new Map());
+  let copy = copies.get(t);
+  if (!copy) copies.set(t, copy = remapOnce(t, remap));
+  return copy;
+}
+function remapOnce(t: Trigger, remap: ReadonlyMap<number, number>): Trigger {
   let props: Map<number, string> | null = null;
-  for (const key of [P.TARGET_GROUP_ID, P.SECONDARY_GROUP_ID]) {
-    const g = propInt(t.props, key, -1);
-    const to = remap.get(g);
-    if (to === undefined) continue;
+  const swap = (key: number) => {
+    const raw = t.props.get(key);
+    if (raw === undefined) return;
+    const to = remap.get(parseInt(raw, 10));
+    if (to === undefined) return;
     props ??= new Map(t.props);
     props.set(key, String(to));
+  };
+  for (const key of REMAP_KEYS) swap(key);
+  const more = REMAP_KEYS_BY_ID.get(t.id);
+  if (more) for (const key of more) swap(key);
+  if (t.id === 2068 || t.id === 3607) for (const key of [152, 435]) {
+    const raw = t.props.get(key);
+    if (!raw) continue;
+    const v = raw.split(".");
+    let changed = false;
+    for (let i = 0; i < v.length; i += 2) {
+      const to = remap.get(parseInt(v[i], 10));
+      if (to !== undefined) { v[i] = String(to); changed = true; }
+    }
+    if (changed) { props ??= new Map(t.props); props.set(key, v.join(".")); }
   }
-  return props ? { ...t, props } : t;
+  // what the trigger worked out from its group ids at load follows the swapped ids
+  return props ? { ...t, ...t.rederive?.(props), props, inRemap: remap } : { ...t, inRemap: remap };
 }
 
 /**
@@ -4136,7 +4232,7 @@ export function fireTouchTriggers(
     // 71, and is dropped from the layer's list (the loop at win 0x238880)
     if (t.id === 3640) {
       const g = propInt(t.props, 71, 0);
-      if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: spawnRemap(t.props), uid: t.index });
+      if (g > 0) spawnNow(rt, { group: g, src: t.groups.length ? t.groups : undefined, remap: childRemap(t), uid: t.index });
     }
   }
 }

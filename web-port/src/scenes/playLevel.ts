@@ -762,6 +762,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // Jukebox's button, on the pause menu; a change restarts the music where the level is
   /** a sound's file: the player's own if Jukebox has one chosen for it */
   const sfxFiles = (id: number) => { const n = nongs.get(sfxKey(id)); return n ? [n.url] : sfxSources(id, ASSET, RELAY); };
+  // every other song the level's triggers can start is fetched now, so it is at hand when asked for
+  {
+    const used = levelAudio(scene.level.objects);
+    audio.prefetch(used.songs.filter((id) => !nongs.has(id)).map((id) => songSources(id, ASSET, RELAY)));
+    for (const id of used.sfx.slice(0, 48)) if (!nongs.has(sfxKey(id))) audio.prepare(sfxSources(id, ASSET, RELAY));
+  }
   const jukeEntries = (): JukeEntry[] => {
     const used = levelAudio(scene.level.objects);
     return [

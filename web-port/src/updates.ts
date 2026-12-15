@@ -19,6 +19,18 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15e",
+    date: "15 Dec 2026",
+    title: "GD Randomizer and other trigger-built levels",
+    items: [
+      "GD Randomizer now builds its stage: random level parts arrive under you, with the right gamemode, speed, colours and ground.",
+      "Spawn remaps work the way the game does them, so levels that reuse one set of triggers for many groups behave correctly.",
+      "Screen-pinned menus hide what they should, and text objects use their saved size and letter spacing.",
+      "Collision blocks follow the groups that move them.",
+      "Songs started by a level's triggers are fetched ahead of time and join in step. Older Newgrounds songs download again.",
+    ],
+  },
+  {
     id: "2026-12-15d",
     date: "15 Dec 2026",
     title: "Jukebox: every song and sound in a level",

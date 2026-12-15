@@ -990,15 +990,20 @@ export class LevelScene {
     if (s.includes("�")) return true;
 
     const sheet = { texW: font.font.scaleW, texH: font.font.scaleH };
+    // 2.2 saves a scale as keys 128 / 129 (x / y), with or without key 32
     const scale = propFloat(o.props, P.SCALE, 1) * TEXT_SCALE;
+    const sX = o.props.has(128) ? propFloat(o.props, 128, 1) * TEXT_SCALE : scale;
+    const sY = o.props.has(129) ? propFloat(o.props, 129, 1) * TEXT_SCALE : scale;
     const rot = -propFloat(o.props, P.ROTATION, 0) * DEG;
     const col = this.resolveColor(o.props, "base", propInt(o.props, P.MAIN_COLOR, 1004), -1);
     const groups = parseGroups(o);
     const cos = Math.cos(rot), sin = Math.sin(rot);
 
     // the game centres a text object on its position, both axes
-    const width = font.measure(s) * scale;
-    const lineH = font.font.lineHeight * scale;
+    // key 488, the label's extra kerning: added ahead of every glyph, as the counters do
+    const kern = propInt(o.props, 488, 0);
+    const width = (font.measure(s) + (kern ? [...s].length * kern : 0)) * sX;
+    const lineH = font.font.lineHeight * sY;
     let penX = -width / 2;
     const baseY = -lineH / 2;
     let prev = -1;
@@ -1007,15 +1012,16 @@ export class LevelScene {
       const id = ch.codePointAt(0)!;
       const gl = font.font.glyphs.get(id);
       if (!gl) { prev = id; continue; }
-      if (prev >= 0) penX += (font.font.kernings.get(`${prev},${id}`) ?? 0) * scale;
+      if (prev >= 0) penX += (font.font.kernings.get(`${prev},${id}`) ?? 0) * sX;
+      penX += kern * sX;
       if (gl.w > 0 && gl.h > 0) {
-        const w = gl.w * scale, h = gl.h * scale;
+        const w = gl.w * sX, h = gl.h * sY;
         // glyph centre in the text's own unrotated frame, then rotated onto it
-        const lx = penX + gl.xoffset * scale + w / 2;
+        const lx = penX + gl.xoffset * sX + w / 2;
         // CCLabelBMFont::createFontChars: glyph centre `commonHeight - yoffset -
         // h/2` above the label's bottom (lineHeight, not the font's base), the
         // label anchored at its centre — ReTraY's counter box at x 9553
-        const ly = baseY + (font.font.lineHeight - gl.yoffset - gl.h) * scale + h / 2;
+        const ly = baseY + (font.font.lineHeight - gl.yoffset - gl.h) * sY + h / 2;
         this.items.push({
           // (the same fields, in the same order, as a sprite's — see `emit`)
           tex: font.tex, texW: sheet.texW, texH: sheet.texH,
@@ -1039,7 +1045,7 @@ export class LevelScene {
           glow: undefined, passOwner: undefined, beast: undefined, enterCh: undefined,
         });
       }
-      penX += gl.xadvance * scale;
+      penX += gl.xadvance * sX;
       prev = id;
     }
     return true;
@@ -1268,7 +1274,7 @@ export class LevelScene {
           special: propInt(o.props, 390, 0), align: propInt(o.props, 391, 0),
           kern: propInt(o.props, 488, 0),
           x: o.x, y: o.y,
-          scale: propFloat(o.props, P.SCALE, 1) * TEXT_SCALE,
+          scale: propFloat(o.props, o.props.has(128) ? 128 : P.SCALE, 1) * TEXT_SCALE,
           rot: -propFloat(o.props, P.ROTATION, 0) * DEG,
           col: this.resolveColor(o.props, "base", propInt(o.props, P.MAIN_COLOR, 1004), -1),
           groups: parseGroups(o),
@@ -1983,6 +1989,18 @@ export class LevelScene {
     const pickups = this.pickupFx?.size ? this.pickupFx : null;
     const destroyed = this.destroyed?.size ? this.destroyed : null;
     const uiMap = uiPos?.size ? uiPos : null;
+    // In the UI pass a sprite's place is its place on screen, so an area
+    // effect centred on a UI object is measured from that object's place on
+    // screen too (both sit in the one UI layer, moved there together).
+    if (ui && uiMap && areaFx && areaCentres) {
+      for (let ai = 0; ai < areaFx.length; ai++) {
+        const first = areaFx[ai].center > 0 ? this.firstOfGroup(areaFx[ai].center) : -1;
+        const up = first >= 0 ? uiMap.get(first) : undefined;
+        if (!up) continue;
+        const co = this.level.objects[first];
+        areaCentres[ai] = { x: areaCentres[ai].x + up.x - co.x, y: areaCentres[ai].y + up.y - co.y };
+      }
+    }
     // the effects in force per enter channel (key 343 on the object) and side
     const enterCache = new Map<number, ReturnType<typeof activeEnterEffects>>();
     const enterFor = (ch: number, enterSide: boolean) => {
@@ -2429,9 +2447,7 @@ export class LevelScene {
     return out.sort((a, b) => a.z - b.z);
   }
 
-  /** the one object of a group at its current (trigger-moved) place, or null */
-  private groupAnchor(group: number): { x: number; y: number } | null {
-    if (group <= 0) return null;
+  private objectsOfGroup(group: number): number[] | undefined {
     if (!this.groupObjects) {
       this.groupObjects = new Map();
       this.level.objects.forEach((o, i) => {
@@ -2441,7 +2457,17 @@ export class LevelScene {
         }
       });
     }
-    const list = this.groupObjects.get(group);
+    return this.groupObjects.get(group);
+  }
+  /** the index of a group's first object, or -1 */
+  private firstOfGroup(group: number): number {
+    return this.objectsOfGroup(group)?.[0] ?? -1;
+  }
+
+  /** the one object of a group at its current (trigger-moved) place, or null */
+  private groupAnchor(group: number): { x: number; y: number } | null {
+    if (group <= 0) return null;
+    const list = this.objectsOfGroup(group);
     // `updateGradientLayers` only uses a group holding exactly one object
     if (!list || list.length !== 1) return null;
     const o = this.level.objects[list[0]];
