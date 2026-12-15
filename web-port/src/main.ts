@@ -17,6 +17,7 @@ const boot = document.getElementById("boot");
 /** the page's loading note: shown until the first scene is up, or replaced by what went wrong */
 function bootError(message: string, detail?: string) {
   if (!boot) return;
+  (window as unknown as { __bootStop?: () => void }).__bootStop?.();
   boot.className = "error";
   boot.textContent = message;
   if (detail) { const d = document.createElement("small"); d.textContent = detail; boot.appendChild(d); }
@@ -87,7 +88,7 @@ window.addEventListener("drop", (e) => {
   }).catch((err) => alert(`Could not load that level: ${err.message}`));
 });
 
-start().then(() => boot?.remove()).catch((e) => {
+start().then(() => { const done = (window as unknown as { __bootDone?: () => void }).__bootDone; if (done) done(); else boot?.remove(); }).catch((e) => {
   console.error(e);
   bootError("Something went wrong while loading the game. Reload the page to try again.",
     String(e?.message ?? e));

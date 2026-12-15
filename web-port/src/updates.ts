@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15f",
+    date: "15 Dec 2026",
+    title: "A loading screen",
+    items: [
+      "The game opens on a Geometry Web loading screen with a progress bar and a tip that changes each visit.",
+    ],
+  },
+  {
     id: "2026-12-15e",
     date: "15 Dec 2026",
     title: "GD Randomizer and other trigger-built levels",

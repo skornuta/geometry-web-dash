@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
-    <title>Geometry Dash — Web Port</title>
+    <title>Geometry Web</title>
     <!-- visitor statistics (Google Analytics), on the live site only -->
     <script>
       if (/(^|\.)geometryweb\.me$/.test(location.hostname)) {
@@ -20,10 +20,27 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
       #game { display: block; width: 100vw; height: 100vh; }
-      #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-        font: 600 20px/1.4 system-ui, sans-serif; color: #fff; text-align: center; padding: 24px;
-        pointer-events: none; }
-      #boot.error { color: #ffb4b4; pointer-events: auto; }
+      /* the loading screen: shown until the first scene is up */
+      #boot { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; gap: 4vh; padding: 24px; text-align: center; color: #fff; pointer-events: none;
+        font: 700 20px/1.4 "Arial Black", "Segoe UI Black", system-ui, sans-serif;
+        background:
+          linear-gradient(rgba(255,255,255,.035) 2px, transparent 2px) 0 0 / 100% 12vh,
+          linear-gradient(90deg, rgba(255,255,255,.035) 2px, transparent 2px) 0 0 / 12vh 100%,
+          radial-gradient(120% 90% at 50% 40%, #2b1d6e 0%, #140c3a 60%, #07041a 100%);
+        transition: opacity .35s ease; }
+      #boot.done { opacity: 0; }
+      #boot h1 { margin: 0; font-size: min(11vw, 15vh); line-height: 1; letter-spacing: .04em; text-transform: uppercase;
+        color: #7dffb2; text-shadow: 0 .06em 0 #0b7a4a, 0 .12em 0 #062e22, 0 0 .5em rgba(125,255,178,.35); }
+      #boot h1 span { color: #ffd84a; text-shadow: 0 .06em 0 #b86a00, 0 .12em 0 #3a2000, 0 0 .5em rgba(255,216,74,.35); }
+      #boot .bar { width: min(56vw, 620px); height: 2.4vh; min-height: 12px; border-radius: 99px; padding: 3px;
+        background: #07041a; box-shadow: 0 0 0 3px #fff, 0 0 24px rgba(125,255,178,.25); overflow: hidden; }
+      #boot .bar i { display: block; height: 100%; width: 0; border-radius: 99px;
+        background: repeating-linear-gradient(115deg, #7dffb2 0 18px, #4be08f 18px 36px); transition: width .25s ease-out; }
+      #boot p { margin: 0; min-height: 2.8em; max-width: 90vw; font-size: clamp(14px, 2.6vh, 24px); color: #ffd84a;
+        text-shadow: 0 2px 0 #000; }
+      #boot.error { display: flex; align-items: center; justify-content: center; background: #000;
+        font: 600 20px/1.4 system-ui, sans-serif; color: #ffb4b4; pointer-events: auto; }
       /* phones and tablets held upright: the game is landscape-only, as the original is */
       #rotate { position: fixed; inset: 0; z-index: 10; display: none; flex-direction: column;
         align-items: center; justify-content: center; gap: 18px; background: #000; color: #fff;
@@ -36,7 +53,52 @@
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="boot">Loading…</div>
+    <div id="boot">
+      <h1>Geometry <span>Web</span></h1>
+      <div class="bar"><i></i></div>
+      <p></p>
+    </div>
+    <script>
+      // The loading screen's line and bar. A first visit is invited to make an
+      // account; later visits get one of the lines below at random.
+      (function () {
+        var boot = document.getElementById('boot'), bar = boot.querySelector('i'), line = boot.querySelector('p');
+        var TIPS = [
+          'Made by Stas (and Claude)',
+          'Make an account to access the leaderboards!',
+          'An account keeps your progress on every device.',
+          'Practice mode drops checkpoints, so you can learn a level piece by piece.',
+          'Drag a .gmd file onto the page to play it.',
+          'You can rebind every key in the options.',
+          'Search online levels by name or id.',
+          'Playing on a phone? Hold it sideways.',
+          'Stuck on one jump? Take a break, then try again.',
+          'The disc on the song panel swaps a level\'s song.',
+          'Check the update log on the menu to see what changed.'
+        ];
+        var first = true;
+        try { first = !localStorage.getItem('gw-visited'); localStorage.setItem('gw-visited', '1'); } catch (e) {}
+        // someone signed in is not asked to make an account; moving between
+        // screens in one tab does not hold the screen up again
+        var signedIn = false, again = false;
+        try { signedIn = !!localStorage.getItem('gd-web-account'); again = !!sessionStorage.getItem('gw-up'); sessionStorage.setItem('gw-up', '1'); } catch (e) {}
+        if (signedIn) TIPS.splice(1, 2);
+        line.textContent = first && !signedIn ? TIPS[1] : TIPS[Math.floor(Math.random() * TIPS.length)];
+        // the bar eases toward full while the game loads, and fills when it is up
+        var shown = Date.now(), p = 0;
+        var tick = setInterval(function () { p += (0.92 - p) * 0.06; bar.style.width = (p * 100) + '%'; }, 60);
+        window.__bootDone = function () {
+          clearInterval(tick);
+          bar.style.width = '100%';
+          // stays long enough to read the line
+          setTimeout(function () {
+            boot.classList.add('done');
+            setTimeout(function () { boot.remove(); }, 400);
+          }, again ? 0 : Math.max(250, (first ? 2600 : 1400) - (Date.now() - shown)));
+        };
+        window.__bootStop = function () { clearInterval(tick); };
+      })();
+    </script>
     <div id="rotate" role="alert">
       <svg viewBox="0 0 96 96" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" aria-hidden="true">
         <rect x="30" y="12" width="36" height="72" rx="7" />
