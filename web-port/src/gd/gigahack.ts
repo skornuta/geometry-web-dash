@@ -225,9 +225,9 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "noTrail", label: "No Trail", hint: "Disables the player's trail" },
       { kind: "toggle", id: "noWaveTrail", label: "No Wave Trail", hint: "Disables the wave's trail" },
       { kind: "toggle", id: "solidWaveTrail", label: "Solid Wave Trail", hint: "The wave's trail is one flat colour: no white core and no fading streak over it" },
-      { kind: "slider", id: "waveTrailSize", label: "Wave Trail Size (x)", min: 0.25, max: 3, step: 0.05, hint: "How thick the wave's trail is" },
-      { kind: "toggle", id: "customWaveTrail", label: "Custom Wave Trail Colour", hint: "The wave's trail is one flat colour of your choosing (open this option to pick it)" },
+      { kind: "toggle", id: "customWaveTrail", label: "Custom Wave Trail", hint: "The wave's trail is one flat colour and thickness of your choosing (open this option to set them)" },
       { kind: "color", id: "waveTrailColor", label: "Colour", sub: true, hint: "The trail's colour" },
+      { kind: "slider", id: "waveTrailSize", label: "Size (x)", min: 0.25, max: 3, step: 0.05, sub: true, hint: "How thick the wave's trail is" },
       { kind: "toggle", id: "noShipFire", label: "No Ship Fire", hint: "Removes the flame and thrust behind the ship and ufo" },
       { kind: "toggle", id: "noSwingFire", label: "No Swing Fire", hint: "Removes the swing's bursts" },
       { kind: "toggle", id: "noTrailBehindWave", label: "No Trail Behind Wave", hint: "Hides the regular trail while in wave mode" },
@@ -279,8 +279,8 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
   {
     title: "Speedhack",
     entries: [
-      { kind: "toggle", id: "speedhack", label: "Enabled", cheat: true, hint: "Runs the game at a set multiplier" },
-      { kind: "slider", id: "speed", label: "Speed (x)", min: 0.1, max: 3, step: 0.05, hint: "The speedhack's multiplier" },
+      { kind: "toggle", id: "speedhack", label: "Speedhack", cheat: true, hint: "Runs the game at a set multiplier (open this option to set it)" },
+      { kind: "slider", id: "speed", label: "Speed (x)", min: 0.1, max: 3, step: 0.05, sub: true, hint: "The speedhack's multiplier" },
       { kind: "toggle", id: "speedhackAudio", label: "Speedhack Audio", hint: "Matches audio speed to the Speedhack" },
     ],
   },
