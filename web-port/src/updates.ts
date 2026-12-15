@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15g",
+    date: "15 Dec 2026",
+    title: "Song names",
+    items: [
+      "An online level that uses several songs lists each one by name and artist in the song picker, not by its id.",
+    ],
+  },
+  {
     id: "2026-12-15f",
     date: "15 Dec 2026",
     title: "A loading screen",

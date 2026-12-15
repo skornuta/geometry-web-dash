@@ -270,10 +270,11 @@ export async function startOnlineLevels(renderer: Renderer) {
     // the level's other songs and sounds come from its own data (kept a visit, by level id)
     let rest = levelSounds.get(l.id);
     if (!rest) {
-      levelSounds.set(l.id, rest = downloadLevel(l.id).then((d) => decodeLevelString(d.data)).then((lv) => {
+      levelSounds.set(l.id, rest = downloadLevel(l.id).then(async (d) => {
+        const lv = await decodeLevelString(d.data);
         const used = levelAudio(lv.objects);
         return [
-          ...used.songs.map((id) => ({ song: id, name: `Song ${id}`, artist: "" })),
+          ...used.songs.map((id) => ({ song: id, name: d.songNames?.[id]?.name || `Song ${id}`, artist: d.songNames?.[id]?.artist ?? "" })),
           ...used.sfx.map((id) => ({ song: sfxKey(id), name: `Sound ${id}`, artist: "" })),
         ];
       }));

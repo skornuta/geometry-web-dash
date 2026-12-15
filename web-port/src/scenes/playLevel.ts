@@ -771,9 +771,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const jukeEntries = (): JukeEntry[] => {
     const used = levelAudio(scene.level.objects);
     return [
-      ...(jukeSong === null ? [] : [{ song: jukeSong, artist: "",
-        name: custom?.customSongId ? `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "Main song" }]),
-      ...used.songs.filter((id) => id !== jukeSong).map((id) => ({ song: id, name: `Song ${id}`, artist: "" })),
+      ...(jukeSong === null ? [] : [{ song: jukeSong, artist: (custom?.customSongId && custom.songNames?.[custom.customSongId]?.artist) || "",
+        name: custom?.customSongId ? custom.songNames?.[custom.customSongId]?.name || `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "Main song" }]),
+      ...used.songs.filter((id) => id !== jukeSong).map((id) => ({ song: id, name: custom?.songNames?.[id]?.name || `Song ${id}`, artist: custom?.songNames?.[id]?.artist ?? "" })),
       ...used.sfx.map((id) => ({ song: sfxKey(id), name: `Sound ${id}`, artist: "" })),
     ];
   };

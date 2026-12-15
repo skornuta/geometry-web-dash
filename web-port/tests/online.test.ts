@@ -135,3 +135,13 @@ test("the relay only makes the three requests it is for", async () => {
     globalThis.fetch = real;
   }
 });
+
+test("a level download lists every song it uses, by id", () => {
+  const songs = "1~|~168734~|~2~|~-Jumper-~|~4~|~Waterflame~|~5~|~3.03~:~1~|~500476~|~2~|~Stereo Madness~|~4~|~ForeverBound";
+  const d = parseDownload(`1:5:2:Many songs:4:H4sIAAAA:12:0:35:500476#hash1#hash2##${songs}#`)!;
+  assert.deepEqual(d.songNames[168734], { name: "-Jumper-", artist: "Waterflame" });
+  assert.deepEqual(d.songNames[500476], { name: "Stereo Madness", artist: "ForeverBound" });
+  assert.equal(toCustomLevel(d, 5).songNames?.[168734]?.name, "-Jumper-");
+  // an answer without that part has none
+  assert.deepEqual(parseDownload("1:5:2:Plain:4:H4sIAAAA")!.songNames, {});
+});

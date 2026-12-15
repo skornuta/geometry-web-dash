@@ -184,6 +184,8 @@ export interface Download {
   name: string;
   officialSong: number;
   songId: number;
+  /** every song the level uses: the answer's fifth part, in the search answer's song format */
+  songNames: Record<number, { name: string; artist: string }>;
 }
 
 export function parseDownload(text: string): Download | null {
@@ -191,7 +193,12 @@ export function parseDownload(text: string): Download | null {
   const m = pairs(text.split("#")[0], ":");
   const data = m.get("4");
   if (!data) return null;
-  return { data, name: m.get("2") ?? "Online level", officialSong: int(m.get("12")), songId: int(m.get("35")) };
+  const songNames: Download["songNames"] = {};
+  for (const one of (text.split("#")[4] ?? "").split("~:~")) {
+    const sm = pairs(one, "~|~");
+    if (sm.has("1")) songNames[int(sm.get("1"))] = { name: sm.get("2") ?? "", artist: sm.get("4") ?? "" };
+  }
+  return { data, name: m.get("2") ?? "Online level", officialSong: int(m.get("12")), songId: int(m.get("35")), songNames };
 }
 
 /** what the play scene needs to run a downloaded level */
@@ -204,6 +211,7 @@ export function toCustomLevel(d: Download, id: number): CustomLevel {
     customSongId: d.songId > 0 ? d.songId : null,
     songUrl: d.songId > 0 ? `${RELAY}/song?id=${d.songId}` : undefined,
     onlineId: id,
+    songNames: d.songNames,
   };
 }
 
