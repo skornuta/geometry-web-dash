@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  resolveSolid, CollisionWorld, PLAYER_HALF, PLAYER_INNER_HALF, CLIP_INSET, overlaps, touchesRect,
+  resolveSolid, CollisionWorld, PLAYER_HALF, PLAYER_INNER_HALF, CLIP_INSET, overlaps, touchesRect, slopeCorner,
   type Collider,
 } from "../src/game/collision.ts";
 import type { Level } from "../src/gd/level.ts";
@@ -228,4 +228,33 @@ test("kA39 levels meet saws circle-vs-circle (playerCircleCollision m1 0xfbe18)"
   const player = { x: 0, y: 0, hw: 15, hh: 15 };
   assert.equal(hitsHazard(player, saw), true);
   assert.equal(hitsHazard(player, { ...saw, circle: true }), false);
+});
+
+// Keys 128/129 keep their sign in the game: the loader hands them to
+// `updateCustomScaleX/Y` (win 0x198650 / 0x1986e0) unchanged and the node's
+// scale is flip * m_scaleX (`setRScaleX`, win 0x198510), so a negative scale
+// mirrors the object. Its rect is still a rect of positive size.
+test("an object saved with a negative scale keeps a hitbox of positive size", () => {
+  const mk = (id: number, extra: [number, string][]) => ({
+    id, x: 105, y: 15, props: new Map<number, string>([[1, String(id)], [2, "105"], [3, "15"], ...extra]),
+  });
+  const level = { objects: [
+    mk(1, [[128, "-2"], [129, "-0.5"]]),
+    mk(88, [[128, "-1.5"], [129, "-1.5"]]),
+  ], rawHeader: "", colors: new Map() } as unknown as Level;
+  const world = new CollisionWorld(level, () => ({ w: 30, h: 30 }));
+  const [block, saw] = world.colliders;
+  assert.equal(block.hw, 30);
+  assert.equal(block.hh, 7.5);
+  assert.ok(saw.radius! > 0, `saw radius ${saw.radius}`);
+  assert.ok(saw.hw > 0 && saw.hh > 0);
+});
+
+test("a slope mirrored by a negative scale has its corner on the other side", () => {
+  const plain = slopeCorner(new Map());
+  assert.deepEqual(slopeCorner(new Map([[128, "-1"]])), { cx: -plain.cx, cy: plain.cy });
+  assert.deepEqual(slopeCorner(new Map([[129, "-1"]])), { cx: plain.cx, cy: -plain.cy });
+  // a flip and a negative scale on the same axis cancel
+  assert.deepEqual(slopeCorner(new Map([[4, "1"], [128, "-1"]])), plain);
+  assert.deepEqual(slopeCorner(new Map([[32, "-1"]])), { cx: -plain.cx, cy: -plain.cy });
 });

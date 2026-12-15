@@ -71,6 +71,27 @@ for (const n of native) {
   }
   matched++;
   if (!p?.main) { note(n.id, "game draws, port does not", `x=${n.x} y=${n.y}`); continue; }
+  // Orientation: the game mirrors with a negative node scale and turns
+  // clockwise in degrees; the port turns counter-clockwise in radians and
+  // mirrors with texture flips or a negative size. Compare the two as the
+  // sprite's x and y axes on screen. Only when the dump has the columns, the
+  // port capture has the field, and the object is not skewed (keys 131/132:
+  // the game reports rotation X alone). Spinning objects (saws) show up here
+  // too: their phase is not comparable between the two captures.
+  if (n.rot !== undefined && p.main.rot !== undefined && !p.main.skew && +n.sx !== 0 && +n.sy !== 0) {
+    const na = -n.rot * Math.PI / 180, pr = p.main.rot;
+    const nsx = Math.sign(+n.sx), nsy = Math.sign(+n.sy);
+    const psx = (p.main.flipX ? -1 : 1) * Math.sign(p.main.w || 1), psy = (p.main.flipY ? -1 : 1) * Math.sign(p.main.h || 1);
+    const nx = [Math.cos(na) * nsx, Math.sin(na) * nsx], ny = [-Math.sin(na) * nsy, Math.cos(na) * nsy];
+    const px = [Math.cos(pr) * psx, Math.sin(pr) * psx], py = [-Math.sin(pr) * psy, Math.cos(pr) * psy];
+    const dotX = nx[0] * px[0] + nx[1] * px[1], dotY = ny[0] * py[0] + ny[1] * py[1];
+    // 0.94 = 20 degrees
+    if (dotX < 0.94 || dotY < 0.94) {
+      const kind = dotX < -0.94 && dotY < -0.94 ? "orientation: turned 180"
+        : dotX < -0.94 ? "orientation: mirrored in x" : dotY < -0.94 ? "orientation: mirrored in y" : "orientation: angle";
+      note(n.id, kind, `x=${n.x} y=${n.y} game rot=${n.rot} s=${n.sx},${n.sy} port rot=${(-pr * 180 / Math.PI).toFixed(1)} flip=${+p.main.flipX},${+p.main.flipY} w=${p.main.w.toFixed(1)} h=${p.main.h.toFixed(1)}`);
+    }
+  }
   const pa = p.main.a * 255;
   if (off(pa, +n.dispOp, 8)) note(n.id, "opacity", `game ${n.dispOp} port ${pa.toFixed(0)}`);
   const pc = [p.main.r * 255, p.main.g * 255, p.main.b * 255];

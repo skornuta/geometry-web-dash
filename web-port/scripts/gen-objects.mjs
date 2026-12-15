@@ -564,12 +564,15 @@ async function main() {
       offsetClamped.push(`${d.id} ${name} (${dx}, ${dy})`);
       dx = 0; dy = 0;
     }
-    // Detached slope overlays carry the instance's signed scale, just like
-    // its world rotation above. Keeping it as a child scale mirrors the art
-    // twice (1187–1190 in Deadlocked), crossing the black border over the ramp.
-    // Limit this correction to slope art; other detached sprite families have
-    // not been visually verified. Parented/live nodes already use local scale.
-    const looseSlope = !isChild && loose && d.frame.includes("_slope_");
+    // A detached overlay carries the instance's own signed scale, just like
+    // its world rotation above: in every one of the dump's 340 loose colour
+    // sprites the scale equals the object's (458 was caught on a spike flipped
+    // in y at scale 1, -1; 923 on one at 0.61). Keeping it as a child scale
+    // applies the instance's mirror and size to every object of that id — the
+    // colour layer of every 458 drew upside down (Bloodbath 93 %), and 1187–1190
+    // crossed their black border over the ramp in Deadlocked — so the child
+    // takes the ratio. Parented/live nodes already use local scale.
+    const looseScale = !isChild && loose;
     const child = {
       frame: name, sheet: f.sheet, dx, dy, z: cs.z, color: "detail",
       // no baked tint: the game draws this sprite in the detail channel alone,
@@ -580,8 +583,8 @@ async function main() {
       // the child takes the difference. A child node is already relative.
       flipX: !!cs.fx, flipY: !!cs.fy,
       rot: loose ? (cs.rot ?? 0) - (g.self.rot ?? 0) : cs.rot ?? 0,
-      scaleX: looseSlope ? (cs.sx ?? 1) / (g.self.sx ?? 1) : cs.sx ?? 1,
-      scaleY: looseSlope ? (cs.sy ?? 1) / (g.self.sy ?? 1) : cs.sy ?? 1,
+      scaleX: looseScale ? +((cs.sx ?? 1) / (g.self.sx || 1)).toFixed(3) : cs.sx ?? 1,
+      scaleY: looseScale ? +((cs.sy ?? 1) / (g.self.sy || 1)).toFixed(3) : cs.sy ?? 1,
       children: [],
     };
     if (!isChild && PIXEL_DETAIL_CHANNELS.has(d.id)) child.z = PIXEL_DETAIL_Z;

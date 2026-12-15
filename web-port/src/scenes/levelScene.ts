@@ -397,6 +397,10 @@ export class LevelScene {
   captureDraws?: {
     obj: number; id: number; main: boolean; detail: boolean; glow: string;
     x: number; y: number; w: number; h: number;
+    /** radians CCW, and the texture flips; `w`/`h` carry a mirror as their sign */
+    rot: number; flipX: boolean; flipY: boolean;
+    /** drawn through two axes (keys 131/132), so `rot` alone is not its angle */
+    skew: boolean;
     r: number; g: number; b: number; a: number; blend: string; ch: number;
   }[];
   /** set while the object's own sprite is being emitted (see DrawItem.main) */
@@ -1089,7 +1093,10 @@ export class LevelScene {
     opacity = 1,
   ) {
     for (const c of kids ?? []) {
-      const mirrored = fx * fy < 0;
+      // mirrored in one axis only, by a flip or by a negative scale (keys
+      // 128/129 keep their sign: the node's scale is flip * m_scaleX,
+      // `setRScaleX` win 0x198510): the child's own turn runs the other way
+      const mirrored = fx * fy * this.curSX * this.curSY < 0;
       const spriteRot = objRotCCW + (mirrored ? c.rot : -c.rot) * DEG;
       const col = this.resolveColor(props, c.color, primaryCh, secondaryCh, c, opacity);
       const [cdx, cdy] = nativeOffset?.get(c) ?? [c.dx, c.dy];
@@ -1393,7 +1400,7 @@ export class LevelScene {
       const put = (frame: string, q: (typeof tags)[number]["q"], c: Rgba, b: Omit<NonNullable<DrawItem["beast"]>, "anim" | "objId" | "objX" | "objY" | "rot" | "scale" | "fx" | "fy">) => {
         const n = this.items.length;
         this.emit(sheet, frame, q.x, q.y, o.x, o.y, objRotCCW, scale, fx, fy,
-          objRotCCW - q.rot * DEG * fx * fy, flipX !== q.flipX, flipY !== q.flipY, c, q.sx, q.sy, groups);
+          objRotCCW - q.rot * DEG * fx * fy * Math.sign(this.curSX * this.curSY || 1), flipX !== q.flipX, flipY !== q.flipY, c, q.sx, q.sy, groups);
         if (this.items.length > n) {
           this.items[n].beast = { anim: beast, objId: o.id, objX: o.x, objY: o.y, rot: objRotCCW, scale, fx, fy, ...b };
         }
@@ -2509,7 +2516,7 @@ export class LevelScene {
       if (edgeA <= 0 || ew === 0) continue;
       this.captureDraws?.push({
         obj: it.obj, id: o?.id ?? -1, main: it.main === true, detail: it.detail, glow: it.glow ?? "",
-        x, y: ey, w: ew, h: eh,
+        x, y: ey, w: ew, h: eh, rot: irot, flipX: it.flipX, flipY: it.flipY, skew: it.mat !== undefined,
         r: col.r, g: col.g, b: col.b, a: col.a * alpha * invisibleA * edgeA, blend: col.blend, ch: it.ch,
       });
       if (cullY && !ui) {

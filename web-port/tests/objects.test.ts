@@ -225,3 +225,18 @@ test("Dash's 51 % room digits (4506-4508) and the item 4401 draw a 1.875x copy o
     assert.deepEqual([detail.scaleX, detail.scaleY], [1, 1]);
   }
 });
+
+// The geometry dump catches most colour sprites loose in the layer, where they
+// report the dumped instance's own scale (a flipped object is one at a
+// negative scale: `setFlipY` negates it, win 0x198200). Baked in as the child's
+// scale that mirrored or resized the colour layer of every object of the id:
+// 458's was caught on a spike flipped in y and drew upside down on all of them
+// (Bloodbath 93 %), 859's on one mirrored at 0.73, the pixel-art items' at 1.875.
+test("a colour layer does not carry the scale of the instance it was dumped from", () => {
+  for (const id of [217, 249, 413, 458, 853, 857, 859, 867, 1363, 1697, 2103, 2414, 2462, 4318]) {
+    const def = OBJECT_DEFS.get(id)!;
+    const colour = def.children!.find((c) => c.color === "detail" && /_color_/.test(c.frame))!;
+    assert.ok(colour, `id ${id} has a colour layer`);
+    assert.deepEqual([colour.scaleX, colour.scaleY], [1, 1], `id ${id} ${colour.frame}`);
+  }
+});

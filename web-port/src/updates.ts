@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15k",
+    date: "15 Dec 2026",
+    title: "Upside-down spikes and oversized details fixed",
+    items: [
+      "Small colour spikes and about 95 other objects no longer draw their colour layer upside down, mirrored or at the wrong size (Bloodbath's ending, Dash's cave edges and lightning).",
+      "Objects a creator mirrored with a negative scale now have working hitboxes, and mirrored slopes slope the right way.",
+    ],
+  },
+  {
     id: "2026-12-15j",
     date: "15 Dec 2026",
     title: "Faster online levels",

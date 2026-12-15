@@ -393,8 +393,13 @@ export class CollisionWorld {
       const turned = rot > 45 && rot < 135;
       const w = real ? real.w : size!.w;
       const h = real ? real.h : size!.h;
-      let hw = (turned ? h * sy : w * sx) / 2;
-      let hh = (turned ? w * sx : h * sy) / 2;
+      // A negative scale mirrors the object (the loader keeps the sign, win
+      // 0x19dc25, and the node's scale is flip * m_scaleX, `setRScaleX` win
+      // 0x198510); its rect keeps a positive size, and only the off-centre
+      // offset below mirrors with it.
+      const asx = Math.abs(sx), asy = Math.abs(sy);
+      let hw = (turned ? h * asy : w * asx) / 2;
+      let hh = (turned ? w * asx : h * asy) / 2;
       let radius: number | undefined;
       if (real) {
         // `GameObject::getObjectRadius()` — a circle wins over the box, and
@@ -402,7 +407,7 @@ export class CollisionWorld {
         const r = HITBOX_RADII.get(o.id);
         if (r !== undefined) {
           // `getObjectRadius`: the radius times the smaller of the two scales
-          radius = r * Math.min(sx, sy);
+          radius = r * Math.min(asx, asy);
           // Several saws carry a radius LARGER than their stored box (id 88 is
           // r 32.3 against a 44-wide box). The circle is what kills, but the box
           // is what the column index buckets on, so it has to contain the
@@ -607,8 +612,13 @@ export class CollisionWorld {
  */
 export function slopeCorner(props: Map<number, string>): { cx: -1 | 1; cy: -1 | 1 } {
   let cx: -1 | 1 = 1, cy: -1 | 1 = -1;
-  if (propBool(props, P.FLIP_X)) cx = (-cx) as -1 | 1;
-  if (propBool(props, P.FLIP_Y)) cy = (-cy) as -1 | 1;
+  // a negative scale mirrors as a flip does: the node's scale is
+  // flip * m_scaleX (`setRScaleX`, win 0x198510), sign kept by the loader
+  const scale = propFloat(props, P.SCALE, 1);
+  const negX = (props.has(128) ? propFloat(props, 128, 1) : scale) < 0;
+  const negY = (props.has(129) ? propFloat(props, 129, 1) : scale) < 0;
+  if (propBool(props, P.FLIP_X) !== negX) cx = (-cx) as -1 | 1;
+  if (propBool(props, P.FLIP_Y) !== negY) cy = (-cy) as -1 | 1;
   // key 6 is degrees CW; each quarter turn CW maps (cx,cy) -> (cy, -cx)
   let quarters = Math.round(propInt(props, P.ROTATION, 0) / 90) % 4;
   if (quarters < 0) quarters += 4;
