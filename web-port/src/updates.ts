@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15a",
+    date: "15 Dec 2026",
+    title: "Put each status where you want it",
+    items: [
+      "Every status field in Giga-Hack has its own Position inside it (click the corner of the field): top-left, top-right, bottom-left or bottom-right, or Default to follow Show Status.",
+      "Cheat Indicator has a Dot Only option: a small green or red dot instead of the words.",
+    ],
+  },
+  {
     id: "2026-12-14i",
     date: "14 Dec 2026",
     title: "Custom Wave Trail only changes colours",
