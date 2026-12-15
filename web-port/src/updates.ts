@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15i",
+    date: "15 Dec 2026",
+    title: "Smoother heavy levels, search cursor",
+    items: [
+      "Levels full of rotating and scaling objects draw faster: objects off screen are skipped earlier.",
+      "The search box cursor follows the arrow keys.",
+      "The game's creator wears a crown on the leaderboards.",
+    ],
+  },
+  {
     id: "2026-12-15h",
     date: "15 Dec 2026",
     title: "Faster heavy levels",

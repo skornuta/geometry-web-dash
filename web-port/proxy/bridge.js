@@ -54,6 +54,25 @@ export class Bridge {
 /** how long an answer is served without asking again, in seconds */
 const FRESH = { "getGJLevels21.php": 300, "downloadGJLevel22.php": 86400, "getGJSongInfo.php": 7 * 86400 };
 const MAX_KEPT = 1_500_000; // a database row holds about 2 MB
+/** how long a kept answer may serve as the fallback when the level server cannot be reached, in seconds */
+const KEPT_FOR = { "getGJLevels21.php": 86400, "downloadGJLevel22.php": 7 * 86400, "getGJSongInfo.php": 30 * 86400 };
+/** one save in this many clears out answers past their time */
+const PRUNE_CHANCE = 1 / 40;
+/** when the table is full, this many of the oldest answers go as well */
+const PRUNE_OLDEST = 400;
+
+/**
+ * Drop kept answers past their time (`KEPT_FOR`); with `hard`, the oldest
+ * `PRUNE_OLDEST` too. The table only ever held copies of the level server's answers.
+ */
+export async function prune(db, now, hard = false) {
+  for (const [endpoint, age] of Object.entries(KEPT_FOR)) {
+    await db.prepare("DELETE FROM upstream WHERE key LIKE ? AND fetched < ?").bind(`${endpoint}?%`, now - age).run();
+  }
+  if (hard) {
+    await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream ORDER BY fetched LIMIT ?)").bind(PRUNE_OLDEST).run();
+  }
+}
 
 /**
  * The relay's way to the level server on Cloudflare: a kept answer while it is
@@ -74,8 +93,17 @@ export function bridgedUpstream(o) {
         const body = await res.text();
         // "-1" is the server's "nothing": not worth keeping in place of a real answer
         if (body.length <= MAX_KEPT && body.trim() !== "-1") {
-          await o.db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, fetched = excluded.fetched")
+          const keep = () => o.db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, fetched = excluded.fetched")
             .bind(key, body, now()).run();
+          // Keeping the answer is a convenience: the person still gets it when the
+          // table is full. A full table is cleared of its oldest answers and the
+          // save tried once more; every so often old answers go anyway.
+          try {
+            if ((o.random ?? Math.random)() < PRUNE_CHANCE) await prune(o.db, now());
+            await keep();
+          } catch {
+            try { await prune(o.db, now(), true); await keep(); } catch { /* served unkept */ }
+          }
         }
         return body;
       }

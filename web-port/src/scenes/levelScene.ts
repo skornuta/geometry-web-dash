@@ -328,6 +328,12 @@ interface MovingCluster {
   reach: number;
   /** each one's own reach */
   reaches: Float64Array;
+  /** each sprite's y (its orbit centre's if it spins) */
+  ys: Float64Array;
+  /** how far each can be from the object it belongs to: what a scale about the object's own spot multiplies */
+  own: Float64Array;
+  /** 1 for each sprite that beats with the music (made when first asked for) */
+  pulse?: Uint8Array;
 }
 
 interface Rgba {
@@ -374,6 +380,9 @@ type GroupSetState = {
   gsx: number; gsy: number; scx: number; scy: number; scaleOwn: boolean; sAng: number; sMove: boolean;
   /** one of its groups is turned, spinning or scaled */
   whole: boolean;
+  /** how many of its groups are turned, and the centre the last of them turns about */
+  turning: number; rcx: number; rcy: number;
+  states?: ReturnType<typeof groupState>[]; statesFor?: unknown; statesGen?: number;
 };
 
 export class LevelScene {
@@ -383,6 +392,8 @@ export class LevelScene {
    * its final colour and opacity), for diffing against the game's own
    * `objects` dump (`scripts/port-at.mjs`).
    */
+  /** Tooling only: off, turned and scaled clusters go to the draw loop whole, as they did before they were tested here */
+  cullTurned = true;
   captureDraws?: {
     obj: number; id: number; main: boolean; detail: boolean; glow: string;
     x: number; y: number; w: number; h: number;
@@ -426,11 +437,19 @@ export class LevelScene {
     s.stamp = this.gsetStamp;
     let dx = 0, dy = 0, alpha = 1, rot = 0, spin = 0;
     let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false, hidden = false, whole = false;
-    for (const g of s.groups) {
-      const gs = groupState(rt, g);
+    let turning = 0, rcx = 0, rcy = 0;
+    // (its groups' states, looked up once and kept while the runtime's table is the same one)
+    let st = s.states;
+    if (!st || s.statesFor !== rt.groups || s.statesGen !== (rt.groupsGen ?? 0)) {
+      st = s.states = s.groups.map((g) => groupState(rt, g));
+      s.statesFor = rt.groups; s.statesGen = rt.groupsGen ?? 0;
+    }
+    for (let i = 0; i < st.length; i++) {
+      const gs = st[i];
       if (gs.rot || gs.spin || gs.sx !== 1 || gs.sy !== 1) whole = true;
       dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
       rot += gs.rot;
+      if (gs.rot) { turning++; rcx = gs.cx; rcy = gs.cy; }
       spin += gs.spin;
       if (gs.sx !== 1 || gs.sy !== 1) {
         gsx *= gs.sx; gsy *= gs.sy;
@@ -439,6 +458,7 @@ export class LevelScene {
       }
       if (!gs.enabled) hidden = true;
     }
+    s.turning = turning; s.rcx = rcx; s.rcy = rcy;
     s.dx = dx; s.dy = dy; s.alpha = alpha; s.rot = rot; s.spin = spin;
     s.gsx = gsx; s.gsy = gsy; s.scx = scx; s.scy = scy; s.scaleOwn = scaleOwn; s.sAng = sAng; s.sMove = sMove;
     s.hidden = hidden || alpha <= 0.001;
@@ -1822,7 +1842,7 @@ export class LevelScene {
       let id = setOf.get(key);
       if (id === undefined) {
         setOf.set(key, id = this.gsets.length);
-        this.gsets.push({ groups: gs, stamp: 0, hidden: false, dx: 0, dy: 0, alpha: 1, rot: 0, spin: 0,
+        this.gsets.push({ groups: gs, stamp: 0, hidden: false, dx: 0, dy: 0, alpha: 1, rot: 0, spin: 0, turning: 0, rcx: 0, rcy: 0,
           gsx: 1, gsy: 1, scx: 0, scy: 0, scaleOwn: true, sAng: 0, sMove: false, whole: false });
       }
       this.gsetOf[ii] = id;
@@ -1864,11 +1884,15 @@ export class LevelScene {
         list.sort((a, b) => cx(a) - cx(b));
         let reach = 0;
         const xs = new Float64Array(list.length), reaches = new Float64Array(list.length);
+        const ys = new Float64Array(list.length), own = new Float64Array(list.length);
         for (let k = 0; k < list.length; k++) {
-          xs[k] = cx(list[k]); reaches[k] = reachOf(this.items[list[k]]);
+          const it = this.items[list[k]], ob = this.objAt(it.obj);
+          xs[k] = cx(list[k]); reaches[k] = reachOf(it);
+          ys[k] = it.spin ? it.spinCY : it.y;
+          own[k] = (ob ? Math.hypot(it.x - ob.x, it.y - ob.y) : 0) + reaches[k];
           reach = Math.max(reach, reaches[k]);
         }
-        clusters.push({ groups, reaches, gset: this.gsetOf[list[0]], items: Int32Array.from(list), xs, reach });
+        clusters.push({ groups, reaches, ys, own, gset: this.gsetOf[list[0]], items: Int32Array.from(list), xs, reach });
       }
       out.push({ buckets, dynamic, clusters });
     }
@@ -1914,6 +1938,7 @@ export class LevelScene {
     let out = this.candBuf, n = 0, last = -1, sorted = true;
     const rt = this.rt;
     const gstamp = this.gsetStamp, clusters = ix.clusters;
+    const pickupsOn = !!this.pickupFx?.size;
     // Most clusters are off to one side of the view. What that test needs of
     // each (its group list, first and last x, widest reach) is packed side by
     // side, with the lists' summed state beside it, so the pass over thousands
@@ -1966,12 +1991,45 @@ export class LevelScene {
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
         b = l;
       }
-      if (whole) for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; {
-            if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
+      if (whole) {
+        // Turned or scaled sprites are no plain shift from where they were
+        // built, so each is put through the same scale, turn and move the draw
+        // loop gives it (about its orbit centre, with its reach grown to match)
+        // and dropped only if that lands clear of the view with room to spare.
+        // Nested turns, and a pickup playing, are left to the draw loop.
+        const g = this.gsets[c.gset];
+        const test = g.turning < 2 && !pickupsOn && this.cullTurned;
+        const sx = g.gsx, sy = g.gsy, scaled = sx !== 1 || sy !== 1;
+        const big = Math.max(Math.abs(sx), Math.abs(sy)), grow = Math.max(1, big);
+        const sa = g.sAng, sc0 = sa ? Math.cos(sa) : 1, ss0 = sa ? Math.sin(sa) : 0;
+        const ca = g.rot ? Math.cos(g.rot) : 1, sn = g.rot ? Math.sin(g.rot) : 0;
+        const xs = c.xs, ys = c.ys, rs = c.reaches, own = c.own;
+        const pulse = this.audioPulse === null ? null
+          : c.pulse ??= Uint8Array.from(c.items, (ii) => this.audioFlag[this.items[ii].obj] ?? 0);
+        for (let k = a; k < b; k++) {
+          // (a sprite beating with the music has its scale changed by the pulse: the draw loop's to place)
+          if (test && !(pulse !== null && pulse[k] === 1)) {
+            let x = xs[k], y = ys[k], r = rs[k] * grow + 2;
+            if (scaled) {
+              if (g.scaleOwn) r += own[k] * (big + 1);
+              else if (!sa) { x = g.scx + (x - g.scx) * sx; y = g.scy + (y - g.scy) * sy; }
+              else {
+                const qx = x - g.scx, qy = y - g.scy;
+                const u = (qx * sc0 + qy * ss0) * sx, v = (-qx * ss0 + qy * sc0) * sy;
+                x = g.scx + u * sc0 - v * ss0; y = g.scy + u * ss0 + v * sc0;
+              }
+            }
+            if (g.rot) x = g.rcx + (x - g.rcx) * ca - (y - g.rcy) * sn;
+            x += dx;
+            if (x + r < lo || x - r > hi) continue;
+          }
+          const ii = c.items[k]; seen[ii] = stamp; {
+            if (n === out.length) { const g2 = new Int32Array(out.length * 2); g2.set(out); out = this.candBuf = g2; }
             if (ii < last) sorted = false;
             out[n++] = last = ii;
-          } }
-      else {
+          }
+        }
+      } else {
         // The search used the cluster's widest reach; each sprite's own is
         // the same test the fixed sprites' buckets make. One wide sprite in a
         // cluster no longer drags in every small one within its reach (Grief

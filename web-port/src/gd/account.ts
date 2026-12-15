@@ -7,6 +7,10 @@ import { RELAY } from "./online.ts";
 
 const KEY = "gd-web-account";
 
+/** the accounts of the people who made this site: a crown marks them on the leaderboards */
+const CREATORS = new Set(["stas"]);
+export const isCreator = (name: string) => CREATORS.has(name.toLowerCase());
+
 export interface Session { token: string; name: string }
 
 export function session(): Session | null {

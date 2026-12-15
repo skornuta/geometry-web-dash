@@ -22,6 +22,7 @@
  * (`proxy/`), and a chosen level goes down the same path a dropped `.gmd`
  * does (`?custom=1`).
  */
+import { createTexture } from "../engine/atlas.ts";
 import { progressRing } from "../ui/pressSpinner.ts";
 import type { Renderer } from "../engine/renderer.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
@@ -30,7 +31,7 @@ import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
 import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
-import { leaderboard, session, type BoardPlayer } from "../gd/account.ts";
+import { isCreator, leaderboard, session, type BoardPlayer } from "../gd/account.ts";
 import { sortBoard, type BoardSort } from "../gd/boardSort.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
@@ -239,6 +240,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   let levels: OnlineLevel[] = [];
   let total = 0;
   let status = "";
+  let crown: CrownTex | null = null;
   /** the play button's height on a level's page, and the loading ring drawn on it */
   const PLAY_Y = 211, PLAY_RING = 84, DOWNLOADING = "Downloading...";
   let ring: ReturnType<typeof progressRing> | null = null;
@@ -690,8 +692,11 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (typed) label(font, typed, FIELD.x, Y(BAR.y) + 1, 0.6, 0, [1, 1, 1], 1, FIELD.w - 16);
     else if (!focused) label(font, "Enter a level, user or id", FIELD.x, Y(BAR.y) + 1, 0.6, 0, PLACEHOLDER, 1, FIELD.w - 16);
     if (focused && Math.floor(now / 500) % 2 === 0) {
-      const w = Math.min(FIELD.w - 16, widthOf(font, typed, 0.6));
-      flat(FIELD.x + w / 2 + 2, Y(BAR.y), 1.5, 16, [1, 1, 1]);
+      // where the field's own cursor is (arrow keys, Home and End, a click move it)
+      const full = widthOf(font, typed, 0.6), w = Math.min(FIELD.w - 16, full);
+      const at = Math.min(typed.length, field.selectionEnd ?? typed.length);
+      const before = at >= typed.length ? w + 2 : full > 0 ? widthOf(font, typed.slice(0, at), 0.6) * (w / full) : 0;
+      flat(FIELD.x - w / 2 + before, Y(BAR.y), 1.5, 16, [1, 1, 1]);
     }
     label(font, "Quick Search", 0, Y(QUICK_PANEL.y + QUICK_PANEL.h / 2 + 6.5), 0.5);
     nine(square, 0, Y(QUICK_PANEL.y), PANEL_W, QUICK_PANEL.h, QUICK_PANEL.color);
@@ -818,6 +823,12 @@ export async function startOnlineLevels(renderer: Renderer) {
       label(font, `${i + 1}`, x0 + 22, mid + 0.5, 0.55, 0, i < 3 ? GOLD : [1, 1, 1], 1, 34);
       if (p.name === me) label(font, p.name, x0 + 46, mid + 8.5, 0.5, -1, MINE, 1, 150);
       else label(goldFont, p.name, x0 + 46, mid + 8.5, 0.7, -1, [1, 1, 1], 1, 150);
+      // the site's maker wears a crown after the name
+      if (isCreator(p.name)) {
+        const w = Math.min(150, p.name === me ? widthOf(font, p.name, 0.5) : widthOf(goldFont, p.name, 0.7));
+        const cr = crown ??= crownTexture(renderer);
+        renderer.draw(cr.tex, cr.texW, cr.texH, cr.frame, x0 + 46 + w + 11, mid + 9.5, 16, 12.5, 0, 1, 1, 1, 1);
+      }
       let x = x0 + 46;
       const stat = (icon: string, n: number, lit: boolean) => {
         const text = `${n}`;
@@ -1006,5 +1017,26 @@ export async function startOnlineLevels(renderer: Renderer) {
     showBoard: (list: BoardPlayer[]) => { request++; busy = false; status = ""; players = sortBoard(list, boardSort); show("scores"); },
     get popup() { return popup; },
     open: (i: number) => { if (levels[i]) { level = levels[i]; show("info"); } },
+  };
+}
+
+/** a small gold crown, drawn here (not from the game's sheets) */
+type CrownTex = { tex: WebGLTexture; texW: number; texH: number; frame: Parameters<Renderer["draw"]>[3] };
+function crownTexture(renderer: Renderer): CrownTex {
+  const W = 64, H = 50, c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d")!;
+  g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = "#3a2200";
+  const body = new Path2D("M6 44 L4 14 L20 26 L32 6 L44 26 L60 14 L58 44 Z");
+  const grad = g.createLinearGradient(0, 6, 0, 44);
+  grad.addColorStop(0, "#fff17a"); grad.addColorStop(1, "#f2a300");
+  g.stroke(body); g.fillStyle = grad; g.fill(body);
+  g.fillStyle = "#c97700"; g.fillRect(8, 36, 48, 5);
+  for (const [x, y, col] of [[32, 27, "#e0222a"], [17, 31, "#2f8dff"], [47, 31, "#2f8dff"]] as const) {
+    g.beginPath(); g.arc(x, y, 3.6, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+  }
+  return {
+    tex: createTexture(renderer.ctx, c), texW: W, texH: H,
+    frame: { x: 0, y: 0, w: W, h: H, rotated: false, offsetX: 0, offsetY: 0, sourceW: W, sourceH: H },
   };
 }

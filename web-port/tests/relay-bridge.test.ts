@@ -59,3 +59,30 @@ test("a large answer is split into parts that join back to it", () => {
   assert.deepEqual(parts.map((p) => p.last), [false, false, true]);
   assert.deepEqual(answerParts("8", ""), [{ id: "8", part: "", last: true }]);
 });
+
+test("a full store still answers, and is cleared of old answers so saving works again", async () => {
+  const db = d1();
+  let t = 10 * 86400, full = true, saves = 0;
+  // a store that refuses every save until something has been deleted from it
+  const wrapped = { prepare: (q: string) => ({ bind: (...a: unknown[]) => {
+    const inner = db.prepare(q).bind(...a);
+    return { ...inner, run: async () => {
+      if (/^DELETE/.test(q)) full = false;
+      if (/^INSERT/.test(q)) { if (full) throw new Error("D1_ERROR: Exceeded maximum DB size"); saves++; }
+      return inner.run();
+    } };
+  } }) };
+  // two old answers already kept: a search from 9 days ago and a level from 2 days ago
+  await db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?)").bind("getGJLevels21.php?str=old", "old search", t - 9 * 86400).run();
+  await db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?)").bind("downloadGJLevel22.php?levelID=7", "a level", t - 2 * 86400).run();
+  const up = bridgedUpstream({ db: wrapped, bridge: { fetch: async () => new Response("fresh answer") }, now: () => t, random: () => 1 });
+  assert.equal(await up("getGJLevels21.php", { str: "B start", page: "0" }), "fresh answer");
+  assert.equal(saves, 1, "saved on the second try, after the clear-out");
+  const left = (await db.prepare("SELECT key FROM upstream ORDER BY key").bind().all()).results.map((r: any) => r.key);
+  assert.ok(!left.includes("getGJLevels21.php?str=old"), "the day-old search went");
+  // a store that stays full: the answer is still given
+  full = true;
+  const stuck = { prepare: (q: string) => ({ bind: (...a: unknown[]) => ({ ...db.prepare(q).bind(...a), run: async () => { if (/^INSERT/.test(q)) throw new Error("full"); return { meta: {} }; } }) }) };
+  const up2 = bridgedUpstream({ db: stuck, bridge: { fetch: async () => new Response("still served") }, now: () => t, random: () => 1 });
+  assert.equal(await up2("getGJLevels21.php", { str: "another", page: "0" }), "still served");
+});

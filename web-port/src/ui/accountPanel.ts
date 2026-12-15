@@ -3,7 +3,7 @@
 // on-screen keyboard). Not a reproduction of the game's own account screens.
 
 import {
-  AccountError, confirmReset, leaderboard, login, logout, register, requestReset, session, type BoardPlayer,
+  AccountError, confirmReset, isCreator, leaderboard, login, logout, register, requestReset, session, type BoardPlayer,
 } from "../gd/account.ts";
 import { FONT } from "./gigaHackMenu.ts";
 
@@ -186,7 +186,7 @@ function boardTable(players: BoardPlayer[], me: string | undefined): HTMLElement
   players.forEach((p, i) => {
     const tr = el("tr", { background: p.name === me ? "rgba(255,210,74,0.22)" : i % 2 ? "rgba(0,0,0,0.14)" : "transparent" });
     const cells: [string, "left" | "right", string][] = [
-      [`${i + 1}`, "right", "#ffd24a"], [p.name, "left", "#fff"], [`${p.stars}`, "right", "#fff"],
+      [`${i + 1}`, "right", "#ffd24a"], [isCreator(p.name) ? `${p.name} \u{1F451}` : p.name, "left", "#fff"], [`${p.stars}`, "right", "#fff"],
       [`${p.demons}`, "right", "#fff"], [p.hardest ? `${p.hardest}${p.hardestRank ? ` (${p.hardestRank})` : ""}` : "", "left", "#dbe9ff"],
     ];
     for (const [text, align, color] of cells) tr.appendChild(el("td", { textAlign: align, padding: "5px 8px", fontWeight: "800", color }, text));
