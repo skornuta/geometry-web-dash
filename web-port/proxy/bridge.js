@@ -55,7 +55,11 @@ export class Bridge {
 const FRESH = { "getGJLevels21.php": 300, "downloadGJLevel22.php": 86400, "getGJSongInfo.php": 7 * 86400 };
 const MAX_KEPT = 1_500_000; // a database row holds about 2 MB
 /** how long a kept answer may serve as the fallback when the level server cannot be reached, in seconds */
-const KEPT_FOR = { "getGJLevels21.php": 86400, "downloadGJLevel22.php": 7 * 86400, "getGJSongInfo.php": 30 * 86400 };
+const KEPT_FOR = { "getGJLevels21.php": 86400, "getGJSongInfo.php": 30 * 86400 };
+/** level downloads are no longer kept here (edge.js keeps them): the old copies go, this many a clear-out */
+const OLD_LEVELS_A_PRUNE = 150;
+/** the pause before the one second try at the level server */
+const RETRY_AFTER_MS = 500;
 /** one save in this many clears out answers past their time */
 const PRUNE_CHANCE = 1 / 40;
 /** when the table is full, this many of the oldest answers go as well */
@@ -69,6 +73,7 @@ export async function prune(db, now, hard = false) {
   for (const [endpoint, age] of Object.entries(KEPT_FOR)) {
     await db.prepare("DELETE FROM upstream WHERE key LIKE ? AND fetched < ?").bind(`${endpoint}?%`, now - age).run();
   }
+  await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream WHERE key LIKE 'downloadGJLevel22.php?%' LIMIT ?)").bind(OLD_LEVELS_A_PRUNE).run();
   if (hard) {
     await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream ORDER BY fetched LIMIT ?)").bind(PRUNE_OLDEST).run();
   }
@@ -78,7 +83,7 @@ export async function prune(db, now, hard = false) {
  * The relay's way to the level server on Cloudflare: a kept answer while it is
  * fresh, else the host, else the kept answer however old, else a refusal.
  * `skip` names questions whose answers are not kept here (they are kept elsewhere).
- * @param {{ db: any, bridge: { fetch: (r: Request) => Promise<Response> }, now?: () => number, skip?: Set<string> }} o
+ * @param {{ db: any, bridge: { fetch: (r: Request) => Promise<Response> }, now?: () => number, skip?: Set<string>, wait?: (ms: number) => Promise<void>, random?: () => number }} o
  */
 export function bridgedUpstream(o) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
@@ -90,7 +95,15 @@ export function bridgedUpstream(o) {
     if (kept && now() - kept.fetched < FRESH[endpoint]) return kept.body;
     let problem = "";
     try {
-      const res = await o.bridge.fetch(new Request("https://bridge/ask", { method: "POST", body: JSON.stringify({ endpoint, fields }) }));
+      const askOnce = () => o.bridge.fetch(new Request("https://bridge/ask", { method: "POST", body: JSON.stringify({ endpoint, fields }) }));
+      let res = await askOnce().catch((e) => new Response(String(e.message ?? e), { status: 599 }));
+      // One bad answer is often a passing one (the level server turning a
+      // request away, the way to it dropping): ask once more after a pause
+      // before the player is told. "No host" is not worth a second try.
+      if (!res.ok && res.status !== 503) {
+        await (o.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(RETRY_AFTER_MS);
+        res = await askOnce();
+      }
       if (res.ok) {
         const body = await res.text();
         // "-1" is the server's "nothing": not worth keeping in place of a real answer

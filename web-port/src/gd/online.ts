@@ -218,8 +218,17 @@ export function toCustomLevel(d: Download, id: number): CustomLevel {
   };
 }
 
+/** the pause before the second try (tests set it to 0) */
+let relayRetryMs = 700;
+export function setRelayRetryMs(ms: number) { relayRetryMs = ms; }
+
 async function relayText(path: string, onBytes?: (got: number, total: number) => void): Promise<string> {
-  const res = await fetch(`${RELAY}${path}`);
+  // one more try after a pause: a single dropped or refused request should not
+  // be what the player sees
+  const ask = () => fetch(`${RELAY}${path}`);
+  let res: Response;
+  try { res = await ask(); if (res.status >= 500) throw new Error(String(res.status)); }
+  catch { await new Promise((r) => setTimeout(r, relayRetryMs)); res = await ask(); }
   if (!res.ok) throw new Error(`the level server relay answered ${res.status}`);
   if (!onBytes || !res.body) return res.text();
   // read in pieces, reporting how much has arrived. `total` is the size the

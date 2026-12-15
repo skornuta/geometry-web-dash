@@ -86,3 +86,30 @@ test("a full store still answers, and is cleared of old answers so saving works 
   const up2 = bridgedUpstream({ db: stuck, bridge: { fetch: async () => new Response("still served") }, now: () => t, random: () => 1 });
   assert.equal(await up2("getGJLevels21.php", { str: "another", page: "0" }), "still served");
 });
+
+test("one bad answer from the way to the level server is asked again before the player is told", async () => {
+  let n = 0, waited = 0;
+  const flaky = { fetch: async () => (++n === 1 ? new Response("the level server answered 403", { status: 502 }) : new Response("1:5:2:ok")) };
+  const up = bridgedUpstream({ db: d1(), bridge: flaky, now: () => 1, wait: async (ms: number) => { waited += ms; }, random: () => 1 });
+  assert.equal(await up("getGJLevels21.php", { str: "a", page: "0" }), "1:5:2:ok");
+  assert.equal(n, 2);
+  assert.ok(waited > 0);
+  // two bad answers in a row, and nothing kept: an error
+  const down = bridgedUpstream({ db: d1(), bridge: { fetch: async () => new Response("no", { status: 502 }) }, now: () => 1, wait: async () => {}, random: () => 1 });
+  await assert.rejects(() => down("getGJLevels21.php", { str: "b", page: "0" }));
+  // no host at all is not asked twice
+  let asked = 0;
+  const none = bridgedUpstream({ db: d1(), bridge: { fetch: async () => { asked++; return new Response("no host", { status: 503 }); } }, now: () => 1, wait: async () => {}, random: () => 1 });
+  await assert.rejects(() => none("getGJLevels21.php", { str: "c", page: "0" }));
+  assert.equal(asked, 1);
+});
+
+test("a clear-out removes old level copies, which are no longer kept in the database", async () => {
+  const db = d1();
+  await db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?)").bind("downloadGJLevel22.php?levelID=7", "a level", 1000).run();
+  await db.prepare("INSERT INTO upstream (key, body, fetched) VALUES (?, ?, ?)").bind("getGJLevels21.php?str=x", "a search", 1000).run();
+  const { prune } = await import("../proxy/bridge.js");
+  await prune(db, 1001);
+  const left = (await db.prepare("SELECT key FROM upstream").bind().all()).results.map((r: any) => r.key);
+  assert.deepEqual(left, ["getGJLevels21.php?str=x"]);
+});
