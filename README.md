@@ -6,11 +6,12 @@ Unlike emulators or binary recompilations, this engine is ultra-lightweight (~45
 
 ## Features & Progress
 
-- **22/22 Main Levels Solvable:** 100% completion verified by headless beam-search AI solver across all classic levels.
-- **8 Gamemodes Implemented:** Cube, Ship, Ball, UFO, Wave, Robot, Spider, and Swing.
-- **2.2 Trigger & Particle Engine:** HSV color channels, move stacking, rotate triggers around pivot points, screen shake, and Cocos2d-x particle emitters.
-- **Sourced Binary Physics:** Ground truth derived from GD 2.2081 native ARM64 disassemblies.
-- **UI & Icon Kit:** 2.2 main menu, level selection, options overlay, practice mode checkpoints, secret coins, and icon kit with 107 palette colors.
+This is a project that has taken me almost A HUNDRED HOURS, which is insane. Updates are coming almost daily, and it is almost perfect. I recently setup servers using cloudflare, and even got online levels to work! Not all render or even load, but I am trying to fix as much as I can. Hopefully I can get it to work one day.
+
+- All main levels work, with almost 0 lag or differences from the main game.
+- It works on strong, and even weak hardware (like school chromebooks).
+- All of the physics were read from the actual game from my gd-physics-reader mod, which used Geode SDK to read game data.
+- Almost perfect physics, with some issues like robot and ufo that still need working on
 
 ## Getting Started
 
