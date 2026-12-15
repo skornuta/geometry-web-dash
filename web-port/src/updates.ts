@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15b",
+    date: "15 Dec 2026",
+    title: "Size, opacity and colour for each status",
+    items: [
+      "Every status field in Giga-Hack now also has its own Scale, Opacity and Colour inside it, next to Position.",
+      "Levels with many toggled or moving groups run faster, with nothing on screen changed.",
+    ],
+  },
+  {
     id: "2026-12-15a",
     date: "15 Dec 2026",
     title: "Put each status where you want it",

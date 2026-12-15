@@ -319,6 +319,8 @@ interface CounterLabel {
 /** trigger-moved sprites sharing one set of moving groups, by x */
 interface MovingCluster {
   groups: number[];
+  /** its sprites' shared group list (`gsets`) */
+  gset: number;
   items: Int32Array;
   /** each sprite's x (its orbit centre if it spins), ascending */
   xs: Float64Array;
@@ -364,6 +366,12 @@ export function headerFloat(level: Level, key: string, def = 0): number {
   return Number.isFinite(n) ? n : def;
 }
 
+type GroupSetState = {
+  groups: number[]; stamp: number; hidden: boolean;
+  dx: number; dy: number; alpha: number; rot: number; spin: number;
+  gsx: number; gsy: number; scx: number; scy: number; scaleOwn: boolean; sAng: number; sMove: boolean;
+};
+
 export class LevelScene {
   level!: Level;
   /**
@@ -394,6 +402,38 @@ export class LevelScene {
    */
   private xIndex: { buckets: Map<number, number[]>; dynamic: number[]; clusters: MovingCluster[] }[] | null = null;
   private seenStamp: Int32Array | null = null;
+  /** each sprite's group-list number (0: no groups), and the lists' summed states */
+  private gsetOf: Int32Array | null = null;
+  private gsets: GroupSetState[] = [];
+  private gsetStamp = 0;
+  /**
+   * The summed state of one list of groups, worked out once a draw pass —
+   * the same sums, in the same order, the draw loop made per sprite. A level
+   * like B has thousands of sprites on screen under a few hundred lists.
+   */
+  private groupSet(rt: TriggerRuntime, id: number): GroupSetState {
+    const s = this.gsets[id];
+    if (s.stamp === this.gsetStamp) return s;
+    s.stamp = this.gsetStamp;
+    let dx = 0, dy = 0, alpha = 1, rot = 0, spin = 0;
+    let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false, hidden = false;
+    for (const g of s.groups) {
+      const gs = groupState(rt, g);
+      dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
+      rot += gs.rot;
+      spin += gs.spin;
+      if (gs.sx !== 1 || gs.sy !== 1) {
+        gsx *= gs.sx; gsy *= gs.sy;
+        if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; sAng = gs.sAng ?? 0; }
+        sMove = !!gs.sMove;
+      }
+      if (!gs.enabled) hidden = true;
+    }
+    s.dx = dx; s.dy = dy; s.alpha = alpha; s.rot = rot; s.spin = spin;
+    s.gsx = gsx; s.gsy = gsy; s.scx = scx; s.scy = scy; s.scaleOwn = scaleOwn; s.sAng = sAng; s.sMove = sMove;
+    s.hidden = hidden || alpha <= 0.001;
+    return s;
+  }
   private stampNo = 0;
   /** level objects by group id, for gradient edge objects (built lazily) */
   private groupObjects: Map<number, number[]> | null = null;
@@ -1739,6 +1779,23 @@ export class LevelScene {
     const out: { buckets: Map<number, number[]>; dynamic: number[]; clusters: MovingCluster[] }[] = [];
     const moving = positionedGroups(buildTriggers(this.level));
     const reachOf = (it: DrawItem) => it.cull * 1.25 + (it.spin ? Math.hypot(it.x - it.spinCX, it.y - it.spinCY) : 0);
+    // Sprites with the same list of groups share one summed group state a
+    // draw pass (see `groupSet`): each list gets a number here, 0 for none
+    const setOf = new Map<string, number>();
+    this.gsetOf = new Int32Array(this.items.length);
+    this.gsets = [null as unknown as GroupSetState];
+    for (let ii = 0; ii < this.items.length; ii++) {
+      const gs = this.items[ii].groups;
+      if (!gs.length) continue;
+      const key = gs.join(".");
+      let id = setOf.get(key);
+      if (id === undefined) {
+        setOf.set(key, id = this.gsets.length);
+        this.gsets.push({ groups: gs, stamp: 0, hidden: false, dx: 0, dy: 0, alpha: 1, rot: 0, spin: 0,
+          gsx: 1, gsy: 1, scx: 0, scy: 0, scaleOwn: true, sAng: 0, sMove: false });
+      }
+      this.gsetOf[ii] = id;
+    }
     for (let run = 0; run < runs.length; run++) {
       const end = run + 1 < runs.length ? runs[run + 1].index : this.items.length;
       const buckets = new Map<number, number[]>();
@@ -1764,7 +1821,8 @@ export class LevelScene {
       for (const ii of dynamic) {
         const it = this.items[ii];
         const gs = it.groups.filter((g) => moving.has(g));
-        const key = gs.join(".");
+        // (one cluster per whole group list, so a toggled-off one is skipped at once)
+        const key = String(this.gsetOf[ii]);
         let c = byKey.get(key);
         if (!c) byKey.set(key, c = { groups: gs, list: [] });
         c.list.push(ii);
@@ -1776,7 +1834,7 @@ export class LevelScene {
         let reach = 0;
         const xs = new Float64Array(list.length);
         for (let k = 0; k < list.length; k++) { xs[k] = cx(list[k]); reach = Math.max(reach, reachOf(this.items[list[k]])); }
-        clusters.push({ groups, items: Int32Array.from(list), xs, reach });
+        clusters.push({ groups, gset: this.gsetOf[list[0]], items: Int32Array.from(list), xs, reach });
       }
       out.push({ buckets, dynamic, clusters });
     }
@@ -1824,6 +1882,7 @@ export class LevelScene {
     };
     const rt = this.rt;
     for (const c of ix.clusters) {
+      if (rt && this.groupSet(rt, c.gset).hidden) continue;
       let dx = 0, whole = false;
       if (rt) for (const g of c.groups) {
         const gs = groupState(rt, g);
@@ -1917,6 +1976,8 @@ export class LevelScene {
     // the first pass, as before.
     const runs = this.layerStarts.length ? this.layerStarts : [{ z: 0, index: 0 }];
     this.xIndex ??= this.buildXIndex(runs);
+    this.gsetStamp++;
+    const gsetOf = this.gsetOf!;
     let pi = 0;
     while (pi < this.particles.length && this.particles[pi].z < zLo) pi++;
     for (let run = 0; run < runs.length; run++) {
@@ -1943,6 +2004,8 @@ export class LevelScene {
       const it = this.items[ii];
       if (yRoom >= 0 && it.groups.length === 0 && !pickups && !it.beast && !it.spin
         && (it.y - it.cull - yRoom > top || it.y + it.cull + yRoom < bottom)) continue;
+      // a sprite under a toggled-off or faded-out group never draws
+      if (rt && gsetOf[ii] && this.groupSet(rt, gsetOf[ii]).hidden) continue;
       // (a glow is additive: first pass only — `pass === 0` here drew every
       // glow in both passes, twice as bright)
       const own = it.passOwner ?? it;
@@ -1969,21 +2032,29 @@ export class LevelScene {
       let rot = 0, spin = 0, gdx = 0, gdy = 0;
       let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false;
       if (rt && it.groups.length) {
-        let hidden = false;
-        for (const g of it.groups) {
-          const gs = groupState(rt, g);
-          dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
-          gdx += gs.dx; gdy += gs.dy;
-          rot += gs.rot;
-          spin += gs.spin;
-          if (gs.sx !== 1 || gs.sy !== 1) {
-            gsx *= gs.sx; gsy *= gs.sy;
-            if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; sAng = gs.sAng ?? 0; }
-            sMove = !!gs.sMove;
+        if (up) {
+          // (a UI object starts from its screen offset, so its sums are its own)
+          let hidden = false;
+          for (const g of it.groups) {
+            const gs = groupState(rt, g);
+            dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
+            gdx += gs.dx; gdy += gs.dy;
+            rot += gs.rot;
+            spin += gs.spin;
+            if (gs.sx !== 1 || gs.sy !== 1) {
+              gsx *= gs.sx; gsy *= gs.sy;
+              if (!gs.scaleOwn) { scx = gs.scx; scy = gs.scy; scaleOwn = false; sAng = gs.sAng ?? 0; }
+              sMove = !!gs.sMove;
+            }
+            if (!gs.enabled) hidden = true;
           }
-          if (!gs.enabled) hidden = true;
+          if (hidden || alpha <= 0.001) continue;
+        } else {
+          const s = this.groupSet(rt, gsetOf[ii]);
+          if (s.hidden) continue;
+          dx = gdx = s.dx; dy = gdy = s.dy; alpha = s.alpha; rot = s.rot; spin = s.spin;
+          gsx = s.gsx; gsy = s.gsy; scx = s.scx; scy = s.scy; scaleOwn = s.scaleOwn; sAng = s.sAng; sMove = s.sMove;
         }
-        if (hidden || alpha <= 0.001) continue;
       }
       if (pf) { dy += pf.dy; alpha *= pf.alpha; gsx *= pf.scale; gsy *= pf.scale; }
       // A sprite that is only *moved* (no rotate/scale trigger, no animation,

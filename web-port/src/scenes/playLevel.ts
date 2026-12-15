@@ -1693,20 +1693,28 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   // --- Giga-Hack status labels: lines of text, drawn with the game's font like the Info Label ---
   const sessionStart = performance.now();
   let maxCps = 0;
-  type StatusLine = { text: string; r: number; g: number; b: number; corner: number; dot: boolean };
+  type StatusLine = { text: string; r: number; g: number; b: number; corner: number; dot: boolean; scale: number; opacity: number };
   const statusLines = (): StatusLine[] => {
     const gh = gigaHack();
     const lines: StatusLine[] = [];
     if (!gh.labels || gh.hideStatus) return lines;
-    // each field's own corner (0 follows Show Status' Position)
-    let pos = 0;
-    const add = (text: string, r = 1, g = 1, b = 1, dot = false) =>
-      lines.push({ text, r, g, b, corner: pos === 0 ? gh.labelCorner : pos - 1, dot });
-    if ((pos = gh.lblMessagePos, gh.lblMessage) && gh.message) add(gh.message);
-    if ((pos = gh.lblTestmodePos, gh.lblTestmode) && testMode) add("Testmode", 1, 0.6, 0.2);
-    if ((pos = gh.lblCheatPos, gh.lblCheat)) { if (cheated) add("Cheating", 1, 0.25, 0.25, gh.cheatDot); else add("Legit", 0.3, 1, 0.4, gh.cheatDot); }
-    if ((pos = gh.lblFpsPos, gh.lblFps)) add(`FPS: ${Math.round(info.fps)}`);
-    if ((pos = gh.lblCpsPos, gh.lblCps)) {
+    // each field's own corner (0 follows Show Status' Position), size, opacity and tint
+    const opts = gh as unknown as Record<string, number | string | boolean>;
+    let cur = "";
+    const on = (id: string) => (cur = id, opts[id] === true);
+    const add = (text: string, r = 1, g = 1, b = 1, dot = false) => {
+      const pos = cur ? opts[cur + "Pos"] as number : 0;
+      const hex = cur ? String(opts[cur + "Color"]) : "";
+      const v = /^#[0-9a-f]{6}$/i.test(hex) ? parseInt(hex.slice(1), 16) : 0xffffff;
+      lines.push({ text, r: r * (v >> 16) / 255, g: g * ((v >> 8) & 255) / 255, b: b * (v & 255) / 255,
+        corner: pos === 0 ? gh.labelCorner : pos - 1, dot,
+        scale: cur ? opts[cur + "Scale"] as number : 1, opacity: cur ? opts[cur + "Opacity"] as number : 1 });
+    };
+    if (on("lblMessage") && gh.message) add(gh.message);
+    if (on("lblTestmode") && testMode) add("Testmode", 1, 0.6, 0.2);
+    if (on("lblCheat")) { if (cheated) add("Cheating", 1, 0.25, 0.25, gh.cheatDot); else add("Legit", 0.3, 1, 0.4, gh.cheatDot); }
+    if (on("lblFps")) add(`FPS: ${Math.round(info.fps)}`);
+    if (on("lblCps")) {
       const now = performance.now();
       const cps = info.clicks.filter((t) => now - t <= 1000).length;
       if (cps > maxCps) maxCps = cps;
@@ -1714,32 +1722,32 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const [cr, cg, cb] = holding ? (CPS_CLICK_COLORS[gh.cpsClickColor] ?? CPS_CLICK_COLORS[0]).rgb : [1, 1, 1];
       add(`${cps}/${maxCps} CPS`, cr, cg, cb);
     }
-    if ((pos = gh.lblBestPos, gh.lblBest)) add(`Best Run: ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
-    if ((pos = gh.lblNoclipPos, gh.lblNoclip) && debugFlags.noclip) {
+    if (on("lblBest")) add(`Best Run: ${info.runFrom.toFixed(0)}-${info.runTo.toFixed(0)}%`);
+    if (on("lblNoclip") && debugFlags.noclip) {
       const acc = sim.steps > 0 ? 100 * (1 - debugFlags.noclipSteps / sim.steps) : 100;
       add(`Accuracy: ${acc.toFixed(2)}%`);
     }
-    if ((pos = gh.lblNoclipDeathsPos, gh.lblNoclipDeaths) && debugFlags.noclip) add(`Deaths: ${debugFlags.noclipDeaths}`);
-    if ((pos = gh.lblAttemptsPos, gh.lblAttempts)) add(`Attempt ${attempts}`);
-    if ((pos = gh.lblJumpsPos, gh.lblJumps)) add(`Jumps: ${sessionJumps}`);
-    if ((pos = gh.lblTimePos, gh.lblTime)) add(`Time: ${(sim.steps * STEP).toFixed(2)}`);
-    if ((pos = gh.lblPercentPos, gh.lblPercent)) add(`${percentNow().toFixed(2)}%`);
-    if ((pos = gh.lblClockPos, gh.lblClock)) add(new Date().toLocaleTimeString());
-    if ((pos = gh.lblFramePos, gh.lblFrame)) add(`Frame: ${sim.steps}`);
-    if ((pos = gh.lblPositionPos, gh.lblPosition)) add(`X: ${sim.player.x.toFixed(1)} Y: ${sim.player.y.toFixed(1)}`);
-    if ((pos = gh.lblVelocityPos, gh.lblVelocity)) add(`Vel: ${sim.player.yVel.toFixed(1)}`);
-    if ((pos = gh.lblModePos, gh.lblMode)) {
+    if (on("lblNoclipDeaths") && debugFlags.noclip) add(`Deaths: ${debugFlags.noclipDeaths}`);
+    if (on("lblAttempts")) add(`Attempt ${attempts}`);
+    if (on("lblJumps")) add(`Jumps: ${sessionJumps}`);
+    if (on("lblTime")) add(`Time: ${(sim.steps * STEP).toFixed(2)}`);
+    if (on("lblPercent")) add(`${percentNow().toFixed(2)}%`);
+    if (on("lblClock")) add(new Date().toLocaleTimeString());
+    if (on("lblFrame")) add(`Frame: ${sim.steps}`);
+    if (on("lblPosition")) add(`X: ${sim.player.x.toFixed(1)} Y: ${sim.player.y.toFixed(1)}`);
+    if (on("lblVelocity")) add(`Vel: ${sim.player.yVel.toFixed(1)}`);
+    if (on("lblMode")) {
       const p = sim.player;
       add(`${p.mode}${p.mini ? " mini" : ""}${p.gravityFlipped ? " flipped" : ""} ${(sim.run.speed / SPEEDS[1]).toFixed(2)}x`);
     }
-    if ((pos = gh.lblSessionPos, gh.lblSession)) {
+    if (on("lblSession")) {
       const t = Math.floor((performance.now() - sessionStart) / 1000);
       add(`Session: ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
     }
-    pos = 0;
+    cur = "";
     if (gh.speedhack && gh.speed !== 1) add(`Speed: ${gh.speed.toFixed(2)}x`);
-    if ((pos = gh.lblDeadPos, gh.lblDead) && sim.dead) add("Dead", 1, 0.25, 0.25);
-    if ((pos = gh.lblReplayPos, gh.lblReplay) && macroMode !== "off") add(macroMode === "record" ? "Recording" : "Playing", 1, 0.8, 0.3);
+    if (on("lblDead") && sim.dead) add("Dead", 1, 0.25, 0.25);
+    if (on("lblReplay") && macroMode !== "off") add(macroMode === "record" ? "Recording" : "Playing", 1, 0.8, 0.3);
     return lines;
   };
 
@@ -3171,21 +3179,25 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       // chosen corner (under the Info Label when they share the top left)
       {
         const all = statusLines();
-        const k = gigaHack().statusScale, gap = 12.3 * k, op = gigaHack().statusOpacity;
+        const k = gigaHack().statusScale, op = gigaHack().statusOpacity;
         for (let corner = 0; corner < 4; corner++) {
           const lines = all.filter((l) => l.corner === corner);
           const right = corner === 1 || corner === 3, bottom = corner >= 2;
           const skip = corner === 0 && st.showInfoLabel ? 3 : 0;
-          lines.forEach((l, i) => {
+          // stacked away from the screen's edge, each line as tall as its own scale
+          let off = 0;
+          for (const l of bottom ? lines.slice().reverse() : lines) {
+            const lk = k * l.scale, lop = op * l.opacity;
             const y = bottom
-              ? camCentreY - viewH / 2 + 9.1 * k + (lines.length - 1 - i) * gap
-              : camCentreY + viewH / 2 - 9.1 * k - i * gap - skip * 12.3;
+              ? camCentreY - viewH / 2 + off + 9.1 * lk
+              : camCentreY + viewH / 2 - off - 9.1 * lk - skip * 12.3;
+            off += 12.3 * lk;
             const x = right ? camX + viewW / 2 - 3.4 : camX - viewW / 2 + 3.4;
             if (l.dot) {
-              const d = 6 * k, c = fxTex.circle;
-              renderer.draw(c.tex, c.texW, c.texH, c.frame, x + (right ? -d / 2 : d / 2), y, d, d, 0, l.r, l.g, l.b, op);
-            } else font.draw(renderer, l.text, x, y, 0.15 * k, l.r, l.g, l.b, op, right ? 1 : -1);
-          });
+              const d = 6 * lk, c = fxTex.circle;
+              renderer.draw(c.tex, c.texW, c.texH, c.frame, x + (right ? -d / 2 : d / 2), y, d, d, 0, l.r, l.g, l.b, lop);
+            } else font.draw(renderer, l.text, x, y, 0.15 * lk, l.r, l.g, l.b, lop, right ? 1 : -1);
+          }
         }
       }
       // Practice mode's two on-screen buttons, place and remove a checkpoint
