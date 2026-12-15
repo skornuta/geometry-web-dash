@@ -59,8 +59,8 @@ function channelRgb(
 import { AudioEngine } from "../engine/audio.ts";
 import { RELAY } from "../gd/online.ts";
 import { sfxSources, songSources } from "../gd/audioPaths.ts";
-import { activeNongs, jukeboxSongId, type NongPlay } from "../gd/jukebox.ts";
-import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox } from "../ui/jukeboxPopup.ts";
+import { activeNongs, jukeboxSongId, levelAudio, sfxKey, type NongPlay } from "../gd/jukebox.ts";
+import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox, type JukeEntry } from "../ui/jukeboxPopup.ts";
 import { AudioEffects, newPulse, stepPulse } from "../gd/audioPulse.ts";
 import { AUDIO_STRINGS } from "../gd/audioStrings.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
@@ -760,11 +760,21 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
   const restartMusic = () => { prepared.clear(); proxEffects.clear(); audio.clearProximity(); if (musicStarted) startMusic(); };
   // Jukebox's button, on the pause menu; a change restarts the music where the level is
-  const jukeBtn = jukeSong === null ? null : jukeboxButton(() => openJukebox(jukeSong,
-    { name: custom?.customSongId ? `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "", artist: "" },
+  /** a sound's file: the player's own if Jukebox has one chosen for it */
+  const sfxFiles = (id: number) => { const n = nongs.get(sfxKey(id)); return n ? [n.url] : sfxSources(id, ASSET, RELAY); };
+  const jukeEntries = (): JukeEntry[] => {
+    const used = levelAudio(scene.level.objects);
+    return [
+      ...(jukeSong === null ? [] : [{ song: jukeSong, artist: "",
+        name: custom?.customSongId ? `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "Main song" }]),
+      ...used.songs.filter((id) => id !== jukeSong).map((id) => ({ song: id, name: `Song ${id}`, artist: "" })),
+      ...used.sfx.map((id) => ({ song: sfxKey(id), name: `Sound ${id}`, artist: "" })),
+    ];
+  };
+  const jukeBtn = !jukeEntries().length ? null : jukeboxButton(() => openJukebox(jukeEntries(),
     () => { void activeNongs().then((m) => { nongs = m; applyNong(); if (musicStarted) { audio.stopMusic(); startMusic(); } }); },
     custom?.onlineId));
-  if (jukeBtn) { jukeBtn.style.left = "calc(100% - 30px)"; jukeBtn.style.top = "calc(100% - 30px)"; }
+  if (jukeBtn) { jukeBtn.style.left = "calc(100% - 36px)"; jukeBtn.style.top = "calc(100% - 36px)"; jukeBtn.style.width = jukeBtn.style.height = "46px"; }
   // The music pulse the orbs and pulsing balls beat with (`gd/audioPulse.ts`):
   // an official song's audio string drives `AudioEffectsLayer`; a song without
   // one (Dash) pulses from the music's own peak level (`updateMetering`).
@@ -2335,8 +2345,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
               if (q.prox.props.get(489) !== "1" && v <= 0) continue;
               const key = `s:${q.sfx.uniqueId || q.prox.index}`;
               proxEffects.set(key, q.prox);
-              void audio.playSound(sfxSources(q.song, ASSET, RELAY), { ...q, proxKey: key, proxGain: v }, q.sfx);
-            } else void audio.playSound(sfxSources(q.song, ASSET, RELAY), q, q.sfx);
+              void audio.playSound(sfxFiles(q.song), { ...q, proxKey: key, proxGain: v }, q.sfx);
+            } else void audio.playSound(sfxFiles(q.song), q, q.sfx);
           }
           continue;
         }

@@ -41,8 +41,9 @@ import { onlineProgress } from "../gd/onlineProgress.ts";
 import { MenuHost, MenuItem, UiMenu, toDesignSpace } from "../ui/controls.ts";
 import { UiSprites, drawUiSprite, loadLooseTexture, type LooseTexture, type UiFrame } from "../ui/sprites.ts";
 import { wrapLines } from "../ui/endLevelMenu.ts";
-import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox } from "../ui/jukeboxPopup.ts";
-import { activeNongInfo } from "../gd/jukebox.ts";
+import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox, type JukeEntry } from "../ui/jukeboxPopup.ts";
+import { activeNongInfo, levelAudio, sfxKey } from "../gd/jukebox.ts";
+import { decodeLevelString } from "../gd/level.ts";
 
 type Rgb = readonly [number, number, number];
 const rgb = (r: number, g: number, b: number): Rgb => [r / 255, g / 255, b / 255];
@@ -256,9 +257,24 @@ export async function startOnlineLevels(renderer: Renderer) {
     nongFor = l.id;
     void activeNongInfo(jukeSong(l)).then((n) => { if (level === l) nong = n; });
   };
+  const levelSounds = new Map<number, Promise<JukeEntry[]>>();
   const jukeBtn = jukeboxButton(() => {
     const l = level;
-    if (l) openJukebox(jukeSong(l), { name: songOf(l), artist: l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "" }, readNong, l.id);
+    if (!l) return;
+    // the level's other songs and sounds come from its own data (kept a visit, by level id)
+    let rest = levelSounds.get(l.id);
+    if (!rest) {
+      levelSounds.set(l.id, rest = downloadLevel(l.id).then((d) => decodeLevelString(d.data)).then((lv) => {
+        const used = levelAudio(lv.objects);
+        return [
+          ...used.songs.map((id) => ({ song: id, name: `Song ${id}`, artist: "" })),
+          ...used.sfx.map((id) => ({ song: sfxKey(id), name: `Sound ${id}`, artist: "" })),
+        ];
+      }));
+      rest.catch(() => { levelSounds.delete(l.id); });
+    }
+    openJukebox([{ song: jukeSong(l), name: songOf(l), artist: l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "" }],
+      readNong, l.id, rest);
   });
   /** the panel is 298 x 87 about (0, 45.5 up from the bottom); the disc sits on its top left corner */
   const placeJuke = (scale: number, viewH: number) => {

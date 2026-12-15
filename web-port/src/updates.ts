@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15d",
+    date: "15 Dec 2026",
+    title: "Jukebox: every song and sound in a level",
+    items: [
+      "A level that uses several songs or sound effects now opens Jukebox on a list of all of them. Pick one to change it, and use the arrow to go back.",
+      "Sound effects can be swapped for a file of your own too.",
+      "The Jukebox button is a proper record now, and the popup no longer freezes while the song list loads.",
+    ],
+  },
+  {
     id: "2026-12-15c",
     date: "15 Dec 2026",
     title: "Jukebox is here",

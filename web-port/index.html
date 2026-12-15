@@ -4,6 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
     <title>Geometry Dash — Web Port</title>
+    <!-- visitor statistics (Google Tag Manager), on the live site only -->
+    <script>
+      if (/(^|\.)geometryweb\.me$/.test(location.hostname)) {
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+        gtag('js', new Date());
+        var t = document.createElement('script');
+        t.async = true;
+        t.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-NCZHKTTH';
+        document.head.appendChild(t);
+      }
+    </script>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
       #game { display: block; width: 100vw; height: 100vh; }

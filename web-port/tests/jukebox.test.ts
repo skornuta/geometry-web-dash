@@ -93,3 +93,20 @@ test("a hosted song is downloaded once, kept, and plays", async () => {
   assert.equal(activeNongId(-1), id);
   assert.equal(await storedSongCount(), 1);
 });
+
+import { isSfxKey, levelAudio, sfxIdOf, sfxKey } from "../src/gd/jukebox.ts";
+
+test("a level's Song and SFX triggers name the other audio it uses", () => {
+  const obj = (id: number, song?: string) => ({ id, props: new Map<number, string>(song ? [[392, song]] : []) });
+  const used = levelAudio([obj(1), obj(1934, "700"), obj(3602, "55"), obj(1934, "700"), obj(1934, "12"), obj(3602), obj(1934, "0")]);
+  assert.deepEqual(used, { songs: [700, 12], sfx: [55] });
+});
+
+test("a sound's replacement is filed apart from any song's", async () => {
+  setJukeboxBackend(memoryJukebox());
+  assert.ok(isSfxKey(sfxKey(55)) && !isSfxKey(55) && !isSfxKey(-21));
+  assert.equal(sfxIdOf(sfxKey(55)), 55);
+  await addNong({ song: sfxKey(55), name: "Boom", artist: "", offsetMs: 0, audio: file("s") });
+  assert.equal(await activeNong(55), null);
+  assert.equal((await activeNong(sfxKey(55)))!.name, "Boom");
+});

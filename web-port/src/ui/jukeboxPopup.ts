@@ -16,7 +16,7 @@ import { ASSET } from "../assetBase.ts";
 import { parseAtlas, loadImageRaw, type Atlas, type SpriteFrame } from "../engine/atlas.ts";
 import { parseBMFont, type BMFont } from "../engine/bmfont.ts";
 import {
-  activeNongId, addNong, downloadHosted, hostedNongs, nongsFor, removeNong, setActiveNong, storedSongCount,
+  activeNongId, activeNongInfo, addNong, downloadHosted, isSfxKey, hostedNongs, nongsFor, removeNong, setActiveNong, storedSongCount,
   type HostedNong, type Nong,
 } from "../gd/jukebox.ts";
 import { FONT } from "./gigaHackMenu.ts";
@@ -56,9 +56,20 @@ export function jukeboxButton(onClick: () => void): HTMLButtonElement {
   const b = document.createElement("button");
   b.title = "Jukebox: play another song in this one's place";
   b.setAttribute("aria-label", "Jukebox");
-  b.style.cssText = "position:fixed;z-index:20;display:none;width:34px;height:34px;padding:0;border-radius:50%;cursor:pointer;"
-    + "border:2px solid #fff;box-shadow:0 2px 4px rgba(0,0,0,.6);transform:translate(-50%,-50%);"
-    + "background:radial-gradient(circle,#ffb347 0 14%,#1b1b1f 15% 22%,#6d4bd6 23% 40%,#2a2a33 41% 100%)";
+  // a record: black vinyl with its grooves and shine, a pink-to-orange label, white rim
+  const disc = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    + "<defs><linearGradient id='l' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23ff5fa2'/><stop offset='1' stop-color='%23ffb02e'/></linearGradient></defs>"
+    + "<circle cx='32' cy='32' r='30' fill='%23fff'/><circle cx='32' cy='32' r='27' fill='%2317171c'/>"
+    + "<g fill='none' stroke='%233a3a44' stroke-width='1.2'><circle cx='32' cy='32' r='23'/><circle cx='32' cy='32' r='19.5'/><circle cx='32' cy='32' r='16'/></g>"
+    + "<path d='M32 5a27 27 0 0 1 19 8L42 22a14 14 0 0 0-10-4z' fill='%23fff' opacity='.22'/>"
+    + "<path d='M32 59a27 27 0 0 1-19-8l9-9a14 14 0 0 0 10 4z' fill='%23fff' opacity='.12'/>"
+    + "<circle cx='32' cy='32' r='11.5' fill='url(%23l)'/><circle cx='32' cy='32' r='11.5' fill='none' stroke='%23fff' stroke-width='1.2' opacity='.7'/>"
+    + "<circle cx='32' cy='32' r='3' fill='%2317171c'/></svg>";
+  b.style.cssText = "position:fixed;z-index:20;display:none;width:34px;height:34px;padding:0;border:0;border-radius:50%;cursor:pointer;"
+    + "filter:drop-shadow(0 2px 2px rgba(0,0,0,.55));transform:translate(-50%,-50%);transition:transform .12s;"
+    + `background:url("data:image/svg+xml,${disc}") center/contain no-repeat`;
+  b.addEventListener("pointerenter", () => { b.style.transform = "translate(-50%,-50%) scale(1.15) rotate(20deg)"; });
+  b.addEventListener("pointerleave", () => { b.style.transform = "translate(-50%,-50%)"; });
   b.addEventListener("click", (ev) => { ev.stopPropagation(); b.blur(); onClick(); });
   for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart", "touchend"]) {
     b.addEventListener(t, (ev) => ev.stopPropagation());
@@ -66,6 +77,9 @@ export function jukeboxButton(onClick: () => void): HTMLButtonElement {
   document.body.appendChild(b);
   return b;
 }
+
+/** one of a level's songs or sounds: the id Jukebox files it under, and what to call it */
+export interface JukeEntry { song: number; name: string; artist: string }
 
 type Row =
   | { kind: "default" }
@@ -78,9 +92,15 @@ type Row =
  * for that level; `onChange` runs whenever the song that plays changes.
  */
 export function openJukebox(
-  song: number, original: { name: string; artist: string }, onChange: () => void, levelId?: number,
+  first: JukeEntry[], onChange: () => void, levelId?: number, more?: Promise<JukeEntry[]>,
 ) {
   closeJukebox();
+  const entries = [...first];
+  let song = entries[0].song, original = entries[0];
+  /** the list of the level's songs and sounds, rather than one song's NONGs */
+  let multi = entries.length > 1;
+  /** what plays for each entry that has a NONG chosen */
+  const playing = new Map<number, string>();
   const shade = root = document.createElement("div");
   shade.style.cssText = "position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55);touch-action:none";
   const canvas = document.createElement("canvas");
@@ -179,7 +199,7 @@ export function openJukebox(
       : [{ kind: "label", text: "You have no stored NONGs :(", gold: false }];
     out.push({ kind: "label", text: "Download nongs", gold: true });
     if (rest.length) out.push(...rest.map((h): Line => ({ kind: "hosted", h })));
-    else out.push({ kind: "label", text: status || "No downloadable NONGs for this song", gold: false });
+    else out.push({ kind: "label", text: status || `No downloadable NONGs for this ${isSfxKey(song) ? "sound" : "song"}`, gold: false });
     return out;
   };
   const live = () => { const id = activeNongId(song); return stored.some((n) => n.id === id) ? id : null; };
@@ -228,7 +248,35 @@ export function openJukebox(
     }
   };
 
+  // (one repaint a frame, however many events ask for one)
+  let queued = false;
   const draw = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; if (root === shade) paint(); });
+  };
+  /** the list of the level's songs and sounds; a row opens that one's NONGs */
+  const paintMulti = () => {
+    box(INNER_X, 40, INNER_W, H - 68, "rgba(0,0,0,.28)");
+    listTop = 44; listBottom = 40 + H - 68 - 4;
+    const ROW_H = 44;
+    maxScroll = Math.max(0, entries.length * (ROW_H + CELL_GAP) + 8 - (listBottom - listTop));
+    scroll = Math.min(maxScroll, Math.max(0, scroll));
+    g.save();
+    g.beginPath(); g.rect(INNER_X, listTop, INNER_W, listBottom - listTop); g.clip();
+    entries.forEach((e, i) => {
+      const y = listTop + 4 + i * (ROW_H + CELL_GAP) - scroll;
+      if (y + ROW_H < listTop || y > listBottom) return;
+      const x = INNER_X + 6, w = INNER_W - 12, now = playing.get(e.song);
+      box(x, y, w, ROW_H, "rgb(76,42,25)");
+      text(a!.big, now ?? e.name, x + 10, y + 14, 0.5, -1, now ? "#bcfece" : "#ffffff", w - 70);
+      text(a!.gold, now ? `replaces ${e.name}` : e.artist || (isSfxKey(e.song) ? "Sound effect" : "Song"), x + 10, y + 31, 0.42, -1, "#ffffff", w - 70);
+      sprite("GJ_arrow_03_001.png", x + w - 26, y + ROW_H / 2, 0.55, true);
+      buttons.push({ x, y, w, h: ROW_H, go: () => select(e), clip: true });
+    });
+    g.restore();
+  };
+  const paint = () => {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const cw = shade.clientWidth, ch = shade.clientHeight;
     if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
@@ -241,7 +289,6 @@ export function openJukebox(
     k = Math.min(canvas.height / VIEW_H, canvas.width / (W + 60));
     ox = (canvas.width / k - W) / 2; oy = (canvas.height / k - H) / 2;
     g.setTransform(k, 0, 0, k, ox * k, oy * k);
-    g.imageSmoothingQuality = "high";
     buttons = [];
     nine(a.panel, 0, 0, W, H);
     // the gold corners (`dailyLevelCorner_001`, drawn for the bottom left)
@@ -256,6 +303,15 @@ export function openJukebox(
     text(a.gold, "Jukebox", W / 2, 20, 1.15, 0);
     sprite("GJ_closeBtn_001.png", 4, 4, 0.8);
     buttons.push({ x: -14, y: -14, w: 36, h: 36, go: closeJukebox });
+    if (multi) {
+      paintMulti();
+      text(a.chat, `This level uses ${entries.length} songs and sounds. Pick one to change it.`, W / 2, H - 12, 0.6, 0, "#dcdcdc", W - 110);
+      return;
+    }
+    if (entries.length > 1) {
+      sprite("backArrowPlain_01_001.png", 22, H / 2, 0.75);
+      buttons.push({ x: 4, y: H / 2 - 20, w: 36, h: 40, go: () => { multi = true; scroll = 0; void names(); draw(); } });
+    }
     // the inner list: the level's own song, then the stored NONGs
     box(INNER_X, 40, INNER_W, H - 68, "rgba(0,0,0,.28)");
     cell({ kind: "default" }, 46, false);
@@ -294,11 +350,14 @@ export function openJukebox(
   };
 
   const refresh = async () => {
-    stored = await nongsFor(song).catch(() => []);
+    const mine = song;
+    const got = await nongsFor(mine).catch(() => []);
     count = await storedSongCount().catch(() => 0);
+    if (mine === fresh()) stored = got;
     if (root === shade) draw();
   };
   const changed = () => { onChange(); void refresh(); };
+  const fresh = () => song;
   const fetchHosted = (h: HostedNong) => {
     if (busy.has(h.key)) return;
     busy.add(h.key); status = `Downloading ${h.name}...`; draw();
@@ -384,10 +443,31 @@ export function openJukebox(
   const onResize = () => { if (root === shade) draw(); else removeEventListener("resize", onResize); };
   addEventListener("resize", onResize);
 
+  const names = async () => {
+    for (const e of entries) {
+      const n = await activeNongInfo(e.song).catch(() => null);
+      if (n) playing.set(e.song, n.name); else playing.delete(e.song);
+    }
+    if (root === shade) draw();
+  };
+  /** show one song's NONGs: the stored ones, and the index's (sounds have none) */
+  const show = () => {
+    const mine = song;
+    stored = []; hosted = []; scroll = 0;
+    status = isSfxKey(song) ? "" : "Fetching indexes...";
+    void refresh();
+    if (isSfxKey(song)) return;
+    void hostedNongs(song, levelId)
+      .then((list) => { if (song === mine) { hosted = list; status = ""; } })
+      .catch(() => { if (song === mine) status = "The song index could not be reached"; })
+      .finally(() => { if (root === shade) draw(); });
+  };
+  const select = (e: JukeEntry) => { song = e.song; original = e; multi = false; show(); draw(); };
   void load().then((got) => { a = got; if (root === shade) draw(); }).catch(() => { closeJukebox(); });
-  void refresh();
-  void hostedNongs(song, levelId)
-    .then((list) => { hosted = list; status = ""; })
-    .catch(() => { status = "The song index could not be reached"; })
-    .finally(() => { if (root === shade) draw(); });
+  if (multi) void names(); else show();
+  // the level's other songs and sounds, once the caller has them
+  void more?.then((extra) => {
+    for (const e of extra) if (!entries.some((x) => x.song === e.song)) entries.push(e);
+    if (root === shade) draw();
+  }).catch(() => {});
 }

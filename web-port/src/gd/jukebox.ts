@@ -13,6 +13,9 @@
 // like a local one. The mod's second index lists YouTube videos, which the mod
 // itself no longer downloads.
 
+import { fetchIndex, parseIndex, type HostedNong } from "./jukeboxIndex.ts";
+export { parseIndex, type HostedNong };
+
 export interface Nong {
   id: number;
   /** the song id it replaces */
@@ -28,18 +31,6 @@ export interface Nong {
   indexId?: string;
   /** the levels the index lists it as verified for */
   verifiedLevels?: number[];
-}
-
-/** a song an index offers for a song id, not downloaded yet */
-export interface HostedNong {
-  key: string;
-  song: number;
-  name: string;
-  artist: string;
-  offsetMs: number;
-  url: string;
-  source: string;
-  verifiedLevels: number[];
 }
 
 /** where the files are kept; the browser's is IndexedDB */
@@ -174,67 +165,41 @@ export async function storedSongCount(): Promise<number> {
 }
 
 // --- the hosted index ---
-export const SFH_INDEX = "https://raw.githubusercontent.com/FlafyDev/auto-nong-indexes/v2/sfh-index.min.json";
-
-interface IndexFile {
-  name?: string;
-  nongs?: { hosted?: Record<string, {
-    name?: string; artist?: string; startOffset?: number; url?: string; songs?: number[]; verifiedLevelIDs?: number[];
-  }> };
-}
-
-/** an index file's hosted songs, by the song id each replaces */
-export function parseIndex(file: IndexFile): Map<number, HostedNong[]> {
-  const out = new Map<number, HostedNong[]>();
-  const source = file.name || "Index";
-  for (const [key, e] of Object.entries(file.nongs?.hosted ?? {})) {
-    if (!e || typeof e.url !== "string" || !/^https:\/\//.test(e.url)) continue;
-    for (const song of e.songs ?? []) {
-      const h: HostedNong = {
-        key, song, name: e.name || "Untitled", artist: e.artist ?? "", offsetMs: Number(e.startOffset) || 0,
-        url: e.url, source, verifiedLevels: Array.isArray(e.verifiedLevelIDs) ? e.verifiedLevelIDs : [],
-      };
-      const list = out.get(song);
-      if (list) list.push(h); else out.set(song, [h]);
-    }
-  }
-  return out;
-}
-
-let index: Promise<Map<number, HostedNong[]>> | null = null;
+let fixed: Map<number, HostedNong[]> | null = null;
 /** tests: use this index in the network one's place */
-export function setJukeboxIndex(m: Map<number, HostedNong[]> | null) { index = m ? Promise.resolve(m) : null; }
+export function setJukeboxIndex(m: Map<number, HostedNong[]> | null) { fixed = m; }
 
-/**
- * The index, fetched once a visit. It is 10 MB, so the browser's own copy is
- * reused for a day (the Cache API, where there is one).
- */
-function loadIndex(): Promise<Map<number, HostedNong[]>> {
-  return index ??= (async () => {
-    const DAY = 86400000, STAMP = "gd-jukebox-index-at";
-    const cache = await globalThis.caches?.open("gd-jukebox-index").catch(() => undefined);
-    let at = 0;
-    try { at = Number(globalThis.localStorage?.getItem(STAMP)) || 0; } catch { /* storage off */ }
-    let res = Date.now() - at < DAY ? await cache?.match(SFH_INDEX) : undefined;
-    if (!res) {
-      try {
-        res = await fetch(SFH_INDEX);
-        if (!res.ok) throw new Error(`index ${res.status}`);
-        await cache?.put(SFH_INDEX, res.clone()).catch(() => {});
-        try { globalThis.localStorage?.setItem(STAMP, String(Date.now())); } catch { /* storage off */ }
-      } catch (e) {
-        // offline: an old copy is better than none
-        res = await cache?.match(SFH_INDEX);
-        if (!res) throw e;
-      }
+let worker: Worker | null = null, local: Promise<Map<number, HostedNong[]>> | null = null;
+let asked = 0;
+const waiting = new Map<number, { ok: (l: HostedNong[]) => void; fail: (e: Error) => void }>();
+const answers = new Map<number, HostedNong[]>();
+/** the index's songs for one id: asked of the worker that holds it, once a visit */
+async function indexFor(song: number): Promise<HostedNong[]> {
+  if (fixed) return fixed.get(song) ?? [];
+  const had = answers.get(song);
+  if (had) return had;
+  let list: HostedNong[];
+  if (typeof Worker === "undefined") {
+    list = (await (local ??= fetchIndex().catch((e) => { local = null; throw e; }))).get(song) ?? [];
+  } else {
+    if (!worker) {
+      worker = new Worker(new URL("./jukeboxIndexWorker.ts", import.meta.url), { type: "module" });
+      worker.addEventListener("message", (ev: MessageEvent<{ id: number; list?: HostedNong[]; error?: boolean }>) => {
+        const w = waiting.get(ev.data.id);
+        waiting.delete(ev.data.id);
+        if (ev.data.list) w?.ok(ev.data.list); else w?.fail(new Error("index"));
+      });
     }
-    return parseIndex(await res.json() as IndexFile);
-  })().catch((e) => { index = null; throw e; });
+    const id = ++asked;
+    list = await new Promise<HostedNong[]>((ok, fail) => { waiting.set(id, { ok, fail }); worker!.postMessage({ id, song }); });
+  }
+  answers.set(song, list);
+  return list;
 }
 
 /** the index's songs for a song id: the ones verified for a level first, then by name (the mod's order) */
 export async function hostedNongs(song: number, levelId?: number): Promise<HostedNong[]> {
-  const list = [...((await loadIndex()).get(song) ?? [])];
+  const list = [...await indexFor(song)];
   const v = (h: HostedNong) => (levelId !== undefined && h.verifiedLevels.includes(levelId) ? 0 : 1);
   return list.sort((a, b) => v(a) - v(b) || a.name.localeCompare(b.name));
 }
@@ -261,4 +226,25 @@ export async function activeNongInfo(song: number): Promise<{ name: string; arti
   if (id === null) return null;
   const n = await store().get(id).catch(() => undefined);
   return n && n.song === song ? { name: n.name, artist: n.artist, mb: n.audio.size / 1048576 } : null;
+}
+
+// --- a level's other audio ---
+// A level can start more songs with Song triggers (1934) and play library
+// sounds with SFX triggers (3602); key 392 is the id on both. Each can have
+// its own replacement. Sound effects share the store under their own range of
+// keys, since a sound's id can equal a song's.
+const SFX_BASE = 1_000_000_000;
+export const sfxKey = (id: number) => -(SFX_BASE + id);
+export const isSfxKey = (key: number) => key <= -SFX_BASE;
+export const sfxIdOf = (key: number) => -key - SFX_BASE;
+
+/** the song and sound ids a level's triggers use, in the order they appear */
+export function levelAudio(objects: readonly { id: number; props: ReadonlyMap<number, string> }[]): { songs: number[]; sfx: number[] } {
+  const songs = new Set<number>(), sfx = new Set<number>();
+  for (const o of objects) {
+    if (o.id !== 1934 && o.id !== 3602) continue;
+    const id = parseInt(o.props.get(392) ?? "0", 10);
+    if (id > 0) (o.id === 1934 ? songs : sfx).add(id);
+  }
+  return { songs: [...songs], sfx: [...sfx] };
 }
