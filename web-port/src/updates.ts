@@ -24,6 +24,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     title: "A loading screen",
     items: [
       "The game opens on a Geometry Web loading screen with a new backdrop each visit, a progress bar and a tip that changes each visit.",
+      "Many more loading tips, and a red mark on the account button until you have opened it once.",
     ],
   },
   {

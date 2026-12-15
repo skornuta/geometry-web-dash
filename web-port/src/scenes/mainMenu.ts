@@ -357,10 +357,50 @@ export async function startMainMenu(renderer: Renderer) {
   const profileItem = item("profile", "GJ_profileButton_001.png", { onActivate: () => {
     // game variable "0048": the "view profile" hint goes once the button has been used
     const name = session()?.name;
-    if (!name) { void openScreens((sc) => sc.openAccount()); return; }
+    if (!name) {
+      try { localStorage.setItem(ACCOUNT_NUDGED, "1"); } catch { /* storage off */ }
+      void openScreens((sc) => sc.openAccount());
+      return;
+    }
     try { localStorage.setItem(PROFILE_SEEN, "1"); } catch { /* storage off */ }
     void openScreens((sc) => sc.openProfile(name));
   } });
+  // Not from the game: until a logged-out player has opened the account screen
+  // once, a red "!" sits on the button's corner, so new players find the login.
+  const ACCOUNT_NUDGED = "gw-account-opened";
+  let nudge: HTMLSpanElement | null = null, nudgeSeen = 0;
+  const placeNudge = (viewW: number, viewH: number) => {
+    let want = !accountName;
+    try { want = want && !localStorage.getItem(ACCOUNT_NUDGED); } catch { /* storage off */ }
+    if (!want) { nudge?.remove(); nudge = null; return; }
+    if (!nudge) {
+      if (!document.getElementById("gw-nudge-style")) {
+        const st = document.createElement("style");
+        st.id = "gw-nudge-style";
+        st.textContent = "@keyframes gw-nudge { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -62%) scale(1.18); } }";
+        document.head.appendChild(st);
+      }
+      const n = nudge = document.createElement("span");
+      n.textContent = "!";
+      Object.assign(n.style, {
+        position: "fixed", zIndex: "4", pointerEvents: "none", borderRadius: "50%", background: "#e0222a", color: "#fff",
+        textAlign: "center", fontFamily: "system-ui, sans-serif", fontWeight: "800",
+        boxShadow: "0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.6)", animation: "gw-nudge .9s ease-in-out infinite",
+      } satisfies Partial<CSSStyleDeclaration>);
+      document.body.appendChild(n);
+      // it goes with the menu: no frame drawn for a moment means the scene has left
+      const watch = setInterval(() => {
+        if (performance.now() - nudgeSeen > 400) { n.remove(); if (nudge === n) nudge = null; clearInterval(watch); }
+      }, 200);
+    }
+    nudgeSeen = performance.now();
+    const r = renderer.canvas.getBoundingClientRect(), sb = screenBounds(viewW, viewH);
+    const k = r.width / viewW, size = Math.max(16, 15 * k);
+    Object.assign(nudge.style, {
+      left: `${r.left + (sb.left + 45 + 19) * k}px`, top: `${r.top + r.height - (sb.bottom + 105 + 19) * k}px`,
+      width: `${size}px`, height: `${size}px`, fontSize: `${size * 0.75}px`, lineHeight: `${size}px`,
+    });
+  };
   let accountName = "";
   const syncProfileButton = () => {
     accountName = session()?.name ?? "";
@@ -630,6 +670,7 @@ export async function startMainMenu(renderer: Renderer) {
     // The game also requires GameManager+0x397, not decoded. APPROXIMATION: it
     // is taken to be set once the garage hint is gone, as the two would
     // otherwise sit on top of each other.
+    placeNudge(viewW, viewH);
     if (accountName) {
       const sb = screenBounds(viewW, viewH);
       const at = fromGdUi(sb.left + 47, sb.bottom + 141, viewW, viewH);
