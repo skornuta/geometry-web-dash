@@ -59,6 +59,8 @@ function channelRgb(
 import { AudioEngine } from "../engine/audio.ts";
 import { RELAY } from "../gd/online.ts";
 import { sfxSources, songSources } from "../gd/audioPaths.ts";
+import { activeNongs, jukeboxSongId, type NongPlay } from "../gd/jukebox.ts";
+import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox } from "../ui/jukeboxPopup.ts";
 import { AudioEffects, newPulse, stepPulse } from "../gd/audioPulse.ts";
 import { AUDIO_STRINGS } from "../gd/audioStrings.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
@@ -714,14 +716,25 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     : musicUrl(levelNum);
   // a saved online level's own song: the kept copy if there is one (so it plays
   // with the level server unreachable), and kept from now on if there is not
+  // Jukebox (`gd/jukebox.ts`): the player's own file plays in the song's place
+  let ownMusic = music;
+  const jukeSong = jukeboxSongId(custom?.customSongId ?? undefined, custom ? custom.songLevel ?? undefined : levelNum);
+  let nongs = await activeNongs().catch(() => new Map<number, NongPlay>());
+  let nongOffset = 0;
+  const applyNong = () => {
+    const n = jukeSong !== null ? nongs.get(jukeSong) : undefined;
+    music = n ? n.url : ownMusic;
+    nongOffset = n ? n.offset : 0;
+  };
   if (custom?.customSongId && custom.songUrl) {
     const url = await Promise.race([
       savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId),
       new Promise<undefined>((r) => setTimeout(r, 1500)),
     ]);
-    if (url) music = url;
-    else void savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId).then((u) => { if (u && !musicStarted) music = u; });
+    if (url) ownMusic = url;
+    else void savedSongUrl(custom.customSongId, custom.songUrl, custom.onlineId).then((u) => { if (u && !musicStarted) { ownMusic = u; applyNong(); } });
   }
+  applyNong();
   const songOffset = headerFloat(scene.level, "kA13", 0);
   // the camera's height cap (see `maxGameplayY`): flat, or with Dynamic
   // Level Height (kA37) from the level's highest object (in GD space, +90)
@@ -743,9 +756,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!music) return;
     musicStarted = true;
     // Sample after decoding: this clock also rewinds with practice checkpoints.
-    void audio.playMusic(music, () => songOffset + (sim.triggers?.rt.time ?? 0));
+    void audio.playMusic(music, () => songOffset + nongOffset + (sim.triggers?.rt.time ?? 0));
   };
   const restartMusic = () => { prepared.clear(); proxEffects.clear(); audio.clearProximity(); if (musicStarted) startMusic(); };
+  // Jukebox's button, on the pause menu; a change restarts the music where the level is
+  const jukeBtn = jukeSong === null ? null : jukeboxButton(() => openJukebox(jukeSong,
+    { name: custom?.customSongId ? `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "", artist: "" },
+    () => { void activeNongs().then((m) => { nongs = m; applyNong(); if (musicStarted) { audio.stopMusic(); startMusic(); } }); },
+    custom?.onlineId));
+  if (jukeBtn) { jukeBtn.style.left = "calc(100% - 30px)"; jukeBtn.style.top = "calc(100% - 30px)"; }
   // The music pulse the orbs and pulsing balls beat with (`gd/audioPulse.ts`):
   // an official song's audio string drives `AudioEffectsLayer`; a song without
   // one (Dash) pulses from the music's own peak level (`updateMetering`).
@@ -1395,6 +1414,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
 
   addEventListener("keydown", (e) => {
+    // Jukebox's popup has the keyboard while it is up
+    if (jukeboxOpen()) { if (e.code === "Escape") closeJukebox(); return; }
     if (gameOptions) {
       if (e.code === "Escape") { e.preventDefault(); closeGameOptions(); }
       return;
@@ -1838,6 +1859,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     checkpoints.unlimited = gh.checkpointLimit;
     if (pfx1) pfx1.forceStreak = gh.trailAlwaysOn;
     if (pfx2) pfx2.forceStreak = gh.trailAlwaysOn;
+    if (jukeBtn) jukeBtn.style.display = paused && !completed && !gigaHackOpen() ? "block" : "none";
     renderer.canvas.style.cursor = gh.lockCursor && !paused && !gigaHackOpen() && !sim.ended ? "none" : "";
     debugFlags.hazardScale = gh.hitboxMultiplier ? gh.hitboxScale : 1;
     // Noclip Tint: a red wash that fades, set off by each skipped death
@@ -2325,7 +2347,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           if (held && musicStarted) { prepared.delete(q.channel); void audio.playChannel(q.channel, held.url, held.q); }
           continue;
         }
-        const url = songSources(q.song, ASSET, RELAY);
+        const nong = nongs.get(q.song);
+        const url = nong ? [nong.url] : songSources(q.song, ASSET, RELAY);
         if (q.prep) { audio.prepare(url); prepared.set(q.channel, { url, q }); }
         else if (musicStarted) {
           if (q.prox) {

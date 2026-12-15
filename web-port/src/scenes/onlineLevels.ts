@@ -41,6 +41,8 @@ import { onlineProgress } from "../gd/onlineProgress.ts";
 import { MenuHost, MenuItem, UiMenu, toDesignSpace } from "../ui/controls.ts";
 import { UiSprites, drawUiSprite, loadLooseTexture, type LooseTexture, type UiFrame } from "../ui/sprites.ts";
 import { wrapLines } from "../ui/endLevelMenu.ts";
+import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox } from "../ui/jukeboxPopup.ts";
+import { activeNongInfo } from "../gd/jukebox.ts";
 
 type Rgb = readonly [number, number, number];
 const rgb = (r: number, g: number, b: number): Rgb => [r / 255, g / 255, b / 255];
@@ -243,6 +245,29 @@ export async function startOnlineLevels(renderer: Renderer) {
   /** the level page's info popup (the description) is open */
   let popup = false;
   const setPopup = (on: boolean) => { popup = on; layout = ""; };
+  // Jukebox (`gd/jukebox.ts`): the disc on the corner of the song panel opens
+  // it. The song id is the custom song's, or minus the official track's number.
+  const jukeSong = (l: OnlineLevel) => l.songId || -(l.officialSong >= 0 && l.officialSong < 22 ? l.officialSong + 1 : 1);
+  /** the song chosen in the open level's place, for the panel's labels */
+  let nong: { name: string; artist: string; mb: number } | null = null, nongFor = 0;
+  const readNong = () => {
+    const l = level;
+    if (!l) return;
+    nongFor = l.id;
+    void activeNongInfo(jukeSong(l)).then((n) => { if (level === l) nong = n; });
+  };
+  const jukeBtn = jukeboxButton(() => {
+    const l = level;
+    if (l) openJukebox(jukeSong(l), { name: songOf(l), artist: l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "" }, readNong, l.id);
+  });
+  /** the panel is 298 x 87 about (0, 45.5 up from the bottom); the disc sits on its top left corner */
+  const placeJuke = (scale: number, viewH: number) => {
+    const c = renderer.canvas, r = c.getBoundingClientRect();
+    const k = (r.width / c.width) * scale;
+    jukeBtn.style.left = `${r.left + r.width / 2 - 145 * k}px`;
+    jukeBtn.style.top = `${r.top + r.height / 2 - (45.5 + 40 - viewH / 2) * k}px`;
+    jukeBtn.style.width = jukeBtn.style.height = `${Math.max(26, 24 * k)}px`;
+  };
 
   const persist = () => {
     const s: Stored = { view, req, page, scroll, level, text: field.value, saved: savedMode };
@@ -579,6 +604,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   }, { passive: false });
 
   addEventListener("keydown", (e) => {
+    if (jukeboxOpen()) { if (e.code === "Escape") closeJukebox(); return; }
     if (fade.leaving) return;
     if (e.code === "Escape") { e.preventDefault(); goBack(); return; }
     if (view === "search") {
@@ -834,10 +860,12 @@ export async function startOnlineLevels(renderer: Renderer) {
 
     // CustomSongWidget: the brown GJ_square01 panel
     nine(brown, 0, Y(45.5), 298, 87);
-    label(font, songOf(l), -139, Y(73), 0.55, -1, [1, 1, 1], 1, 270);
-    const artist = l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "";
+    // (a Jukebox song takes the panel's name, artist and id line, as the mod's does)
+    const mine = nongFor === l.id ? nong : null;
+    label(font, mine ? mine.name : songOf(l), -139, Y(73), 0.55, -1, [1, 1, 1], 1, 270);
+    const artist = mine ? mine.artist : l.songId ? l.songArtist : OFFICIAL_ARTISTS[l.officialSong] ?? "";
     if (artist) label(goldFont, `By: ${artist}`, -139, Y(48), 0.65, -1, [1, 1, 1], 1, 200);
-    const idLine = l.songId
+    const idLine = mine ? `SongID: ${l.songId ? "" : "(R) "}NONG  Size: ${mine.mb.toFixed(2)}MB` : l.songId
       ? `SongID: ${l.songId}` + (l.songSize ? `  Size: ${l.songSize.toFixed(2)}MB` : "")
       : "Geometry Dash soundtrack";
     label(font, idLine, 0, Y(13), 0.35, 0, [1, 1, 1], 1, 270);
@@ -911,6 +939,13 @@ export async function startOnlineLevels(renderer: Renderer) {
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();
+    // Jukebox's button, by the level page's song panel
+    const jukeOn = view === "info" && !!level && !popup && !fade.leaving;
+    jukeBtn.style.display = jukeOn ? "block" : "none";
+    if (jukeOn) {
+      placeJuke(scale, viewH);
+      if (nongFor !== level!.id) { nong = null; readNong(); }
+    }
     requestAnimationFrame(loop);
   };
   loop();

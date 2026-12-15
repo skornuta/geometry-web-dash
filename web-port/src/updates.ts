@@ -19,6 +19,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15c",
+    date: "15 Dec 2026",
+    title: "Jukebox is here",
+    items: [
+      "Jukebox, like the Geode mod: click the disc on the corner of an online level's song panel (or on the pause menu) to swap the level's song.",
+      "It lists Song File Hub's songs for that song ID. Download one and it plays in the original's place; tick the original to switch back.",
+      "The plus button adds an audio file from your own device, with an optional start offset. Songs are kept in your browser.",
+      "Dense levels draw faster, with nothing on screen changed.",
+    ],
+  },
+  {
     id: "2026-12-15b",
     date: "15 Dec 2026",
     title: "Size, opacity and colour for each status",
