@@ -4,6 +4,9 @@ A high-performance, 1:1 web port of **Geometry Dash 2.2** built with vanilla **T
 
 Unlike emulators or binary recompilations, this engine is ultra-lightweight (~450 KB asset footprint), runs natively at **240 Hz**, and achieves locked 60/120/240 fps across all browsers and weak hardware.
 
+# Find the game either at my other repo: [https://github.com/skornuta/geometry-web-dash-demo](https://github.com/skornuta/geometry-web-dash-demo)
+# or at [https://geometryweb.me](https://geometryweb.me)
+
 ## Features & Progress
 
 This is a project that has taken me almost A HUNDRED HOURS, which is insane. Updates are coming almost daily, and it is almost perfect. I recently setup servers using cloudflare, and even got online levels to work! Not all render or even load, but I am trying to fix as much as I can. Hopefully I can get it to work one day.
