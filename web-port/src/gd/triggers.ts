@@ -157,7 +157,11 @@ export interface Trigger {
    */
   followLeader?: GroupPoint;
   /** an Advanced Follow trigger's (3016) followers: each one's own hidden group, placed point and key-6 rotation */
-  adv?: { g: number; pt: GroupPoint; rot: number }[];
+  /**
+   * `rest`: the inputs and state of this member's last step that changed
+   * nothing, so the same step need not be worked again (`stepAdvFollow`).
+   */
+  adv?: { g: number; pt: GroupPoint; rot: number; rest?: Float64Array; resting?: boolean }[];
   /** the main object of an Advanced Follow trigger's direction reference group (key 565) */
   advRefs?: Map<number, GroupPoint>;
   /** an SFX / Song trigger's proximity sources, group 51's objects */
@@ -457,9 +461,20 @@ export interface SongRequest {
 }
 
 /** one running Advanced Follow action: the trigger and what it chases (-1 player 1, -2 player 2, -3 none) */
-export interface AdvFollow { t: Trigger; target: number; lead?: GroupPoint; init: boolean; hist: { x: number; y: number }[] }
+export interface AdvFollow {
+  t: Trigger; target: number; lead?: GroupPoint; init: boolean; hist: { x: number; y: number }[];
+  /**
+   * The state objects each member's step looks up, kept from one step to the
+   * next (`stepAdvFollow`): good only for the tables and the table generation
+   * it was filled from.
+   */
+  cache?: {
+    groups: Map<number, GroupState>; gen: number; phys: Map<number, AdvPhys>;
+    gs: (GroupState | undefined)[]; pts: (GroupState[] | undefined)[]; ph: (AdvPhys | undefined)[];
+  };
+}
 /** `GameObjectPhysics`: velocity, heading, the angle it turns toward, the eased steer force, last / exclusive step */
-export interface AdvPhys { vx: number; vy: number; dx: number; dy: number; ang: number; steer: number; last: number; excl: number; rot: number }
+export interface AdvPhys { vx: number; vy: number; dx: number; dy: number; ang: number; steer: number; last: number; excl: number; rot: number; /** set once the entry is erased from the table */ dead?: boolean }
 
 /** the game's per-object random table, stood in for by a hash of the object's index: −1..1 */
 export function areaRandom(obj: number, salt: number): number {
@@ -924,6 +939,8 @@ export interface PlayerRgb { r: number; g: number; b: number }
 export interface TriggerRuntime {
   colors: Map<number, ColorState>;
   groups: Map<number, GroupState>;
+  /** counts the times `groups` was emptied and refilled: its entries are the same objects until then */
+  groupsGen?: number;
   /** index of the next unfired position trigger (the list is sorted by x) */
   next: number;
   /** the active trigger channel (key 170); a Rotate Gameplay trigger changes it */
@@ -1707,38 +1724,73 @@ const TWEEN_PHASE: Partial<Record<Tween["kind"], number>> = { dynRotate: 0, scal
 
 /** where a placed point is now: scaled and turned about its groups' centres, then moved */
 function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
-  // the usual case, groups that are only moved: the same sums as below, without the detour
-  let plain = true, mx = 0, my = 0;
-  for (const g of p.groups) {
-    const s = groupState(rt, g);
-    if (s.rot || ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn)) { plain = false; break; }
-    mx += s.dx; my += s.dy;
-  }
-  if (plain) return { x: p.x + mx, y: p.y + my };
-  let x = p.x, y = p.y, scaled = false;
-  for (const g of p.groups) {
-    const s = groupState(rt, g);
-    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) { scaled = true; ({ x, y } = scalePoint(x, y, s.scx, s.scy, s.sx, s.sy, s.sAng)); }
-  }
-  if (!scaled) {
-    // one turning group at most: `orbitGroups`' plain case, worked here in place
-    let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, turning = 0;
-    for (const g of p.groups) {
-      const s = groupState(rt, g);
-      dx += s.dx; dy += s.dy;
-      if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; turning++; }
-    }
-    if (turning < 2) {
-      if (rot) {
-        const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
-        x = cx + px * ca - py * sa;
-        y = cy + px * sa + py * ca;
+  pointInto(p, rt);
+  return { x: PX, y: PY };
+}
+/** `pointNow` without the object: the answer is left in `PX`, `PY` (for loops over thousands of points) */
+let PX = 0, PY = 0;
+function pointInto(p: GroupPoint, rt: TriggerRuntime): void {
+  // One pass: each scaling group scales the point in turn (`scalePoint`, written
+  // out), while the moves and the turn are summed in the same order `orbitGroups`
+  // sums them. With at most one turning group that is its plain case.
+  const groups = p.groups;
+  let x = p.x, y = p.y, dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, turning = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const s = groupState(rt, groups[i]);
+    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) {
+      const a = s.sAng;
+      if (!a) { x = s.scx + (x - s.scx) * s.sx; y = s.scy + (y - s.scy) * s.sy; }
+      else {
+        const c = Math.cos(a), sn = Math.sin(a), qx = x - s.scx, qy = y - s.scy;
+        const u = (qx * c + qy * sn) * s.sx, v = (-qx * sn + qy * c) * s.sy;
+        x = s.scx + u * c - v * sn; y = s.scy + u * sn + v * c;
       }
-      return { x: x + dx, y: y + dy };
     }
+    dx += s.dx; dy += s.dy;
+    if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; turning++; }
+  }
+  if (turning < 2) {
+    if (rot) {
+      const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
+      x = cx + px * ca - py * sa;
+      y = cy + px * sa + py * ca;
+    }
+    PX = x + dx; PY = y + dy;
+    return;
+  }
+  // several turning groups: the scaled point goes through the general path
+  const o = orbitGroups(rt, groups, x, y);
+  PX = o.x + o.dx; PY = o.y + o.dy;
+}
+
+/** `pointInto` for a caller that already holds the point's group states, in the order of its groups */
+function pointIntoStates(p: GroupPoint, states: GroupState[], rt: TriggerRuntime): void {
+  let x = p.x, y = p.y, dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, turning = 0;
+  for (let i = 0; i < states.length; i++) {
+    const s = states[i];
+    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) {
+      const a = s.sAng;
+      if (!a) { x = s.scx + (x - s.scx) * s.sx; y = s.scy + (y - s.scy) * s.sy; }
+      else {
+        const c = Math.cos(a), sn = Math.sin(a), qx = x - s.scx, qy = y - s.scy;
+        const u = (qx * c + qy * sn) * s.sx, v = (-qx * sn + qy * c) * s.sy;
+        x = s.scx + u * c - v * sn; y = s.scy + u * sn + v * c;
+      }
+    }
+    dx += s.dx; dy += s.dy;
+    if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; turning++; }
+  }
+  if (turning < 2) {
+    if (rot) {
+      const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
+      x = cx + px * ca - py * sa;
+      y = cy + px * sa + py * ca;
+    }
+    PX = x + dx; PY = y + dy;
+    return;
   }
   const o = orbitGroups(rt, p.groups, x, y);
-  return { x: o.x + o.dx, y: o.y + o.dy };
+  PX = o.x + o.dx; PY = o.y + o.dy;
 }
 
 function advRefs(level: Level, o: LevelObject): Map<number, GroupPoint> | undefined {
@@ -1966,6 +2018,7 @@ export function createRuntime(level: Level): TriggerRuntime {
 export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.colors.clear();
   rt.groups.clear();
+  rt.groupsGen = (rt.groupsGen ?? 0) + 1;
   rt.tweens.length = 0;
   rt.pending.length = 0;
   rt.activated.clear();
@@ -2052,6 +2105,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.colors.clear();
   for (const [k, v] of snap.colors) rt.colors.set(k, { ...v });
   rt.groups.clear();
+  rt.groupsGen = (rt.groupsGen ?? 0) + 1;
   for (const [k, v] of snap.groups) rt.groups.set(k, { ...v });
   rt.tweens.length = 0;
   for (const w of snap.tweens) {
@@ -2180,6 +2234,34 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
   // the copies above, not the originals, are what the clone resolves against
   reindexPulses(out);
   return out;
+}
+
+/** `orbitGroupsInto`'s answer: the same fields `orbitGroups` returns, reused from call to call */
+export const ORBIT = { x: 0, y: 0, rot: 0, face: 0, dx: 0, dy: 0 };
+/**
+ * `orbitGroups` for a loop over thousands of sprites: the answer goes into
+ * `ORBIT` and nothing is made. The plain case (at most one turning group) is
+ * worked here with the same sums in the same order; nested turns go through
+ * `orbitGroups` itself.
+ */
+export function orbitGroupsInto(rt: TriggerRuntime, groups: readonly number[], x: number, y: number): void {
+  let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, lockRot = false, turning = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const s = groupState(rt, groups[i]);
+    dx += s.dx; dy += s.dy;
+    if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; lockRot = s.lockRot; turning++; }
+  }
+  if (turning < 2) {
+    if (rot) {
+      const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
+      x = cx + px * ca - py * sa;
+      y = cy + px * sa + py * ca;
+    }
+    ORBIT.x = x; ORBIT.y = y; ORBIT.rot = rot; ORBIT.face = lockRot ? 0 : rot; ORBIT.dx = dx; ORBIT.dy = dy;
+    return;
+  }
+  const o = orbitGroups(rt, groups, x, y);
+  ORBIT.x = o.x; ORBIT.y = o.y; ORBIT.rot = o.rot; ORBIT.face = o.face; ORBIT.dx = o.dx; ORBIT.dy = o.dy;
 }
 
 /**
@@ -4748,18 +4830,44 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
     inst.hist.push({ x: tx, y: ty });
     if (inst.hist.length > 2400) inst.hist.shift();
     const mode = propInt(p, 367, 0), startMode = propInt(p, 572, 0);
+    // The table lookups of a member's step, each made once and then kept: a
+    // group's state is one object until the table is refilled (`groupsGen`), a
+    // physics entry until it is erased (`dead`) or its table replaced.
+    let kept = inst.cache;
+    if (!kept || kept.groups !== rt.groups || kept.gen !== (rt.groupsGen ?? 0) || kept.phys !== rt.advPhys) {
+      kept = inst.cache = { groups: rt.groups, gen: rt.groupsGen ?? 0, phys: rt.advPhys, gs: [], pts: [], ph: [] };
+    }
     for (let n = 0; n < inst.t.adv!.length; n++) {
       const m = inst.t.adv![n];
-      let ph = rt.advPhys.get(m.g);
-      if (!ph) rt.advPhys.set(m.g, (ph = { vx: 0, vy: 0, dx: 0, dy: 0, ang: 0, steer: 0, last: 0, excl: 0, rot: 0 }));
+      let ph = kept.ph[n];
+      if (!ph || ph.dead) {
+        ph = rt.advPhys.get(m.g);
+        if (!ph) rt.advPhys.set(m.g, (ph = { vx: 0, vy: 0, dx: 0, dy: 0, ang: 0, steer: 0, last: 0, excl: 0, rot: 0 }));
+        kept.ph[n] = ph;
+      }
       if (ph.excl >= tick) continue;
       const back = Math.round(Math.max(0, V(c292, c293, m.g, 293)) * 240);
       const tg = inst.hist[Math.max(0, inst.hist.length - 1 - back)];
-      const gs = groupState(rt, m.g);
+      const gs = kept.gs[n] ?? (kept.gs[n] = groupState(rt, m.g));
       if (needEnabled && m.pt.groups.some((g) => !groupState(rt, g).enabled)) continue;
       if (tg.x === 0 && tg.y === 0) continue;
-      const pos = pointNow(m.pt, rt);
-      let ddx = tg.x - pos.x, ddy = tg.y - pos.y;
+      pointIntoStates(m.pt, kept.pts[n] ?? (kept.pts[n] = m.pt.groups.map((g) => groupState(rt, g))), rt);
+      // A follower at rest. The step below is a function of these fourteen numbers
+      // and the trigger's own values alone, once the instance has started. When
+      // they are bit for bit what they were at a step that changed nothing, this
+      // step changes nothing either, and only its bookkeeping is done.
+      const wasInit = inst.init, rs = m.rest;
+      const gdx = gs.dx, gdy = gs.dy, pvx = ph.vx, pvy = ph.vy, pdx = ph.dx, pdy = ph.dy, pang = ph.ang, pst = ph.steer, prot = ph.rot;
+      if (m.resting && wasInit && rs
+        && Object.is(rs[0], tg.x) && Object.is(rs[1], tg.y) && Object.is(rs[2], PX) && Object.is(rs[3], PY) && Object.is(rs[4], dt)
+        && Object.is(rs[5], gdx) && Object.is(rs[6], gdy) && Object.is(rs[7], pvx) && Object.is(rs[8], pvy) && Object.is(rs[9], pdx)
+        && Object.is(rs[10], pdy) && Object.is(rs[11], pang) && Object.is(rs[12], pst) && Object.is(rs[13], prot)) {
+        ph.last = tick;
+        if (exclusive) ph.excl = tick;
+        continue;
+      }
+      const restPX = PX, restPY = PY;
+      let ddx = tg.x - PX, ddy = tg.y - PY;
       const dist = Math.hypot(ddx, ddy);
       const maxSpeed = V(c298, c299, m.g, 299), accel0 = V(c334, c335, m.g, 335) * 0.01, maxRange = V(c308, c309, m.g, 309);
       if (xOnly) ddy = 0; else if (yOnly) ddx = 0;
@@ -4775,7 +4883,13 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
       inst.init = true;
       ph.last = tick;
       if (exclusive) ph.excl = tick;
-      const len = Math.hypot(ddx, ddy), nx = len ? ddx / len : 1, ny = len ? ddy / len : 0;
+      // the unit vector to the target: only modes 1 and 2 use it, and with neither
+      // axis locked its length is `dist`, already worked out
+      let nx = 1, ny = 0;
+      if (mode === 1 || mode === 2) {
+        const len = xOnly || yOnly ? Math.hypot(ddx, ddy) : dist;
+        if (len) { nx = ddx / len; ny = ddy / len; }
+      }
       if (mode === 2) {
         if (ph.dx === 0 && ph.dy === 0) { ph.dx = nx; ph.dy = ny; }
         let steer = V(c316, c317, m.g, 317) * 0.01;
@@ -4841,10 +4955,12 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
       if (turns) {
         rot = wrapAngle(90 - Math.atan2(ph.dy, ph.dx) * 180 / Math.PI + c340 - (m.rot + ph.rot), 180) * 0.25;
       }
-      const sp = xOnly ? Math.abs(ph.vx) : yOnly ? Math.abs(ph.vy) : Math.hypot(ph.vx, ph.vy);
-      if (sp > maxSpeed && maxSpeed > 0) {
-        const k = maxSpeed / sp;
-        if (xOnly) ph.vx *= k; else if (yOnly) ph.vy *= k; else { ph.vx *= k; ph.vy *= k; }
+      if (maxSpeed > 0) {
+        const sp = xOnly ? Math.abs(ph.vx) : yOnly ? Math.abs(ph.vy) : Math.hypot(ph.vx, ph.vy);
+        if (sp > maxSpeed) {
+          const k = maxSpeed / sp;
+          if (xOnly) ph.vx *= k; else if (yOnly) ph.vy *= k; else { ph.vx *= k; ph.vy *= k; }
+        }
       }
       if (!yOnly) gs.dx += ph.vx * dt;
       if (!xOnly) gs.dy += ph.vy * dt;
@@ -4853,12 +4969,21 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
         gs.rot = -ph.rot * Math.PI / 180;
         gs.cx = m.pt.x; gs.cy = m.pt.y;
       }
+      // did this step leave everything as it was? then its inputs are kept (see above)
+      m.resting = wasInit && rot === 0
+        && Object.is(gs.dx, gdx) && Object.is(gs.dy, gdy) && Object.is(ph.vx, pvx) && Object.is(ph.vy, pvy) && Object.is(ph.dx, pdx)
+        && Object.is(ph.dy, pdy) && Object.is(ph.ang, pang) && Object.is(ph.steer, pst) && Object.is(ph.rot, prot);
+      if (m.resting) {
+        const r = m.rest ?? (m.rest = new Float64Array(14));
+        r[0] = tg.x; r[1] = tg.y; r[2] = restPX; r[3] = restPY; r[4] = dt; r[5] = gdx; r[6] = gdy;
+        r[7] = pvx; r[8] = pvy; r[9] = pdx; r[10] = pdy; r[11] = pang; r[12] = pst; r[13] = prot;
+      }
     }
   }
   // then every physics entry no follower updated this frame is erased
   // (0x22f1f1: entry+0x3c below the frame counter), so a follower that stops
   // being moved starts from rest the next time
-  for (const [g, ph] of rt.advPhys) if (ph.last < tick) rt.advPhys.delete(g);
+  for (const [g, ph] of rt.advPhys) if (ph.last < tick) { ph.dead = true; rt.advPhys.delete(g); }
 }
 
 /** `sub_22e950`: key 563 is degrees clockwise from up, turned by the reference object's bearing */

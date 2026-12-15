@@ -23,7 +23,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     date: "15 Dec 2026",
     title: "Faster heavy levels",
     items: [
-      "Levels with thousands of objects following a target run about twice as fast in those sections.",
+      "Levels with thousands of objects following a target run about four times as fast in those sections.",
     ],
   },
   {

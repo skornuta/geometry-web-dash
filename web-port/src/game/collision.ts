@@ -7,7 +7,7 @@ import type { Level } from "../gd/level.ts";
 import { OBJECT_DEFS, type ObjectKind } from "../gd/objects.ts";
 import { HITBOXES, HITBOX_RADII } from "../gd/hitboxes.ts";
 import { P, propFloat, propInt, propBool } from "../gd/props.ts";
-import { parseGroups, groupState, orbitGroups, scalePoint, scaleSize, type TriggerRuntime } from "../gd/triggers.ts";
+import { parseGroups, groupState, orbitGroups, scalePoint, scaleSize, type GroupState, type TriggerRuntime } from "../gd/triggers.ts";
 
 export type ColliderKind = "solid" | "hazard";
 
@@ -280,6 +280,8 @@ function buildClusters<T extends { x: number; hw: number; groups?: number[] }>(l
   return out;
 }
 
+const clusterStates = new WeakMap<object, { groups: Map<number, GroupState>; gen: number; st: (GroupState[] | undefined)[] }>();
+
 /**
  * The places in the dynamic list worth testing against `[box.x ± reach]`:
  * every member of a cluster whose groups turn or scale, the x-window of the
@@ -287,12 +289,22 @@ function buildClusters<T extends { x: number; hw: number; groups?: number[] }>(l
  */
 function dynCandidates<T>(clusters: DynCluster<T>[], x: number, reach: number, rt: TriggerRuntime | undefined, scratch: number[]): number[] {
   scratch.length = 0;
-  for (const c of clusters) {
+  // each cluster's group states, looked up once and kept while the runtime's
+  // table holds the same objects (`groupsGen`)
+  let kept = rt && clusterStates.get(clusters);
+  if (rt && (!kept || kept.groups !== rt.groups || kept.gen !== (rt.groupsGen ?? 0))) {
+    clusterStates.set(clusters, (kept = { groups: rt.groups, gen: rt.groupsGen ?? 0, st: [] }));
+  }
+  for (let ci = 0; ci < clusters.length; ci++) {
+    const c = clusters[ci];
     let dx = 0, whole = !rt;
-    if (rt) for (const g of c.groups) {
-      const s = groupState(rt, g);
-      dx += s.dx;
-      if (s.rot || s.spin || s.sx !== 1 || s.sy !== 1) whole = true;
+    if (rt) {
+      const st = kept!.st[ci] ?? (kept!.st[ci] = c.groups.map((g) => groupState(rt, g)));
+      for (let i = 0; i < st.length; i++) {
+        const s = st[i];
+        dx += s.dx;
+        if (s.rot || s.spin || s.sx !== 1 || s.sy !== 1) whole = true;
+      }
     }
     let a = 0, b = c.xs.length;
     if (!whole || !rt) {

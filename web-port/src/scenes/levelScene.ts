@@ -39,7 +39,7 @@ import {
   type EnterTrigger,
 } from "../gd/enterEffect.ts";
 import {
-  buildTriggers, groupState, orbitGroups, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
+  buildTriggers, groupState, orbitGroupsInto, ORBIT, isTrigger, counterText, parseGroups, positionedGroups, type TriggerRuntime,
   resolveColor as channelColor, applyGroupPulses, soleColourIsDetail, groupAnchor, areaValue, areaEased, areaRandom, areaCentre, turnsWithGroup, scalePoint, scaleSize } from "../gd/triggers.ts";
 import { gradientCorners } from "../gd/gradient.ts";
 import { HIDES_OWN_SPRITE, VERTEX_MODS, type VertexMod } from "../gd/vertexMods.ts";
@@ -410,6 +410,11 @@ export class LevelScene {
   private gsetOf: Int32Array | null = null;
   private gsets: GroupSetState[] = [];
   private gsetStamp = 0;
+  /** each list's summed state as the cluster pass reads it: the pass it is from, its x shift, hidden (1) and whole (2) */
+  private gsStamp = new Int32Array(0);
+  private gsFlags = new Uint8Array(0);
+  private gsDx = new Float64Array(0);
+  private clusterPack = new WeakMap<MovingCluster[], { gset: Int32Array; first: Float64Array; last: Float64Array; reach: Float64Array }>();
   /**
    * The summed state of one list of groups, worked out once a draw pass —
    * the same sums, in the same order, the draw loop made per sprite. A level
@@ -795,6 +800,8 @@ export class LevelScene {
   audioPulse: number | null = null;
   /** level object index -> its audio-scale range (null: the plain pulse) and whether it is a ring (orb) */
   private audioObjs = new Map<number, { range: readonly [number, number] | null; ring: boolean }>();
+  /** 1 for each object index in `audioObjs`: the draw loop asks for every sprite */
+  private audioFlag = new Uint8Array(0);
   /**
    * Objects the game builds that the level file does not hold (the rods' tip
    * balls, `gd/rodBalls.ts`), indexed after the level's own: `level.objects.length + k`.
@@ -1161,6 +1168,8 @@ export class LevelScene {
     // the balls beat with the music: drawn at the rest scale 0.25, the pulse p
     // takes them to 0.5 p + 0.2, which the range [1, 3] gives (1 + (p - 0.1) * 2, x 0.25)
     this.synth.forEach((_, k) => this.audioObjs.set(nObj + k, { range: [1, 3], ring: false }));
+    this.audioFlag = new Uint8Array(nObj + this.synth.length);
+    for (const k of this.audioObjs.keys()) this.audioFlag[k] = 1;
   }
 
   /**
@@ -1805,7 +1814,7 @@ export class LevelScene {
     // draw pass (see `groupSet`): each list gets a number here, 0 for none
     const setOf = new Map<string, number>();
     this.gsetOf = new Int32Array(this.items.length);
-    this.gsets = [null as unknown as GroupSetState];
+    this.gsets = [null as unknown as GroupSetState]; this.gsStamp = new Int32Array(0);
     for (let ii = 0; ii < this.items.length; ii++) {
       const gs = this.items[ii].groups;
       if (!gs.length) continue;
@@ -1874,6 +1883,9 @@ export class LevelScene {
    * `drawObjects(..., ui = true)` under a screen-space camera.
    */
   uiPos: Map<number, { x: number; y: number }> | null = null;
+  private uiFlag = new Uint8Array(0);
+  private uiFlagKeys: number[] = [];
+  private uiFlagFor: Map<number, { x: number; y: number }> | null = null;
   private uiRuns: number[][] | null = null;
   private uiRunsFor: unknown = null;
   /** a layer run's UI sprites, in draw order */
@@ -1900,30 +1912,65 @@ export class LevelScene {
     const stamp = ++this.stampNo;
     const seen = this.seenStamp!;
     let out = this.candBuf, n = 0, last = -1, sorted = true;
-    const push = (ii: number) => {
-      if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
-      if (ii < last) sorted = false;
-      out[n++] = last = ii;
-    };
     const rt = this.rt;
-    for (const c of ix.clusters) {
-      // (the list's summed state: groups no trigger moves add nothing to it)
-      const gset = rt ? this.groupSet(rt, c.gset) : null;
-      if (gset && gset.hidden) continue;
-      // turned or scaled: where its sprites are is no longer a plain shift
-      const dx = gset ? gset.dx : 0, whole = gset ? gset.whole : false;
+    const gstamp = this.gsetStamp, clusters = ix.clusters;
+    // Most clusters are off to one side of the view. What that test needs of
+    // each (its group list, first and last x, widest reach) is packed side by
+    // side, with the lists' summed state beside it, so the pass over thousands
+    // of clusters reads a few flat arrays and opens only the ones in view.
+    let pk = this.clusterPack.get(clusters);
+    if (!pk) {
+      const m = clusters.length;
+      pk = { gset: new Int32Array(m), first: new Float64Array(m), last: new Float64Array(m), reach: new Float64Array(m) };
+      for (let i = 0; i < m; i++) {
+        const c = clusters[i], k = c.xs.length;
+        pk.gset[i] = c.gset; pk.reach[i] = c.reach;
+        // (an empty cluster fails the test as `b === 0` did)
+        pk.first[i] = k ? c.xs[0] : Infinity; pk.last[i] = k ? c.xs[k - 1] : -Infinity;
+      }
+      this.clusterPack.set(clusters, pk);
+    }
+    if (this.gsStamp.length < this.gsets.length) {
+      this.gsStamp = new Int32Array(this.gsets.length).fill(-1);
+      this.gsFlags = new Uint8Array(this.gsets.length);
+      this.gsDx = new Float64Array(this.gsets.length);
+    }
+    const gsStamp = this.gsStamp, gsFlags = this.gsFlags, gsDx = this.gsDx;
+    const pGset = pk.gset, pFirst = pk.first, pLast = pk.last, pReach = pk.reach;
+    for (let ci = 0; ci < clusters.length; ci++) {
+      // (the list's summed state: groups no trigger moves add nothing to it;
+      // already worked out this pass for most, so the call is only for the rest)
+      let dx = 0, whole = false;
+      if (rt) {
+        const id = pGset[ci];
+        if (gsStamp[id] !== gstamp) {
+          const g = this.groupSet(rt, id);
+          gsStamp[id] = gstamp; gsDx[id] = g.dx; gsFlags[id] = (g.hidden ? 1 : 0) | (g.whole ? 2 : 0);
+        }
+        const f = gsFlags[id];
+        if (f & 1) continue;
+        // turned or scaled: where its sprites are is no longer a plain shift
+        whole = (f & 2) !== 0; dx = gsDx[id];
+      }
+      if (!whole) {
+        const r = pReach[ci];
+        if (pLast[ci] < lo - dx - r || pFirst[ci] > hi - dx + r) continue;
+      }
+      const c = clusters[ci];
       let a = 0, b = c.items.length;
       if (!whole) {
         const from = lo - dx - c.reach, to = hi - dx + c.reach;
-        // (most clusters lie wholly to one side of the view)
-        if (b === 0 || c.xs[b - 1] < from || c.xs[0] > to) continue;
         let l = 0, h = c.xs.length;
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] < from) l = m + 1; else h = m; }
         a = l; h = c.xs.length;
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
         b = l;
       }
-      if (whole) for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; push(ii); }
+      if (whole) for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; {
+            if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
+            if (ii < last) sorted = false;
+            out[n++] = last = ii;
+          } }
       else {
         // The search used the cluster's widest reach; each sprite's own is
         // the same test the fixed sprites' buckets make. One wide sprite in a
@@ -1933,7 +1980,11 @@ export class LevelScene {
         for (let k = a; k < b; k++) {
           const x = xs[k] + dx, rr = rs[k];
           if (x + rr < lo || x - rr > hi) continue;
-          const ii = c.items[k]; seen[ii] = stamp; push(ii);
+          const ii = c.items[k]; seen[ii] = stamp; {
+            if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
+            if (ii < last) sorted = false;
+            out[n++] = last = ii;
+          }
         }
       }
     }
@@ -1941,7 +1992,11 @@ export class LevelScene {
     for (let b = b0; b <= b1; b++) {
       const list = ix.buckets.get(b);
       if (!list) continue;
-      for (let k = 0; k < list.length; k++) { const ii = list[k]; if (seen[ii] !== stamp) { seen[ii] = stamp; push(ii); } }
+      for (let k = 0; k < list.length; k++) { const ii = list[k]; if (seen[ii] !== stamp) { seen[ii] = stamp; {
+            if (n === out.length) { const g = new Int32Array(out.length * 2); g.set(out); out = this.candBuf = g; }
+            if (ii < last) sorted = false;
+            out[n++] = last = ii;
+          } } }
     }
     // (a typed array sorts numerically, with no comparator calls)
     if (!sorted) out.subarray(0, n).sort();
@@ -1989,6 +2044,16 @@ export class LevelScene {
     const pickups = this.pickupFx?.size ? this.pickupFx : null;
     const destroyed = this.destroyed?.size ? this.destroyed : null;
     const uiMap = uiPos?.size ? uiPos : null;
+    // which objects are UI objects, as flags: set afresh when the placement map is a new one
+    if (uiMap !== this.uiFlagFor) {
+      for (const k of this.uiFlagKeys) this.uiFlag[k] = 0;
+      this.uiFlagKeys = uiMap ? [...uiMap.keys()] : [];
+      const top = this.uiFlagKeys.reduce((m, k) => Math.max(m, k), -1);
+      if (top >= this.uiFlag.length) { const g = new Uint8Array(top + 1024); g.set(this.uiFlag); this.uiFlag = g; }
+      for (const k of this.uiFlagKeys) this.uiFlag[k] = 1;
+      this.uiFlagFor = uiMap;
+    }
+    const uiFlag = this.uiFlag;
     // In the UI pass a sprite's place is its place on screen, so an area
     // effect centred on a UI object is measured from that object's place on
     // screen too (both sit in the one UI layer, moved there together).
@@ -2061,7 +2126,7 @@ export class LevelScene {
       // dense level's candidates are off screen in x.
       if (!ui && !pickups && !it.beast && !it.animFrames && !it.outlineFrames && !it.spin
         && (!gset || (!gset.rot && gset.gsx === 1 && gset.gsy === 1))
-        && (this.audioPulse === null || !this.audioObjs.has(it.obj))) {
+        && (this.audioPulse === null || this.audioFlag[it.obj] !== 1)) {
         const qx = gset ? it.x + gset.dx : it.x;
         if (qx + it.cull < left || qx - it.cull > right) continue;
         if (yRoom >= 0 && gset) {
@@ -2087,7 +2152,7 @@ export class LevelScene {
       if (!pf && destroyed?.has(it.obj)) continue;
       if (this.layoutOnly && !this.layoutOnly.has(it.obj)) continue;
       // UI objects (3613) draw in their own pass, at their place on screen
-      const up = uiMap?.get(it.obj);
+      const up = uiMap !== null && uiFlag[it.obj] === 1 ? uiMap.get(it.obj) : undefined;
       if (ui ? !up : !!up) continue;
       // group transform first: a moved sprite has to be culled where it is now
       let dx = 0, dy = 0, alpha = 1;
@@ -2126,7 +2191,7 @@ export class LevelScene {
       // the rest of the work. Trigger-moved sprites are not in the x index, so
       // this is the only early exit they get.
       if (!rot && gsx === 1 && gsy === 1 && !it.beast && !it.animFrames && !it.outlineFrames
-        && !it.spin && (this.audioPulse === null || !this.audioObjs.has(it.obj))) {
+        && !it.spin && (this.audioPulse === null || this.audioFlag[it.obj] !== 1)) {
         const qx = it.x + dx;
         if (qx + it.cull < left || qx - it.cull > right) continue;
         if (yRoom >= 0 && !pf) {
@@ -2190,7 +2255,7 @@ export class LevelScene {
         irot += a;
       }
       // the music pulse scales the object about its own spot (`setRScale`)
-      if (this.audioPulse !== null && this.audioObjs.has(it.obj)) {
+      if (this.audioPulse !== null && this.audioFlag[it.obj] === 1) {
         const a = this.audioObjs.get(it.obj)!;
         const k = audioScaleFactor(a.range, this.audioPulse, a.ring);
         gsx *= k; gsy *= k;
@@ -2207,7 +2272,8 @@ export class LevelScene {
       if (rot && rt) {
         // (nested rotations included — `orbitGroups`; its moves replace the
         // groups' share of dx, dy)
-        const o = orbitGroups(rt, it.groups, ix, iy);
+        orbitGroupsInto(rt, it.groups, ix, iy);
+        const o = ORBIT;
         ix = o.x; iy = o.y;
         dx += o.dx - gdx; dy += o.dy - gdy;
         if (this.turns(it.obj)) irot += o.face;
