@@ -25,7 +25,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     items: [
       "The game opens on a Geometry Web loading screen with a new backdrop each visit, a progress bar and a tip that changes each visit.",
       "Many more loading tips, and a red mark on the account button until you have opened it once.",
-      "The opening screen stays long enough to read. Moving between screens shows a small ring; a level loads on its play button.",
+      "The opening screen stays long enough to read. Moving between screens shows a small ring; an online level's download fills a ring around its play button, and a failed download says so on a dark plate.",
     ],
   },
   {

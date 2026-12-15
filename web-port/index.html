@@ -85,7 +85,7 @@
           if (at) {
             var d = at.fs * innerHeight;
             rg.style.left = (at.fx * 100) + '%'; rg.style.top = (at.fy * 100) + '%';
-            rg.style.width = rg.style.height = d + 'px'; rg.style.margin = (-d / 2) + 'px'; rg.style.borderWidth = (d * 0.12) + 'px';
+            rg.style.width = rg.style.height = d + 'px'; rg.style.margin = (-d / 2) + 'px'; rg.style.borderWidth = Math.max(3, d * 0.045) + 'px';
           }
         } catch (e) {}
         var boot = document.getElementById('boot'), bar = boot.querySelector('.bar i'), line = boot.querySelector('p');

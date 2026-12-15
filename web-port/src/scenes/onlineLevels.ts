@@ -22,7 +22,7 @@
  * (`proxy/`), and a chosen level goes down the same path a dropped `.gmd`
  * does (`?custom=1`).
  */
-import { showPressSpinner } from "../ui/pressSpinner.ts";
+import { progressRing } from "../ui/pressSpinner.ts";
 import type { Renderer } from "../engine/renderer.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
 import { SceneFade } from "../engine/transition.ts";
@@ -240,8 +240,10 @@ export async function startOnlineLevels(renderer: Renderer) {
   let total = 0;
   let status = "";
   /** the play button's height on a level's page, and the loading ring drawn on it */
-  const PLAY_Y = 211, PLAY_RING = 58, DOWNLOADING = "Downloading...";
-  let keepRing = false;
+  const PLAY_Y = 211, PLAY_RING = 84, DOWNLOADING = "Downloading...";
+  let ring: ReturnType<typeof progressRing> | null = null;
+  /** a level's download is about this many bytes for each of its objects (measured on large levels) */
+  const BYTES_PER_OBJECT = 10;
   let busy = false;
   let request = 0;
   let scroll = 0; // how far the list is scrolled down from its top, in units
@@ -395,10 +397,19 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (!level || busy || fade.leaving) return;
     busy = true;
     status = DOWNLOADING;
+    // the ring around the play button: circling until the first bytes come, then
+    // filling by the size the answer declares, or by the level's object count
+    const vh = resolveView(renderer.canvas.width, renderer.canvas.height).viewH;
+    ring?.remove();
+    ring = progressRing(renderer.canvas, { fx: 0.5, fy: 1 - PLAY_Y / vh, fs: PLAY_RING / vh });
+    const guess = level.objects * BYTES_PER_OBJECT;
     try {
       let custom;
       try {
-        custom = await downloadLevel(level.id);
+        custom = await downloadLevel(level.id, (got, total) => {
+          const of = total || guess;
+          ring?.set(of ? Math.min(0.97, got / of) : null);
+        });
         // every level opened to play goes into Saved Levels
         await saveLevel(level, custom).then(() => { savedIds.add(level!.id); }).catch((e) => console.error("saved levels:", e));
       } catch (e) {
@@ -409,21 +420,22 @@ export async function startOnlineLevels(renderer: Renderer) {
       }
       storeCustomLevel({ ...custom, name: level.name, stars: level.stars });
       persist();
-      // the ring stays on while the screen fades, and the level's page keeps it in the same place
-      const vh = resolveView(renderer.canvas.width, renderer.canvas.height).viewH;
-      showPressSpinner({ fx: 0.5, fy: 1 - PLAY_Y / vh, fs: PLAY_RING / vh });
-      keepRing = true;
+      // full, then circling while the screen fades; the level's page keeps a ring in the same place
+      ring.set(1);
+      ring.handOn();
+      setTimeout(() => ring?.set(null), 200);
       fade.go(() => { location.href = "?custom=1"; });
     } catch (e) {
       status = e instanceof DOMException ? "That level is too large for this browser" : "Download failed";
       console.error("online level download:", e);
       busy = false;
+      ring?.remove(); ring = null;
     }
   };
   const goBack = () => {
     if (fade.leaving) return;
     if (view === "info" && popup) setPopup(false);
-    else if (view === "info") { status = ""; busy = false; request++; show("browse"); }
+    else if (view === "info") { status = ""; busy = false; request++; ring?.remove(); ring = null; show("browse"); }
     else if (view === "browse") { request++; busy = false; status = ""; show(savedMode ? "creator" : "search"); }
     else if (view === "search") show("creator");
     else if (view === "scores") { request++; busy = false; status = ""; show("creator"); }
@@ -955,13 +967,15 @@ export async function startOnlineLevels(renderer: Renderer) {
     else if (level) { drawInfo(viewW, viewH, level); if (popup) drawPopup(viewW, viewH, level); }
     for (const it of menu.items) if (it.scale > 0) it.draw(renderer, menu.x, menu.y);
 
-    if (busy || keepRing) {
-      // on a level's page the wait shows on its play button, which is at (0, 211)
-      const y = view === "info" ? PLAY_Y - viewH / 2 : 0, d = view === "info" ? PLAY_RING : 40;
-      if (view === "info") renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, d + 6, d + 6, -spin * 360, 0, 0, 0, 0.55);
-      renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, y, d, d, -spin * 360, 1, 1, 1, 0.95);
+    if (busy && view !== "info") renderer.draw(circle.tex, circle.texW, circle.texH, circle.frame, 0, 0, 40, 40, -spin * 360, 1, 1, 1, 0.9);
+    if (status && status !== DOWNLOADING) {
+      if (view === "info") {
+        // what went wrong, on a dark plate so it reads over the page
+        const y = 160 - viewH / 2 - 15, w = Math.min(viewW - 40, widthOf(font, status, 0.55) + 36);
+        nine(squareSmall, 0, y, w + 14, 42, [0, 0, 0], 0.97);
+        label(font, status, 0, y, 0.55, 0, [1, 0.42, 0.36], 1, w - 20);
+      } else label(font, status, 0, busy ? -34 : 0, 0.5);
     }
-    if (status && status !== DOWNLOADING) label(font, status, 0, view === "info" ? 160 - viewH / 2 - 15 + (busy ? -32 : 0) : busy ? -34 : 0, 0.5);
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();

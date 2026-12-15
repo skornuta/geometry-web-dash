@@ -207,10 +207,23 @@ export function toCustomLevel(d: Download, id: number): CustomLevel {
   };
 }
 
-async function relayText(path: string): Promise<string> {
+async function relayText(path: string, onBytes?: (got: number, total: number) => void): Promise<string> {
   const res = await fetch(`${RELAY}${path}`);
   if (!res.ok) throw new Error(`the level server relay answered ${res.status}`);
-  return res.text();
+  if (!onBytes || !res.body) return res.text();
+  // read in pieces, reporting how much has arrived. `total` is the size the
+  // answer declares, or 0 when it is sent compressed and declares none.
+  const total = res.headers.get("Content-Encoding") ? 0 : Number(res.headers.get("Content-Length")) || 0;
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let out = "", got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    got += value.byteLength;
+    out += dec.decode(value, { stream: true });
+    onBytes(got, total);
+  }
+  return out + dec.decode();
 }
 
 /**
@@ -244,8 +257,8 @@ export async function searchLevels(req: SearchRequest, page = 0): Promise<Search
   return parseSearch(await relayText(searchPath(req, page)));
 }
 
-export async function downloadLevel(id: number): Promise<CustomLevel> {
-  const d = parseDownload(await relayText(`/level?id=${id}`));
+export async function downloadLevel(id: number, onBytes?: (got: number, total: number) => void): Promise<CustomLevel> {
+  const d = parseDownload(await relayText(`/level?id=${id}`, onBytes));
   if (!d) throw new Error("the server has no such level");
   return toCustomLevel(d, id);
 }

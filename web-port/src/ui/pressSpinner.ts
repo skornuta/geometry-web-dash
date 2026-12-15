@@ -41,3 +41,51 @@ export function showPressSpinner(at?: { fx: number; fy: number; fs: number }) {
   remember((last?.x ?? innerWidth / 2) / innerWidth, (last?.y ?? innerHeight / 2) / innerHeight, size / innerHeight);
   document.body.appendChild(ring);
 }
+
+/**
+ * A thin ring around a button that fills as a download arrives. `set(null)`
+ * has it circle while nothing can be measured; `set(0..1)` fills it. `at` is the
+ * ring's centre and diameter as fractions of the canvas (diameter over its height).
+ */
+export function progressRing(canvas: HTMLCanvasElement, at: { fx: number; fy: number; fs: number }) {
+  if (!document.getElementById("gw-prog-style")) {
+    const st = document.createElement("style");
+    st.id = "gw-prog-style";
+    st.textContent = "@keyframes gw-prog { to { transform: rotate(360deg); } }";
+    document.head.appendChild(st);
+  }
+  const r = canvas.getBoundingClientRect(), d = at.fs * r.height, R = 46, C = 2 * Math.PI * R;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  Object.assign(svg.style, {
+    position: "fixed", zIndex: "20", pointerEvents: "none", width: `${d}px`, height: `${d}px`,
+    left: `${r.left + at.fx * r.width - d / 2}px`, top: `${r.top + at.fy * r.height - d / 2}px`,
+  });
+  const ring = (stroke: string, width: number) => {
+    const c = document.createElementNS(NS, "circle");
+    for (const [k, v] of [["cx", 50], ["cy", 50], ["r", R], ["fill", "none"], ["stroke", stroke], ["stroke-width", width]] as const) c.setAttribute(k, String(v));
+    svg.appendChild(c);
+    return c;
+  };
+  ring("rgba(0,0,0,.55)", 7);
+  const arc = ring("#fff", 4.5);
+  arc.setAttribute("stroke-linecap", "round");
+  arc.style.transformOrigin = "50px 50px";
+  arc.style.transition = "stroke-dashoffset .15s linear";
+  arc.setAttribute("stroke-dasharray", String(C));
+  document.body.appendChild(svg);
+  const set = (p: number | null) => {
+    if (p === null) {
+      arc.setAttribute("stroke-dashoffset", String(C * 0.75));
+      arc.style.transform = "";
+      arc.style.animation = "gw-prog .9s linear infinite";
+    } else {
+      arc.style.animation = "";
+      arc.style.transform = "rotate(-90deg)";
+      arc.setAttribute("stroke-dashoffset", String(C * (1 - Math.min(1, Math.max(0, p)))));
+    }
+  };
+  set(null);
+  return { set, remove: () => svg.remove(), handOn: () => remember(at.fx, at.fy, at.fs) };
+}
