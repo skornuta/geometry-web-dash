@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15m",
+    date: "15 Dec 2026",
+    title: "Particle objects take their colour and size",
+    items: [
+      "Custom particle effects set to use their object's colour no longer start out white, and follow the object's HSV shift.",
+      "Particle effects on an object stretched in one direction are stretched the same way.",
+    ],
+  },
+  {
     id: "2026-12-15l",
     date: "15 Dec 2026",
     title: "Particles follow their portals",

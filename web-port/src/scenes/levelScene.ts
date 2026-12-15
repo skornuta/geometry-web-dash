@@ -1588,6 +1588,8 @@ export class LevelScene {
         uniform: propBool(o.props, KEY_UNIFORM_OBJECT_COLOR),
         mainCh: propInt(o.props, P.MAIN_COLOR, 0) || 1004,
         secCh: propInt(o.props, P.SECONDARY_COLOR, 0) || 1011,
+        mainHsv: slotHsv(o.props, P.MAIN_HSV_ENABLED, P.MAIN_HSV),
+        secHsv: slotHsv(o.props, P.SECONDARY_HSV_ENABLED, P.SECONDARY_HSV),
         e: null,
       });
     });
@@ -1781,12 +1783,18 @@ export class LevelScene {
         if (p.grouped) {
           e.positionType = "grouped";
           e.rotation = rot;
-          e.scale = propFloat(o.props, P.SCALE, 1);
+          // `applyParticleSettings` (win 0x4a0230): setScaleX(getScaleX()), setScaleY(getScaleY())
+          const [psx, psy] = particleObjectScale(o.props);
+          e.scale = psx;
+          e.scaleY = psy === psx ? undefined : psy;
         } else {
           e.positionType = "relative";
           e.cfg.angle = p.cfg.angle - rot;
         }
         e.x = x; e.y = o.y + dy;
+        // the settings — colours included — are applied when the system is
+        // claimed (win 0x4a0219), before quick start runs it ahead
+        this.colorParticles(p, e);
         if (p.cfg.duration >= 0) e.stop();
         else if (p.quick) {
           const step = Math.min(p.cfg.life / 10, 0.2);
@@ -1801,10 +1809,13 @@ export class LevelScene {
   }
 
   private colorParticles(p: CustomParticle, e: CCEmitter) {
-    const main = this.liveRgba(p.mainCh, this.boundChannel(p.mainCh) ?? WHITE);
+    let main = this.liveRgba(p.mainCh, this.boundChannel(p.mainCh) ?? WHITE);
     e.cfg.additive = p.struct.additive || main.blend === "additive";
     if (!p.useColor && !p.uniform) return;
-    const sec = this.liveRgba(p.secCh, this.boundChannel(p.secCh) ?? WHITE);
+    let sec = this.liveRgba(p.secCh, this.boundChannel(p.secCh) ?? WHITE);
+    // the colours are the object's own (`getColor`, win 0x4a0325), which carry its HSV (41/43, 42/44)
+    if (p.mainHsv) main = this.hsvShift(main, p.mainHsv.hsv, p.mainHsv.key);
+    if (p.secHsv) sec = this.hsvShift(sec, p.secHsv.hsv, p.secHsv.key);
     if (p.useColor) {
       e.cfg.startColor = [main.r, main.g, main.b, p.cfg.startColor[3]];
       e.cfg.endColor = [sec.r, sec.g, sec.b, p.cfg.endColor[3]];
@@ -2838,7 +2849,29 @@ interface CustomParticle {
   uniform: boolean;
   mainCh: number;
   secCh: number;
+  mainHsv?: { hsv: HSV; key: string };
+  secHsv?: { hsv: HSV; key: string };
   e: CCEmitter | null;
+}
+
+/** an object's HSV for one colour slot, when it is switched on and changes anything */
+function slotHsv(props: Map<number, string>, on: number, key: number): { hsv: HSV; key: string } | undefined {
+  if (!propBool(props, on)) return undefined;
+  const k = props.get(key);
+  if (!k) return undefined;
+  const hsv = parseHSV(k);
+  return isNoHSV(hsv) ? undefined : { hsv, key: k };
+}
+
+/**
+ * A grouped particle object's node scale: the object's own per axis (keys
+ * 128/129, else key 32 for both — the loader's fallback, win 0x19dc25).
+ */
+export function particleObjectScale(props: Map<number, string>): [number, number] {
+  const s = propFloat(props, P.SCALE, 1) || 1;
+  const sx = props.has(128) ? propFloat(props, 128, 0) : 0;
+  const sy = props.has(129) ? propFloat(props, 129, 0) : 0;
+  return sx === 0 && sy === 0 ? [s, s] : [sx || 1, sy || 1];
 }
 
 /**

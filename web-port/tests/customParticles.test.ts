@@ -88,3 +88,14 @@ test("friction slows the particle by 1 − f·dt a step", () => {
   assert.ok(Math.abs((x1 - x0) - 10) < 0.2, `${x1 - x0}`);
   assert.ok(Math.abs((x2 - x1) - 9) < 0.2, `${x2 - x1}`);
 });
+
+// `applyParticleSettings` (win 0x4a0230): a grouped system takes the object's
+// getScaleX() / getScaleY(), which the loader fills from keys 128/129 or key 32
+test("a grouped particle object takes its object's scale per axis", async () => {
+  const { particleObjectScale } = await import("../src/scenes/levelScene.ts");
+  const m = (o: Record<number, string>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v]));
+  assert.deepEqual(particleObjectScale(m({})), [1, 1]);
+  assert.deepEqual(particleObjectScale(m({ 32: "2" })), [2, 2]);
+  assert.deepEqual(particleObjectScale(m({ 128: "2.852" })), [2.852, 1]);
+  assert.deepEqual(particleObjectScale(m({ 32: "3", 128: "0.75", 129: "-0.5" })), [0.75, -0.5]);
+});
