@@ -20,6 +20,7 @@
  * size, +Y up) and converted by `fromGdUi`, as in `mainMenu.ts`.
  */
 
+import { showPressSpinner } from "../ui/pressSpinner.ts";
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadImage, imgW, imgH, type SpriteFrame } from "../engine/atlas.ts";
@@ -345,6 +346,7 @@ export async function startMenu(renderer: Renderer) {
     // only the 22 level pages play; The Tower and "Coming Soon!" do not
     if (sel >= LEVELS.length) return;
     const n = LEVELS[sel].n;
+    showPressSpinner();
     fade.go(() => { audio.leaveMenuMusic(false); location.search = `?level=${n}`; });
   };
 

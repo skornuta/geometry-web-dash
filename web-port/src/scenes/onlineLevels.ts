@@ -22,6 +22,7 @@
  * (`proxy/`), and a chosen level goes down the same path a dropped `.gmd`
  * does (`?custom=1`).
  */
+import { showPressSpinner } from "../ui/pressSpinner.ts";
 import type { Renderer } from "../engine/renderer.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
 import { SceneFade } from "../engine/transition.ts";
@@ -405,6 +406,7 @@ export async function startOnlineLevels(renderer: Renderer) {
       }
       storeCustomLevel({ ...custom, name: level.name, stars: level.stars });
       persist();
+      showPressSpinner();
       fade.go(() => { location.href = "?custom=1"; });
     } catch (e) {
       status = e instanceof DOMException ? "That level is too large for this browser" : "Download failed";
