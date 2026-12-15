@@ -1548,10 +1548,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * APPROXIMATION: additive — `updateStreakBlend` was not decoded.
    */
   const drawStreak = (st: MotionStreak, col: readonly [number, number, number]) => {
-    // (a solid or custom-coloured wave trail is one flat colour: the streak's
+    // (a solid wave trail is one flat colour: the streak's
     // own fading colour is not laid over it)
     const sgh = gigaHack();
-    if (st.count < 2 || sgh.noTrail || (player.mode === "wave" && (sgh.noTrailBehindWave || sgh.solidWaveTrail || sgh.customWaveTrail))) return;
+    if (st.count < 2 || sgh.noTrail || (player.mode === "wave" && (sgh.noTrailBehindWave || sgh.solidWaveTrail))) return;
     let px0 = 0, py0 = 0, px1 = 0, py1 = 0, pa = 0, pv = 0;
     const t = fxTex.streak;
     st.forEachPair((q, i) => {
@@ -1575,17 +1575,21 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!w.active || gigaHack().noWaveTrail) return;
     w.clearBehind(player.x - resolveView(renderer.canvas.width, renderer.canvas.height).viewW);
     const gh = gigaHack();
-    const hex = /^#[0-9a-f]{6}$/i.test(gh.waveTrailColor) ? parseInt(gh.waveTrailColor.slice(1), 16) : 0xffffff;
-    const c = gh.customWaveTrail ? [hex >> 16, (hex >> 8) & 255, hex & 255] : w.color;
-    const k = gh.customWaveTrail ? gh.waveTrailSize : 1;
-    // a custom trail keeps one width (10 units x Size) instead of beating
-    // with the music, which left it a hair's width in the quiet parts
-    const [outer, inner] = gh.customWaveTrail ? [5, 0] : waveTrailHalfWidths(scene.audioPulse ?? 0.5);
+    // Custom Wave Trail changes the two colours and nothing else: the wide
+    // pass takes the primary, the narrow core the secondary (white in the game)
+    const rgb = (h: string, d: readonly number[]) => {
+      if (!gh.customWaveTrail || !/^#[0-9a-f]{6}$/i.test(h)) return d;
+      const v = parseInt(h.slice(1), 16);
+      return [v >> 16, (v >> 8) & 255, v & 255];
+    };
+    const c = rgb(gh.waveTrailColor, w.color), c2 = rgb(gh.waveTrailColor2, [255, 255, 255]);
+    const k = gh.waveTrailSize;
+    const [outer, inner] = waveTrailHalfWidths(scene.audioPulse ?? 0.5);
     const passes: [number, number, number, number, number][] = [
       [outer * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
-      [inner * k, 0.65, 1, 1, 1],
+      [inner * k, 0.65, c2[0] / 255, c2[1] / 255, c2[2] / 255],
     ];
-    if (gh.solidWaveTrail || gh.customWaveTrail) passes.length = 1;
+    if (gh.solidWaveTrail) passes.length = 1;
     // `updateStroke` (win 0x2b8ef0) draws one quad per segment. Its offset is
     // the segment's own perpendicular (0x2b928f-0x2b92ff); each end is then
     // pushed out along the segment by width x tan(slope) on one side only

@@ -19,14 +19,22 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14i",
+    date: "14 Dec 2026",
+    title: "Custom Wave Trail only changes colours",
+    items: [
+      "Custom Wave Trail now leaves the trail exactly as the game draws it and only recolours it: pick a Primary and a Secondary colour inside the option.",
+      "Solid Wave Trail is the one that makes the trail a single flat colour.",
+    ],
+  },
+  {
     id: "2026-12-14h",
     date: "14 Dec 2026",
     title: "Cleaner wave trail and hitbox trail",
     items: [
-      "A custom-coloured or solid wave trail is one flat colour: no white core and no second fading trail laid over it.",
-      "Giga-Hack keeps every setting inside its option: the wave trail's colour and size are inside Custom Wave Trail, and the speed is inside Speedhack (click the corner of an option to open it).",
+      "A solid wave trail is one flat colour: no core and no second fading trail laid over it.",
+      "Giga-Hack keeps every setting inside its option: the wave trail's colours are inside Custom Wave Trail, and the speed is inside Speedhack (click the corner of an option to open it).",
       "Show Hitboxes Trail is a see-through band along the path your hitbox took, red for the outer box and blue for the inner one, instead of a wall of outlines.",
-      "A custom wave trail keeps one steady width (set it with Size) instead of thinning out in the quiet parts of the song.",
     ],
   },
   {
