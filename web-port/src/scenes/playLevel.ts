@@ -1143,8 +1143,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
   const hitboxTrail: { x: number; y: number; half: number; inner: number; rot: number }[] = [];
-  /** how many entries have left the front of `hitboxTrail`, so every 8th step keeps its place as the trail slides */
-  let hitboxTrailShifted = 0;
   /** Show Layout: the objects that collide or act */
   const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
   const coinItems = world.interactives.filter((it) => it.kind === "coin");
@@ -1580,7 +1578,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const hex = /^#[0-9a-f]{6}$/i.test(gh.waveTrailColor) ? parseInt(gh.waveTrailColor.slice(1), 16) : 0xffffff;
     const c = gh.customWaveTrail ? [hex >> 16, (hex >> 8) & 255, hex & 255] : w.color;
     const k = gh.customWaveTrail ? gh.waveTrailSize : 1;
-    const [outer, inner] = waveTrailHalfWidths(scene.audioPulse ?? 0.5);
+    // a custom trail keeps one width (10 units x Size) instead of beating
+    // with the music, which left it a hair's width in the quiet parts
+    const [outer, inner] = gh.customWaveTrail ? [5, 0] : waveTrailHalfWidths(scene.audioPulse ?? 0.5);
     const passes: [number, number, number, number, number][] = [
       [outer * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
       [inner * k, 0.65, 1, 1, 1],
@@ -1889,7 +1889,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (gh.hitboxTrail) {
           const k = player.mini ? MINI_SCALE : 1;
           hitboxTrail.push({ x: player.x, y: player.y, half: hitboxHalf(player), inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
-          while (hitboxTrail.length > gh.hitboxTrailLen) { hitboxTrail.shift(); hitboxTrailShifted++; }
+          while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
         } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }
@@ -2999,14 +2999,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const ph = hitboxHalf(player);
       // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
       if (gigaHack().hitboxTrail) {
-        // every step's outline, the outer box red and the inner box blue, as the
-        // reference capture (docs: user screenshot of a Mega Hack trail) shows
-        // (one box every 8 steps, 30 a second: every step's box drew a solid
-        // band that hid the level under it)
-        for (let i = (8 - hitboxTrailShifted % 8) % 8; i < hitboxTrail.length; i += 8) {
-          const h = hitboxTrail[i];
-          box(h.x, h.y, h.half, h.half, 1, 0, 0, h.rot);
-          box(h.x, h.y, h.inner, h.inner, 0, 0, 1, h.rot);
+        // The path the two boxes swept, as two see-through bands: every step's
+        // box filled very faintly, red for the outer box and blue for the inner
+        // one. (Every step's outline drew a solid wall of lines that hid the
+        // level; one outline every few steps left a string of loose boxes.)
+        for (let pass = 0; pass < 2; pass++) for (let i = 0; i < hitboxTrail.length; i++) {
+          const h = hitboxTrail[i], side = (pass === 0 ? h.half : h.inner) * 2;
+          renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, side, side, h.rot,
+            pass === 0 ? 1 : 0, 0, pass === 0 ? 0 : 1, pass === 0 ? 0.03 : 0.06);
         }
       }
       const rot = hitboxSpin(player);
