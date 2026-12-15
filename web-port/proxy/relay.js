@@ -122,6 +122,8 @@ export async function handle(request, opts = {}) {
       if (!link) link = `https://geometrydashfiles.b-cdn.net/music/${id}.ogg`;
       let target;
       try { target = new URL(link); } catch { return text("song not found", 404, headers); }
+      // older songs are listed with a plain-http link to the same host, which answers on https too
+      if (target.protocol === "http:" && SONG_HOSTS.has(target.hostname)) target.protocol = "https:";
       if (target.protocol !== "https:" || !SONG_HOSTS.has(target.hostname)) return text("song host not allowed", 502, headers);
       const range = request.headers.get("Range");
       const audio = await fetch(target, { headers: range ? { Range: range } : {} });
