@@ -2,6 +2,7 @@
 // runs to be checked, reading the leaderboard. The browser keeps only the
 // session token and the name; the password is sent once and never stored.
 
+import { track } from "../analytics.ts";
 import { RELAY } from "./online.ts";
 
 const KEY = "gd-web-account";
@@ -56,10 +57,12 @@ export async function register(name: string, email: string, password: string): P
   const s = await api<Session>("POST", "/account/register", { name, email, password });
   // the server opened a session with the new account; it is closed again unused
   await fetch(`${RELAY}/account/logout`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
+  track("sign_up");
 }
 export async function login(name: string, password: string): Promise<Session> {
   const s = await api<Session>("POST", "/account/login", { name, password });
   keep(s);
+  track("login");
   return s;
 }
 export async function logout(): Promise<void> {

@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15h",
+    date: "15 Dec 2026",
+    title: "Faster heavy levels",
+    items: [
+      "Levels with thousands of objects following a target run about twice as fast in those sections.",
+    ],
+  },
+  {
     id: "2026-12-15g",
     date: "15 Dec 2026",
     title: "Song names",

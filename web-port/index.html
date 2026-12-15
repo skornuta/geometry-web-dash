@@ -9,6 +9,7 @@
       if (/(^|\.)geometryweb\.me$/.test(location.hostname)) {
         window.dataLayer = window.dataLayer || [];
         function gtag(){dataLayer.push(arguments);}
+        window.gtag = gtag;
         gtag('js', new Date());
         gtag('config', 'G-LJNVG7Y5CH');
         var t = document.createElement('script');

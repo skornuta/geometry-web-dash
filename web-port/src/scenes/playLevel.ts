@@ -1,5 +1,6 @@
 // M3 + M4: playable level — all 8 gamemodes, portals/orbs/pads, collision,
 // death/retry and a progress bar.
+import { levelLabel, track } from "../analytics.ts";
 import { uiPlacement } from "../gd/uiObjects.ts";
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
@@ -583,6 +584,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let newBest: { t: number; percent: number; orbs: number } | null = null;
   /** practice mode is toggled from the pause menu, or started with `?practice=1` */
   let practice = params.get("practice") === "1";
+  track("level_start", { level: levelLabel(levelNum, custom), practice });
   /** green-diamond checkpoints; only live while `practice` is on */
   const checkpoints = new CheckpointStack();
   // `Auto-Checkpoints` is game variable "0027", which the original reads from
@@ -2077,6 +2079,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           // fades it out only for a level whose settings ask (kA16, unset in
           // all 22), so the song plays on under the results.
           bankProgress();
+          track("level_complete", { level: levelLabel(levelNum, custom), practice });
           // a normal-mode completion pays the rest of the level's orbs
           if (!practice && (scoredBase || onlineScored()) && !safeMode()) awardOrbs(orbKey, orbBase, 100);
           sendRun(100);

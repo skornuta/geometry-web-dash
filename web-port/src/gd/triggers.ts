@@ -1707,10 +1707,35 @@ const TWEEN_PHASE: Partial<Record<Tween["kind"], number>> = { dynRotate: 0, scal
 
 /** where a placed point is now: scaled and turned about its groups' centres, then moved */
 function pointNow(p: GroupPoint, rt: TriggerRuntime): { x: number; y: number } {
-  let x = p.x, y = p.y;
+  // the usual case, groups that are only moved: the same sums as below, without the detour
+  let plain = true, mx = 0, my = 0;
   for (const g of p.groups) {
     const s = groupState(rt, g);
-    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) ({ x, y } = scalePoint(x, y, s.scx, s.scy, s.sx, s.sy, s.sAng));
+    if (s.rot || ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn)) { plain = false; break; }
+    mx += s.dx; my += s.dy;
+  }
+  if (plain) return { x: p.x + mx, y: p.y + my };
+  let x = p.x, y = p.y, scaled = false;
+  for (const g of p.groups) {
+    const s = groupState(rt, g);
+    if ((s.sx !== 1 || s.sy !== 1) && !s.scaleOwn) { scaled = true; ({ x, y } = scalePoint(x, y, s.scx, s.scy, s.sx, s.sy, s.sAng)); }
+  }
+  if (!scaled) {
+    // one turning group at most: `orbitGroups`' plain case, worked here in place
+    let dx = 0, dy = 0, rot = 0, cx = 0, cy = 0, turning = 0;
+    for (const g of p.groups) {
+      const s = groupState(rt, g);
+      dx += s.dx; dy += s.dy;
+      if (s.rot) { rot += s.rot; cx = s.cx; cy = s.cy; turning++; }
+    }
+    if (turning < 2) {
+      if (rot) {
+        const ca = Math.cos(rot), sa = Math.sin(rot), px = x - cx, py = y - cy;
+        x = cx + px * ca - py * sa;
+        y = cy + px * sa + py * ca;
+      }
+      return { x: x + dx, y: y + dy };
+    }
   }
   const o = orbitGroups(rt, p.groups, x, y);
   return { x: o.x + o.dx, y: o.y + o.dy };
@@ -4682,6 +4707,12 @@ function wrapAngle(a: number, half: number): number {
  * APPROXIMATION: player 2 is read as player 1, the corner target (key 201) and
  * the start-speed / max-range reference groups (560, 366) are not followed.
  */
+/** each Advanced Follow trigger's numeric values, parsed once (keyed by its property map) */
+const advNums = new WeakMap<Map<number, string>, Map<number, number>>();
+
+/** a value with its random spread: `base + spread·random(object, key)`, the spread left out when it is 0 */
+const V = (base: number, spread: number, g: number, kv: number) => base + (spread === 0 ? 0 : spread * areaRandom(g, kv));
+
 function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY: number) {
   const tick = rt.advTick;
   // `updateAdvancedFollow` (win 0x22f0e0) sorts the instances once one is
@@ -4691,8 +4722,24 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
   if (rt.advFollow.length > 1) rt.advFollow.sort((a, b) => propInt(b.t.props, 365, 0) - propInt(a.t.props, 365, 0));
   for (const inst of rt.advFollow) {
     const p = inst.t.props;
-    const f = (k: number) => propFloat(p, k, 0);
+    // a trigger's values are text in its property map: each is parsed once and kept
+    let nums = advNums.get(p);
+    if (!nums) advNums.set(p, (nums = new Map()));
+    const f = (k: number) => {
+      let n = nums!.get(k);
+      if (n === undefined) nums!.set(k, (n = propFloat(p, k, 0)));
+      return n;
+    };
+    // every value this trigger uses, read once for the whole step
+    const c292 = f(292), c293 = f(293), c298 = f(298), c299 = f(299), c300 = f(300), c301 = f(301), c308 = f(308), c309 = f(309);
+    const c316 = f(316), c317 = f(317), c318 = f(318), c319 = f(319), c320 = f(320), c321 = f(321), c322 = f(322), c323 = f(323);
+    const c324 = f(324), c325 = f(325), c326 = f(326), c327 = f(327), c328 = f(328), c329 = f(329), c330 = f(330), c331 = f(331);
+    const c332 = f(332), c333 = f(333), c334 = f(334), c335 = f(335), c340 = f(340), c357 = f(357), c358 = f(358), c359 = f(359);
+    const c360 = f(360), c361 = f(361), c362 = f(362), c363 = f(363), c364 = f(364), c558 = f(558), c559 = f(559), c561 = f(561);
+    const c562 = f(562), c563 = f(563), c564 = f(564);
     const xOnly = propBool(p, 306), yOnly = propBool(p, 307);
+    const needEnabled = propBool(p, 336), exclusive = propBool(p, 571), lowSteer = propBool(p, 337), highSteer = propBool(p, 338);
+    const toTarget = propBool(p, 305), turns = propBool(p, 339);
     // `sub_2192a0`: where the target is now, or was `delay` seconds ago
     let tx: number, ty: number;
     if (inst.target === -1 || inst.target === -2) { tx = playerX; ty = playerY; }
@@ -4703,43 +4750,42 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
     const mode = propInt(p, 367, 0), startMode = propInt(p, 572, 0);
     for (let n = 0; n < inst.t.adv!.length; n++) {
       const m = inst.t.adv![n];
-      const v = (k: number, kv: number) => { const s = f(kv); return f(k) + (s === 0 ? 0 : s * areaRandom(m.g, kv)); };
       let ph = rt.advPhys.get(m.g);
       if (!ph) rt.advPhys.set(m.g, (ph = { vx: 0, vy: 0, dx: 0, dy: 0, ang: 0, steer: 0, last: 0, excl: 0, rot: 0 }));
       if (ph.excl >= tick) continue;
-      const back = Math.round(Math.max(0, v(292, 293)) * 240);
+      const back = Math.round(Math.max(0, V(c292, c293, m.g, 293)) * 240);
       const tg = inst.hist[Math.max(0, inst.hist.length - 1 - back)];
       const gs = groupState(rt, m.g);
-      if (propBool(p, 336) && m.pt.groups.some((g) => !groupState(rt, g).enabled)) continue;
+      if (needEnabled && m.pt.groups.some((g) => !groupState(rt, g).enabled)) continue;
       if (tg.x === 0 && tg.y === 0) continue;
       const pos = pointNow(m.pt, rt);
       let ddx = tg.x - pos.x, ddy = tg.y - pos.y;
       const dist = Math.hypot(ddx, ddy);
-      const maxSpeed = v(298, 299), accel0 = v(334, 335) * 0.01, maxRange = v(308, 309);
+      const maxSpeed = V(c298, c299, m.g, 299), accel0 = V(c334, c335, m.g, 335) * 0.01, maxRange = V(c308, c309, m.g, 309);
       if (xOnly) ddy = 0; else if (yOnly) ddx = 0;
       if (maxRange !== 0 && maxRange < dist) continue;
       if (!inst.init) {
-        const speed = rand01(rt) * f(301) + f(300);
+        const speed = rand01(rt) * c301 + c300;
         if (speed !== 0) {
-          const k = advStartVelocity(rt, inst.t, m, speed, rand01(rt) * f(564) + f(563)), sx = k.x, sy = k.y;
+          const k = advStartVelocity(rt, inst.t, m, speed, rand01(rt) * c564 + c563), sx = k.x, sy = k.y;
           if (ph.last !== 0 && startMode === 2) { if (!xOnly) ph.vy += sy; if (!yOnly) ph.vx += sx; }
           else if (ph.last === 0 || startMode === 1) { if (!xOnly) ph.vy = sy; if (!yOnly) ph.vx = sx; }
         }
       }
       inst.init = true;
       ph.last = tick;
-      if (propBool(p, 571)) ph.excl = tick;
+      if (exclusive) ph.excl = tick;
       const len = Math.hypot(ddx, ddy), nx = len ? ddx / len : 1, ny = len ? ddy / len : 0;
       if (mode === 2) {
         if (ph.dx === 0 && ph.dy === 0) { ph.dx = nx; ph.dy = ny; }
-        let steer = v(316, 317) * 0.01;
-        const steerLow = v(318, 319) * 0.01, steerHigh = v(320, 321) * 0.01;
-        const rangeLow = v(322, 323), rangeHigh = v(324, 325);
-        const brk = v(326, 327) * 0.01, brkAngle = v(328, 329) * Math.PI / 180;
-        const brkSteer = v(330, 331) * 0.01, brkLimit = f(332) + (f(333) === 0 ? 0 : f(333) * areaRandom(m.g, 331));
+        let steer = V(c316, c317, m.g, 317) * 0.01;
+        const steerLow = V(c318, c319, m.g, 319) * 0.01, steerHigh = V(c320, c321, m.g, 321) * 0.01;
+        const rangeLow = V(c322, c323, m.g, 323), rangeHigh = V(c324, c325, m.g, 325);
+        const brk = V(c326, c327, m.g, 327) * 0.01, brkAngle = V(c328, c329, m.g, 329) * Math.PI / 180;
+        const brkSteer = V(c330, c331, m.g, 331) * 0.01, brkLimit = c332 + (c333 === 0 ? 0 : c333 * areaRandom(m.g, 331));
         const speed = Math.hypot(ph.vx, ph.vy);
-        if (propBool(p, 337) && rangeLow >= speed) steer = steerLow;
-        else if (propBool(p, 338) && speed >= rangeHigh && rangeHigh > 0) steer = steerHigh;
+        if (lowSteer && rangeLow >= speed) steer = steerLow;
+        else if (highSteer && speed >= rangeHigh && rangeHigh > 0) steer = steerHigh;
         const diff = wrapAngle(Math.atan2(ny, nx) - Math.atan2(ph.dy, ph.dx), Math.PI);
         if (brk > 0 && Math.abs(diff) > brkAngle && speed > brkLimit) steer = brkSteer;
         ph.steer += (steer - ph.steer) / 10;
@@ -4761,17 +4807,16 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
           if (!yOnly) ph.vx -= cx;
           accel = 0;
         }
-        const toTarget = propBool(p, 305);
         if (!xOnly) ph.vy += (toTarget ? ny : ph.dy) * accel * dt;
         if (!yOnly) ph.vx += (toTarget ? nx : ph.dx) * accel * dt;
       } else {
         if (mode === 1) {
-          const near = v(359, 360);
-          let accel = accel0, fr = v(558, 559) * 0.01;
+          const near = V(c359, c360, m.g, 360);
+          let accel = accel0, fr = V(c558, c559, m.g, 559) * 0.01;
           if (near > 0 && near > dist) {
             const k = 1 - dist / near;
-            accel = (v(357, 358) * 0.01 - accel) * k + accel;
-            fr = (v(561, 562) * 0.01 - fr) * k + fr;
+            accel = (V(c357, c358, m.g, 358) * 0.01 - accel) * k + accel;
+            fr = (V(c561, c562, m.g, 562) * 0.01 - fr) * k + fr;
           }
           if (fr !== 0) {
             const k = fr * dt;
@@ -4781,20 +4826,20 @@ function stepAdvFollow(rt: TriggerRuntime, dt: number, playerX: number, playerY:
           if (!xOnly) ph.vy += ny * accel * dt;
           if (!yOnly) ph.vx += nx * accel * dt;
         } else {
-          const ease = Math.max(1, v(361, 362));
+          const ease = Math.max(1, V(c361, c362, m.g, 362));
           if (!xOnly) ph.vy = ddy / ease;
           if (!yOnly) ph.vx = ddx / ease;
         }
         // the heading eases toward the velocity (keys 364 dead zone, 363 easing)
-        if (dist >= f(364)) ph.ang = Math.atan2(ph.vy, ph.vx);
+        if (dist >= c364) ph.ang = Math.atan2(ph.vy, ph.vx);
         const cur = Math.atan2(ph.dy, ph.dx);
-        const h = cur + wrapAngle(ph.ang - cur, Math.PI) / Math.max(1, f(363));
+        const h = cur + wrapAngle(ph.ang - cur, Math.PI) / Math.max(1, c363);
         ph.dx = Math.cos(h); ph.dy = Math.sin(h);
       }
       // key 339: the object turns a quarter of the way to its heading each step
       let rot = 0;
-      if (propBool(p, 339)) {
-        rot = wrapAngle(90 - Math.atan2(ph.dy, ph.dx) * 180 / Math.PI + f(340) - (m.rot + ph.rot), 180) * 0.25;
+      if (turns) {
+        rot = wrapAngle(90 - Math.atan2(ph.dy, ph.dx) * 180 / Math.PI + c340 - (m.rot + ph.rot), 180) * 0.25;
       }
       const sp = xOnly ? Math.abs(ph.vx) : yOnly ? Math.abs(ph.vy) : Math.hypot(ph.vx, ph.vy);
       if (sp > maxSpeed && maxSpeed > 0) {
