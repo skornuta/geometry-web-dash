@@ -326,6 +326,8 @@ interface MovingCluster {
   xs: Float64Array;
   /** the widest any of them reaches from that x */
   reach: number;
+  /** each one's own reach */
+  reaches: Float64Array;
 }
 
 interface Rgba {
@@ -370,6 +372,8 @@ type GroupSetState = {
   groups: number[]; stamp: number; hidden: boolean;
   dx: number; dy: number; alpha: number; rot: number; spin: number;
   gsx: number; gsy: number; scx: number; scy: number; scaleOwn: boolean; sAng: number; sMove: boolean;
+  /** one of its groups is turned, spinning or scaled */
+  whole: boolean;
 };
 
 export class LevelScene {
@@ -416,9 +420,10 @@ export class LevelScene {
     if (s.stamp === this.gsetStamp) return s;
     s.stamp = this.gsetStamp;
     let dx = 0, dy = 0, alpha = 1, rot = 0, spin = 0;
-    let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false, hidden = false;
+    let gsx = 1, gsy = 1, scx = 0, scy = 0, scaleOwn = true, sAng = 0, sMove = false, hidden = false, whole = false;
     for (const g of s.groups) {
       const gs = groupState(rt, g);
+      if (gs.rot || gs.spin || gs.sx !== 1 || gs.sy !== 1) whole = true;
       dx += gs.dx; dy += gs.dy; alpha *= gs.alpha;
       rot += gs.rot;
       spin += gs.spin;
@@ -432,6 +437,7 @@ export class LevelScene {
     s.dx = dx; s.dy = dy; s.alpha = alpha; s.rot = rot; s.spin = spin;
     s.gsx = gsx; s.gsy = gsy; s.scx = scx; s.scy = scy; s.scaleOwn = scaleOwn; s.sAng = sAng; s.sMove = sMove;
     s.hidden = hidden || alpha <= 0.001;
+    s.whole = whole;
     return s;
   }
   private stampNo = 0;
@@ -1792,7 +1798,7 @@ export class LevelScene {
       if (id === undefined) {
         setOf.set(key, id = this.gsets.length);
         this.gsets.push({ groups: gs, stamp: 0, hidden: false, dx: 0, dy: 0, alpha: 1, rot: 0, spin: 0,
-          gsx: 1, gsy: 1, scx: 0, scy: 0, scaleOwn: true, sAng: 0, sMove: false });
+          gsx: 1, gsy: 1, scx: 0, scy: 0, scaleOwn: true, sAng: 0, sMove: false, whole: false });
       }
       this.gsetOf[ii] = id;
     }
@@ -1832,9 +1838,12 @@ export class LevelScene {
         const cx = (ii: number) => { const it = this.items[ii]; return it.spin ? it.spinCX : it.x; };
         list.sort((a, b) => cx(a) - cx(b));
         let reach = 0;
-        const xs = new Float64Array(list.length);
-        for (let k = 0; k < list.length; k++) { xs[k] = cx(list[k]); reach = Math.max(reach, reachOf(this.items[list[k]])); }
-        clusters.push({ groups, gset: this.gsetOf[list[0]], items: Int32Array.from(list), xs, reach });
+        const xs = new Float64Array(list.length), reaches = new Float64Array(list.length);
+        for (let k = 0; k < list.length; k++) {
+          xs[k] = cx(list[k]); reaches[k] = reachOf(this.items[list[k]]);
+          reach = Math.max(reach, reaches[k]);
+        }
+        clusters.push({ groups, reaches, gset: this.gsetOf[list[0]], items: Int32Array.from(list), xs, reach });
       }
       out.push({ buckets, dynamic, clusters });
     }
@@ -1882,24 +1891,35 @@ export class LevelScene {
     };
     const rt = this.rt;
     for (const c of ix.clusters) {
-      if (rt && this.groupSet(rt, c.gset).hidden) continue;
-      let dx = 0, whole = false;
-      if (rt) for (const g of c.groups) {
-        const gs = groupState(rt, g);
-        dx += gs.dx;
-        // turned or scaled: where its sprites are is no longer a plain shift
-        if (gs.rot || gs.spin || gs.sx !== 1 || gs.sy !== 1) whole = true;
-      }
+      // (the list's summed state: groups no trigger moves add nothing to it)
+      const gset = rt ? this.groupSet(rt, c.gset) : null;
+      if (gset && gset.hidden) continue;
+      // turned or scaled: where its sprites are is no longer a plain shift
+      const dx = gset ? gset.dx : 0, whole = gset ? gset.whole : false;
       let a = 0, b = c.items.length;
       if (!whole) {
         const from = lo - dx - c.reach, to = hi - dx + c.reach;
+        // (most clusters lie wholly to one side of the view)
+        if (b === 0 || c.xs[b - 1] < from || c.xs[0] > to) continue;
         let l = 0, h = c.xs.length;
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] < from) l = m + 1; else h = m; }
         a = l; h = c.xs.length;
         while (l < h) { const m = (l + h) >> 1; if (c.xs[m] <= to) l = m + 1; else h = m; }
         b = l;
       }
-      for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; push(ii); }
+      if (whole) for (let k = a; k < b; k++) { const ii = c.items[k]; seen[ii] = stamp; push(ii); }
+      else {
+        // The search used the cluster's widest reach; each sprite's own is
+        // the same test the fixed sprites' buckets make. One wide sprite in a
+        // cluster no longer drags in every small one within its reach (Grief
+        // x 20000: 5,000 of 10,000 candidates a frame were off screen in x).
+        const xs = c.xs, rs = c.reaches;
+        for (let k = a; k < b; k++) {
+          const x = xs[k] + dx, rr = rs[k];
+          if (x + rr < lo || x - rr > hi) continue;
+          const ii = c.items[k]; seen[ii] = stamp; push(ii);
+        }
+      }
     }
     const b0 = Math.floor(lo / X_BUCKET), b1 = Math.floor(hi / X_BUCKET);
     for (let b = b0; b <= b1; b++) {
@@ -2005,7 +2025,22 @@ export class LevelScene {
       if (yRoom >= 0 && it.groups.length === 0 && !pickups && !it.beast && !it.spin
         && (it.y - it.cull - yRoom > top || it.y + it.cull + yRoom < bottom)) continue;
       // a sprite under a toggled-off or faded-out group never draws
-      if (rt && gsetOf[ii] && this.groupSet(rt, gsetOf[ii]).hidden) continue;
+      const gset = rt && gsetOf[ii] ? this.groupSet(rt, gsetOf[ii]) : null;
+      if (gset && gset.hidden) continue;
+      // The pass loop's own early test for a sprite that is only moved (see
+      // there), made here so one off screen costs nothing more. The x index
+      // hands over everything within its margin and bucket: about half of a
+      // dense level's candidates are off screen in x.
+      if (!ui && !pickups && !it.beast && !it.animFrames && !it.outlineFrames && !it.spin
+        && (!gset || (!gset.rot && gset.gsx === 1 && gset.gsy === 1))
+        && (this.audioPulse === null || !this.audioObjs.has(it.obj))) {
+        const qx = gset ? it.x + gset.dx : it.x;
+        if (qx + it.cull < left || qx - it.cull > right) continue;
+        if (yRoom >= 0 && gset) {
+          const qy = it.y + gset.dy;
+          if (qy - it.cull - yRoom > top || qy + it.cull + yRoom < bottom) continue;
+        }
+      }
       // (a glow is additive: first pass only — `pass === 0` here drew every
       // glow in both passes, twice as bright)
       const own = it.passOwner ?? it;
