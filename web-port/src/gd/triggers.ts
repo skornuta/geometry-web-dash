@@ -989,7 +989,7 @@ export interface TriggerRuntime {
   options: LevelOptions;
   /** set by the sim each step: a second player exists (`[layer + 0x422]`) */
   dualActive?: boolean;
-  /** BG Effect Off (1818) is in force: the flying modes' glitter is stopped until BG Effect On (1819) */
+  /** BG Effect Off (1819) is in force: the flying modes' glitter is stopped until BG Effect On (1818) */
   bgEffectOff: boolean;
   /**
    * Options trigger (2899, `GameOptionsTrigger`) keys 165/199: player 1's and
@@ -3542,8 +3542,9 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       });
       return;
     }
-    case 1818: rt.bgEffectOff = true; return;
-    case 1819: rt.bgEffectOff = false; return;
+    // (the game's id -> editor frame table: 1818 `edit_eBGEOn`, 1819 `edit_eBGEOff`)
+    case 1818: rt.bgEffectOff = false; return;
+    case 1819: rt.bgEffectOff = true; return;
     case 1612: rt.playerHidden = true; return;  // hide player
     case 1613: rt.playerHidden = false; return; // show player
     case 901: { // move

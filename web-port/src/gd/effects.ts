@@ -682,6 +682,44 @@ export function objectEmitter(lib: EffectLibrary, type: number, id?: number): CC
   return e;
 }
 
+/** where and how strongly an object is drawn this frame; `kx`/`ky` are what triggers and effects scaled it by */
+export interface ObjectFxPose { x: number; y: number; a: number; kx: number; ky: number }
+
+/** `updateParticleOpacity` (win 0x198ab0) compares the object's opacity byte with 0x32 */
+export const PARTICLE_STOP_OPACITY = 50;
+
+/**
+ * Put an object's emitter where the object is and say whether it draws.
+ *
+ * - `claimParticle` (win 0x198db0) gives the system the object's position,
+ *   `getScaleX()` / `getScaleY()` and rotation, so a small or trigger-scaled
+ *   portal has a small cloud and a moved one carries it along.
+ * - `updateParticleOpacity`: at an opacity of 50 or less an active system is
+ *   stopped (its live particles finish); above it, a stopped system of a
+ *   visible object is reset.
+ * - `GameObject::setVisible(false)` (win 0x198c90) hides the system and stops
+ *   it, so an object in a group that is toggled off, or not drawn at all
+ *   (`pose` null), shows no particles.
+ *
+ * `sx`, `sy`: the object's own saved scale. APPROXIMATION: taken unsigned —
+ * whether a flipped object's node scale mirrors its particles was not read.
+ */
+export function placeObjectEmitter(e: CCEmitter, pose: ObjectFxPose | null, sx = 1, sy = 1): boolean {
+  if (!pose) {
+    if (e.active) e.stop();
+    return false;
+  }
+  e.x = pose.x;
+  e.y = pose.y;
+  e.scale = Math.abs(sx) * pose.kx;
+  const ky = Math.abs(sy) * pose.ky;
+  e.scaleY = ky === e.scale ? undefined : ky;
+  if (Math.trunc(pose.a * 255) <= PARTICLE_STOP_OPACITY) {
+    if (e.active) e.stop();
+  } else if (!e.active) e.reset();
+  return true;
+}
+
 /* ---------------- orb activation (PlayerObject::ringJump +2160..2360) ---------------- */
 
 /**

@@ -125,3 +125,16 @@ test("the copy is the player's icon sprite: the little cube in a ship or UFO", (
   assert.equal(ghostIcon("robot"), null);
   assert.equal(ghostIcon("spider"), null);
 });
+
+// The game's own id -> editor frame table: 1818 is `edit_eBGEOn`, 1819 is
+// `edit_eBGEOff` (data/toolbox-frames.json).
+test("1819 turns the flying modes' background effect off and 1818 turns it back on", () => {
+  const level = fakeLevel([{ id: 1819, x: 100 }, { id: 1818, x: 400 }]);
+  const list = buildTriggers(level);
+  const rt = createRuntime(level);
+  assert.equal(rt.bgEffectOff, false);
+  updateTriggers(rt, list, 150, 1 / 240);
+  assert.equal(rt.bgEffectOff, true);
+  updateTriggers(rt, list, 450, 1 / 240);
+  assert.equal(rt.bgEffectOff, false);
+});

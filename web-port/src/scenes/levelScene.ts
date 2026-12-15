@@ -394,6 +394,15 @@ export class LevelScene {
    */
   /** Tooling only: off, turned and scaled clusters go to the draw loop whole, as they did before they were tested here */
   cullTurned = true;
+  /**
+   * Objects whose drawn pose the caller wants each frame: their particles sit
+   * on the object, at its scale, and stop with its opacity (`claimParticle`
+   * win 0x198db0, `updateParticleOpacity` win 0x198ab0). `fxFrame` is the
+   * caller's frame count; a pose with an older stamp was not drawn.
+   */
+  fxWatch: Set<number> | null = null;
+  readonly fxPose = new Map<number, { x: number; y: number; a: number; kx: number; ky: number; stamp: number; main: boolean }>();
+  fxFrame = 0;
   captureDraws?: {
     obj: number; id: number; main: boolean; detail: boolean; glow: string;
     x: number; y: number; w: number; h: number;
@@ -2514,6 +2523,17 @@ export class LevelScene {
         col = { ...col, r: p.r / 255, g: p.g / 255, b: p.b / 255 };
       }
       if (edgeA <= 0 || ew === 0) continue;
+      if (this.fxWatch !== null && o && !it.glow && this.fxWatch.has(it.obj)) {
+        let p = this.fxPose.get(it.obj);
+        if (!p) this.fxPose.set(it.obj, p = { x: 0, y: 0, a: 0, kx: 1, ky: 1, stamp: -1, main: false });
+        // the object's own sprite speaks for it; any other only until that one is drawn
+        if (p.stamp !== this.fxFrame || (it.main === true && !p.main)) {
+          p.x = x - (it.x - o.x); p.y = ey - (it.y - o.y);
+          p.a = col.a * alpha * invisibleA * edgeA;
+          p.kx = it.w ? Math.abs(ew / it.w) : 1; p.ky = it.h ? Math.abs(eh / it.h) : 1;
+          p.stamp = this.fxFrame; p.main = it.main === true;
+        }
+      }
       this.captureDraws?.push({
         obj: it.obj, id: o?.id ?? -1, main: it.main === true, detail: it.detail, glow: it.glow ?? "",
         x, y: ey, w: ew, h: eh, rot: irot, flipX: it.flipX, flipY: it.flipY, skew: it.mat !== undefined,

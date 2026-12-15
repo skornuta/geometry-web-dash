@@ -200,6 +200,8 @@ export class CCEmitter {
   rotation = 0;
   /** node scale */
   scale = 1;
+  /** node scale along y, when it differs from `scale` (an object scaled per axis) */
+  scaleY: number | undefined = undefined;
   positionType: PositionType = "free";
   active = true;
   elapsed = 0;
@@ -495,15 +497,18 @@ export class CCEmitter {
   forEach(fn: (p: DrawnCCParticle) => void) {
     const o = this.out;
     const nr = -this.rotation * DEG;
-    const cs = Math.cos(nr) * this.scale, sn = Math.sin(nr) * this.scale;
+    const kx = this.scale, ky = this.scaleY ?? kx;
+    const c0 = Math.cos(nr), s0 = Math.sin(nr);
+    // APPROXIMATION: a particle under unequal axes is drawn square, at their mean
+    const ks = (Math.abs(kx) + Math.abs(ky)) / 2;
     const grouped = this.positionType === "grouped";
     for (let i = 0; i < this.count; i++) {
       const lx = this.px[i], ly = this.py[i];
       const ox = grouped ? this.x : this.sx[i];
       const oy = grouped ? this.y : this.sy[i];
-      o.x = ox + lx * cs - ly * sn;
-      o.y = oy + lx * sn + ly * cs;
-      o.size = this.size[i] * this.scale;
+      o.x = ox + lx * kx * c0 - ly * ky * s0;
+      o.y = oy + lx * kx * s0 + ly * ky * c0;
+      o.size = this.size[i] * ks;
       o.rot = nr - this.rot[i] * DEG;
       const k = i * 4;
       o.r = this.col[k]; o.g = this.col[k + 1]; o.b = this.col[k + 2];

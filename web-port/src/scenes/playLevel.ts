@@ -29,7 +29,7 @@ import type { MotionStreak } from "../engine/streak.ts";
 import {
   PlayerEffects, EffectPool, loadEffectLibrary, particleColors, deathExplosion, deathVehicleScale,
   DEATH_WAVES, DEATH_FRAME_DELAY, DEATH_FRAME_DELAY_VAR, DEATH_SCALE, DEATH_SCALE_VAR,
-  DEATH_ROTATION_VAR, DEATH_LAST_FRAME, GLITTER_MODES, glitterEmitter, objectEmitter, oneShot, orbWaveColor, orbWaveFrom,
+  DEATH_ROTATION_VAR, DEATH_LAST_FRAME, GLITTER_MODES, glitterEmitter, objectEmitter, oneShot, placeObjectEmitter, orbWaveColor, orbWaveFrom,
   ORB_WAVE_TO, ORB_WAVE_DURATION, speedEffectFor, Shake, DEATH_SHAKE, type WaveTrail, waveTrailHalfWidths,
   CameraShake,
 } from "../gd/effects.ts";
@@ -608,6 +608,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const oneShots = new EffectPool();
   /** the portals', orbs' and pads' own emitters, by interactive index, while in view */
   const objFx = new Map<number, CCEmitter>();
+  /** the emitters whose object is on show this frame (`placeObjectEmitter`) */
+  const objFxShown = new Set<number>();
   /** circle waves outside the ending: the death's two, each orb's activation */
   const waves: { spec: CircleWaveSpec; x: number; y: number; t: number;
     color: readonly [number, number, number]; alpha: number; kind?: "coin" | "orb" }[] = [];
@@ -654,6 +656,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     pfx2?.reset();
     oneShots.clear();
     objFx.clear();
+    objFxShown.clear();
     glitter?.clear();
     scene.resetParticles();
     waves.length = 0;
@@ -2551,6 +2554,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         })() : undefined,
       });
     }
+    scene.fxFrame++;
     scene.drawBackground(vX, vY, zvW, zvH);
     layerClose(1);
     layerOpen(2);
@@ -2839,9 +2843,19 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (it.kind !== "portal" && it.kind !== "orb" && it.kind !== "pad" && it.kind !== "speed") continue;
         // No Particles (key 507, `m_hasNoParticles` +0x41d): `createAndAddParticle` (win 0x198b9a) makes none
         if (propBool(it.props, 507)) continue;
-        const inView = it.x >= lo && it.x <= hi;
+        // (one a trigger can move is watched wherever it was placed, and has
+        // its emitter while the scene draws it)
+        const pose0 = scene.fxPose.get(it.obj);
+        const inView = it.groups !== undefined
+          ? pose0 !== undefined && pose0.stamp >= scene.fxFrame - 1
+          : it.x >= lo && it.x <= hi;
         const have = objFx.get(it.index);
-        if (!inView) { if (have) objFx.delete(it.index); continue; }
+        if (it.groups !== undefined || inView) (scene.fxWatch ??= new Set()).add(it.obj);
+        if (!inView) {
+          if (have) { objFx.delete(it.index); objFxShown.delete(it.index); }
+          if (it.groups === undefined) scene.fxWatch?.delete(it.obj);
+          continue;
+        }
         let e = have;
         if (!e) {
           const type = OBJECT_DEFS.get(it.id)?.type;
@@ -2850,8 +2864,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           e = made;
           objFx.set(it.index, e);
         }
-        e.x = it.x;
-        e.y = it.y;
+        // the object as the scene last drew it (this frame's lower layers, or
+        // the frame before for a layer above the player)
+        const pose = scene.fxPose.get(it.obj);
+        const sc = propFloat(it.props, P.SCALE, 1);
+        const shown = placeObjectEmitter(e, pose && pose.stamp >= scene.fxFrame - 1 ? pose : null,
+          it.props.has(128) ? propFloat(it.props, 128, 1) || sc : sc,
+          it.props.has(129) ? propFloat(it.props, 129, 1) || sc : sc);
+        if (shown) objFxShown.add(it.index); else objFxShown.delete(it.index);
         e.rotation = propFloat(it.props, P.ROTATION);
         if (!paused) e.update(frame);
       }
@@ -2868,7 +2888,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (!paused) glitter.update(frame);
       drawEmitter(glitter);
     }
-    for (const e of objFx.values()) drawEmitter(e);
+    for (const [i, e] of objFx) if (objFxShown.has(i)) drawEmitter(e);
     for (const fx of [pfx1, pfx2]) {
       if (!fx) continue;
       drawWaveTrail(fx.wave);

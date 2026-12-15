@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15l",
+    date: "15 Dec 2026",
+    title: "Particles follow their portals",
+    items: [
+      "Portals, orbs and pads a level has hidden or faded out no longer leave square particles floating in the air (GRIEF had many).",
+      "Their particles now move with the object when a trigger moves it, and shrink or grow with its size.",
+      "The BG Effect On and Off triggers were the wrong way round: levels that turn the flying sparkles off now have none.",
+    ],
+  },
+  {
     id: "2026-12-15k",
     date: "15 Dec 2026",
     title: "Upside-down spikes and oversized details fixed",

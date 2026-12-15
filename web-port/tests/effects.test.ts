@@ -14,7 +14,8 @@ import {
 import type { Gamemode } from "../src/gd/gamemodes.ts";
 import { readFileSync } from "node:fs";
 import { parsePlist } from "../src/engine/plist.ts";
-import { particleConfigFromPlist, type ParticleConfig } from "../src/engine/ccparticles.ts";
+import { CCEmitter, particleConfigFromPlist, type ParticleConfig } from "../src/engine/ccparticles.ts";
+import { placeObjectEmitter } from "../src/gd/effects.ts";
 
 /** the effect plists as the browser would load them, from public/assets */
 function effectLibraryFromDisk(): EffectLibrary {
@@ -290,4 +291,56 @@ test("CameraShake: a fresh random offset of up to the strength, on each interval
   // and it is gone the moment the shake is over
   c.update(false, 10, 0.5, 2.3, rand);
   assert.deepEqual([c.x, c.y], [0, 0]);
+});
+
+// `claimParticle` (win 0x198db0), `updateParticleOpacity` (win 0x198ab0),
+// `GameObject::setVisible` (win 0x198c90)
+function portalEmitter(): CCEmitter {
+  const cfg = particleConfigFromPlist(parsePlist(readFileSync(new URL("../public/assets/portalEffect02.plist", import.meta.url), "utf8")));
+  const e = new CCEmitter(cfg);
+  e.positionType = "grouped";
+  return e;
+}
+
+test("an object's particles sit where it is drawn, at its scale", () => {
+  const e = portalEmitter();
+  assert.equal(placeObjectEmitter(e, { x: 120, y: 45, a: 1, kx: 1, ky: 1 }, 0.54, 0.54), true);
+  assert.deepEqual([e.x, e.y, e.scale, e.scaleY], [120, 45, 0.54, undefined]);
+  // a scale trigger's share multiplies the object's own, per axis; a mirror does not shrink it
+  placeObjectEmitter(e, { x: 0, y: 0, a: 1, kx: 2, ky: 3 }, -0.5, 0.5);
+  assert.deepEqual([e.scale, e.scaleY], [1, 1.5]);
+});
+
+test("particles stop at an opacity of 50 or less and start again above it", () => {
+  const e = portalEmitter();
+  for (let i = 0; i < 30; i++) e.update(1 / 60);
+  assert.ok(e.count > 0);
+  // 50/255 is still the stop side of the game's compare
+  assert.equal(placeObjectEmitter(e, { x: 0, y: 0, a: 50.9 / 255, kx: 1, ky: 1 }), true);
+  assert.equal(e.active, false);
+  const left = e.count;
+  assert.ok(left > 0, "the live particles finish");
+  for (let i = 0; i < 600; i++) e.update(1 / 60);
+  assert.equal(e.count, 0);
+  placeObjectEmitter(e, { x: 0, y: 0, a: 51 / 255, kx: 1, ky: 1 });
+  assert.equal(e.active, true);
+  for (let i = 0; i < 30; i++) e.update(1 / 60);
+  assert.ok(e.count > 0);
+});
+
+test("an object that is not drawn shows no particles", () => {
+  const e = portalEmitter();
+  assert.equal(placeObjectEmitter(e, null), false);
+  assert.equal(e.active, false);
+});
+
+test("an emitter scaled per axis spreads its particles by each axis", () => {
+  const e = portalEmitter();
+  for (let i = 0; i < 30; i++) e.update(1 / 60);
+  const at = (sx: number, sy?: number) => { e.scale = sx; e.scaleY = sy; const p: number[][] = []; e.forEach((q) => p.push([q.x, q.y, q.size])); return p; };
+  const one = at(1), two = at(2, 3);
+  for (let i = 0; i < one.length; i++) {
+    assert.ok(Math.abs(two[i][0] - one[i][0] * 2) < 1e-6 && Math.abs(two[i][1] - one[i][1] * 3) < 1e-6);
+    assert.ok(Math.abs(two[i][2] - one[i][2] * 2.5) < 1e-6);
+  }
 });
