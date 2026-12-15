@@ -1132,7 +1132,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (practice || cheated || safeMode() || !(scoredBase || onlineScored())) return;
     void submitRun(custom?.onlineId ? "online" : "main", custom?.onlineId ?? levelNum, percent, runLog.events.slice(), sim.steps);
   };
+  /** a press reached the sim since the hitbox trail's last entry */
+  let trailClick = false;
   const pressSim = () => {
+    trailClick = true;
     runLog.press(sim.steps);
     if (macroMode === "record") macro.recordPress(sim.steps);
     simPress(sim, world);
@@ -1142,7 +1145,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const macro = new Macro();
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
-  const hitboxTrail: { x: number; y: number; half: number; inner: number; rot: number }[] = [];
+  const hitboxTrail: { x: number; y: number; half: number; inner: number; rot: number; click: boolean }[] = [];
+  /** entries that have left the front of `hitboxTrail`, so every other step keeps its place as the trail slides */
+  let hitboxTrailShifted = 0;
   /** Show Layout: the objects that collide or act */
   const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
   const coinItems = world.interactives.filter((it) => it.kind === "coin");
@@ -1892,8 +1897,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         }
         if (gh.hitboxTrail) {
           const k = player.mini ? MINI_SCALE : 1;
-          hitboxTrail.push({ x: player.x, y: player.y, half: hitboxHalf(player), inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
-          while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
+          hitboxTrail.push({ x: player.x, y: player.y, half: hitboxHalf(player), inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player), click: trailClick });
+          trailClick = false;
+          while (hitboxTrail.length > gh.hitboxTrailLen) { hitboxTrail.shift(); hitboxTrailShifted++; }
         } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }
@@ -3003,14 +3009,21 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       const ph = hitboxHalf(player);
       // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
       if (gigaHack().hitboxTrail) {
-        // The path the two boxes swept, as two see-through bands: every step's
-        // box filled very faintly, red for the outer box and blue for the inner
-        // one. (Every step's outline drew a solid wall of lines that hid the
-        // level; one outline every few steps left a string of loose boxes.)
-        for (let pass = 0; pass < 2; pass++) for (let i = 0; i < hitboxTrail.length; i++) {
-          const h = hitboxTrail[i], side = (pass === 0 ? h.half : h.inner) * 2;
-          renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, side, side, h.rot,
-            pass === 0 ? 1 : 0, 0, pass === 0 ? 0 : 1, pass === 0 ? 0.03 : 0.06);
+        // As the game's own hitbox trail (2.209, user capture): a thin yellow
+        // outline of the player's box, and a small filled square in the middle
+        // of the box on the step a click landed. APPROXIMATION: drawn from a
+        // screenshot, not decoded - one outline every other step, 0.4 thick.
+        const thin = (x: number, y: number, hw: number, rotation: number) => {
+          const cos = Math.cos(rotation), sin = Math.sin(rotation), t = 0.4;
+          const edge = (dx: number, dy: number, w: number, h: number) =>
+            renderer.draw(white.tex, 2, 2, white.frame, x + dx * cos - dy * sin, y + dx * sin + dy * cos,
+              w, h, rotation, 1, 1, 0, 0.85);
+          edge(0, hw, hw * 2, t); edge(0, -hw, hw * 2, t); edge(-hw, 0, t, hw * 2); edge(hw, 0, t, hw * 2);
+        };
+        for (let i = 0; i < hitboxTrail.length; i++) {
+          const h = hitboxTrail[i];
+          if ((i + hitboxTrailShifted) % 2 === 0 || h.click) thin(h.x, h.y, h.half, h.rot);
+          if (h.click) renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, 5, 5, 0, 1, 0.9, 0, 1);
         }
       }
       const rot = hitboxSpin(player);

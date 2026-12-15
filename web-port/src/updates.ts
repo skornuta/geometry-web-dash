@@ -25,6 +25,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     items: [
       "Custom Wave Trail now leaves the trail exactly as the game draws it and only recolours it: pick a Primary and a Secondary colour inside the option.",
       "Solid Wave Trail is the one that makes the trail a single flat colour.",
+      "Show Hitboxes Trail looks like the game's own: thin yellow outlines of your hitbox, with a small yellow square on the frame you clicked.",
     ],
   },
   {
@@ -34,7 +35,6 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     items: [
       "A solid wave trail is one flat colour: no core and no second fading trail laid over it.",
       "Giga-Hack keeps every setting inside its option: the wave trail's colours are inside Custom Wave Trail, and the speed is inside Speedhack (click the corner of an option to open it).",
-      "Show Hitboxes Trail is a see-through band along the path your hitbox took, red for the outer box and blue for the inner one, instead of a wall of outlines.",
     ],
   },
   {
