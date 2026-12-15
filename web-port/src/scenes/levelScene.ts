@@ -948,6 +948,9 @@ export class LevelScene {
       animBaseY: animFrames ? by : undefined,
       animKX: animFrames ? kx : undefined,
       animKY: animFrames ? ky : undefined,
+      // set later, if at all — named here so every sprite has one layout and
+      // the draw loop's field reads stay on the engine's fast path
+      glow: undefined, passOwner: undefined, beast: undefined, enterCh: undefined,
     });
   }
 
@@ -1014,6 +1017,7 @@ export class LevelScene {
         // label anchored at its centre — ReTraY's counter box at x 9553
         const ly = baseY + (font.font.lineHeight - gl.yoffset - gl.h) * scale + h / 2;
         this.items.push({
+          // (the same fields, in the same order, as a sprite's — see `emit`)
           tex: font.tex, texW: sheet.texW, texH: sheet.texH,
           frame: {
             x: gl.x, y: gl.y, w: gl.w, h: gl.h,
@@ -1021,12 +1025,18 @@ export class LevelScene {
           },
           x: o.x + lx * cos - ly * sin,
           y: o.y + lx * sin + ly * cos,
-          w, h, rot,
+          w, h, rot, mat: undefined, vmod: undefined,
           r: col.r, g: col.g, b: col.b, a: col.a, blend: col.blend,
+          hsv: undefined, hsvKey: undefined,
           flipX: false, flipY: false,
           cull: Math.max(w, h) * 0.75 + 30,
-          ch: col.ch, detail: col.detail === true, groups, obj: index,
+          ch: col.ch, detail: col.detail === true, main: undefined,
+          groups, obj: index, outline: undefined, outlineFrames: undefined,
           spin: 0, spinCX: o.x, spinCY: o.y,
+          invisibleHW: undefined,
+          animFrames: undefined, animT: undefined, animWait: undefined, animActive: undefined,
+          animBaseX: undefined, animBaseY: undefined, animKX: undefined, animKY: undefined,
+          glow: undefined, passOwner: undefined, beast: undefined, enterCh: undefined,
         });
       }
       penX += gl.xadvance * scale;
