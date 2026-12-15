@@ -23,7 +23,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     date: "15 Dec 2026",
     title: "A loading screen",
     items: [
-      "The game opens on a Geometry Web loading screen with a square that hops across as it loads and a tip that changes each visit.",
+      "The game opens on a Geometry Web loading screen with a new backdrop each visit, a progress bar and a tip that changes each visit.",
     ],
   },
   {
