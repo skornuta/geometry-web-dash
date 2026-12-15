@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-14h",
+    date: "14 Dec 2026",
+    title: "Cleaner wave trail and hitbox trail",
+    items: [
+      "A custom-coloured or solid wave trail is one flat colour: no white core and no second fading trail laid over it.",
+      "The wave trail colour picker sits inside Custom Wave Trail Colour (click the corner of the option) instead of in its own row.",
+      "Show Hitboxes Trail draws a box 30 times a second instead of every physics step, so you can see the level through it.",
+    ],
+  },
+  {
     id: "2026-12-14g",
     date: "14 Dec 2026",
     title: "Pick your wave trail colour",

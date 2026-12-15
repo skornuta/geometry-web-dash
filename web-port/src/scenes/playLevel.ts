@@ -1143,6 +1143,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let macroMode: "off" | "record" | "play" = "off";
   /** Show Hitboxes Trail: where the player's box was, one entry per physics step */
   const hitboxTrail: { x: number; y: number; half: number; inner: number; rot: number }[] = [];
+  /** how many entries have left the front of `hitboxTrail`, so every 8th step keeps its place as the trail slides */
+  let hitboxTrailShifted = 0;
   /** Show Layout: the objects that collide or act */
   const layoutObjs = new Set<number>([...world.colliders.map((c) => c.index), ...world.interactives.map((it) => it.obj)]);
   const coinItems = world.interactives.filter((it) => it.kind === "coin");
@@ -1548,7 +1550,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * APPROXIMATION: additive — `updateStreakBlend` was not decoded.
    */
   const drawStreak = (st: MotionStreak, col: readonly [number, number, number]) => {
-    if (st.count < 2 || gigaHack().noTrail || (gigaHack().noTrailBehindWave && player.mode === "wave")) return;
+    // (a solid or custom-coloured wave trail is one flat colour: the streak's
+    // own fading colour is not laid over it)
+    const sgh = gigaHack();
+    if (st.count < 2 || sgh.noTrail || (player.mode === "wave" && (sgh.noTrailBehindWave || sgh.solidWaveTrail || sgh.customWaveTrail))) return;
     let px0 = 0, py0 = 0, px1 = 0, py1 = 0, pa = 0, pv = 0;
     const t = fxTex.streak;
     st.forEachPair((q, i) => {
@@ -1580,7 +1585,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       [outer * k, 1, c[0] / 255, c[1] / 255, c[2] / 255],
       [inner * k, 0.65, 1, 1, 1],
     ];
-    if (gigaHack().solidWaveTrail) passes.length = 1;
+    if (gh.solidWaveTrail || gh.customWaveTrail) passes.length = 1;
     // `updateStroke` (win 0x2b8ef0) draws one quad per segment. Its offset is
     // the segment's own perpendicular (0x2b928f-0x2b92ff); each end is then
     // pushed out along the segment by width x tan(slope) on one side only
@@ -1884,7 +1889,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         if (gh.hitboxTrail) {
           const k = player.mini ? MINI_SCALE : 1;
           hitboxTrail.push({ x: player.x, y: player.y, half: hitboxHalf(player), inner: PLAYER_INNER_HALF * k, rot: hitboxSpin(player) });
-          while (hitboxTrail.length > gh.hitboxTrailLen) hitboxTrail.shift();
+          while (hitboxTrail.length > gh.hitboxTrailLen) { hitboxTrail.shift(); hitboxTrailShifted++; }
         } else if (hitboxTrail.length) hitboxTrail.length = 0;
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }
@@ -2996,7 +3001,9 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (gigaHack().hitboxTrail) {
         // every step's outline, the outer box red and the inner box blue, as the
         // reference capture (docs: user screenshot of a Mega Hack trail) shows
-        for (let i = 0; i < hitboxTrail.length; i++) {
+        // (one box every 8 steps, 30 a second: every step's box drew a solid
+        // band that hid the level under it)
+        for (let i = (8 - hitboxTrailShifted % 8) % 8; i < hitboxTrail.length; i += 8) {
           const h = hitboxTrail[i];
           box(h.x, h.y, h.half, h.half, 1, 0, 0, h.rot);
           box(h.x, h.y, h.inner, h.inner, 0, 0, 1, h.rot);
