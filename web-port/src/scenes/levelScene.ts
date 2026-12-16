@@ -2658,14 +2658,19 @@ export class LevelScene {
    */
   private drawGradient(props: Map<number, string>, camX: number, camY: number, viewW: number, viewH: number) {
     const r = this.renderer;
-    const tone = (ch: number, baseAlpha: number) => {
-      const c = this.liveRgba(ch, this.boundChannel(ch) ?? WHITE);
+    // each end's colour goes through the trigger's own HSV for that slot:
+    // `updateGradientLayers` (win 0x21fe00) transforms the base channel's
+    // colour by the base colour's HSV (0x2201bb -> 0x220229) and the detail
+    // channel's by the detail colour's (0x220242 -> 0x2202ad)
+    const tone = (ch: number, baseAlpha: number, hsv: { hsv: HSV; key: string } | undefined) => {
+      let c = this.liveRgba(ch, this.boundChannel(ch) ?? WHITE);
+      if (hsv) c = this.hsvShift(c, hsv.hsv, hsv.key);
       return { r: c.r, g: c.g, b: c.b, a: c.a * baseAlpha };
     };
     let alpha = 1;
     if (this.rt) for (const g of parseGroups({ id: 2903, x: 0, y: 0, props })) alpha *= groupState(this.rt, g).alpha;
-    const S = tone(propInt(props, P.MAIN_COLOR, 0), alpha);
-    const E = tone(propInt(props, P.SECONDARY_COLOR, 0), alpha);
+    const S = tone(propInt(props, P.MAIN_COLOR, 0), alpha, gradientHsv(props, false));
+    const E = tone(propInt(props, P.SECONDARY_COLOR, 0), alpha, gradientHsv(props, true));
     if (S.a <= 0 && E.a <= 0) return;
     const q = gradientCorners(props, {
       x0: camX - viewW / 2 - 20, x1: camX + viewW / 2 + 20, y0: camY - viewH / 2 - 20, y1: camY + viewH / 2 + 20,
@@ -2883,6 +2888,11 @@ export function groupPulsed<T extends { r: number; g: number; b: number }>(
   const c = { r: col.r * 255, g: col.g * 255, b: col.b * 255 };
   const p = applyGroupPulses(rt, groups, detail === true, c);
   return p === c ? col : { ...col, r: p.r / 255, g: p.g / 255, b: p.b / 255 };
+}
+
+/** the HSV a gradient trigger (2903) puts on its base (keys 41/43) or detail (42/44) end, if any */
+export function gradientHsv(props: Map<number, string>, detail: boolean): { hsv: HSV; key: string } | undefined {
+  return detail ? slotHsv(props, P.SECONDARY_HSV_ENABLED, P.SECONDARY_HSV) : slotHsv(props, P.MAIN_HSV_ENABLED, P.MAIN_HSV);
 }
 
 export function particleObjectScale(props: Map<number, string>): [number, number] {

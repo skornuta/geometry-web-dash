@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16b",
+    date: "16 Dec 2026",
+    title: "Gradients keep their HSV",
+    items: [
+      "A gradient trigger's colours now go through its own HSV shift. Levels that dim a full-screen gradient this way no longer get a bright wash over the whole screen.",
+    ],
+  },
+  {
     id: "2026-12-16a",
     date: "16 Dec 2026",
     title: "Colour pulses no longer pile up",

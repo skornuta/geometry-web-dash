@@ -99,3 +99,19 @@ test("a grouped particle object takes its object's scale per axis", async () => 
   assert.deepEqual(particleObjectScale(m({ 128: "2.852" })), [2.852, 1]);
   assert.deepEqual(particleObjectScale(m({ 32: "3", 128: "0.75", 129: "-0.5" })), [0.75, -0.5]);
 });
+
+// `updateGradientLayers` (win 0x21fe00) passes each end's channel colour
+// through the trigger's HSV for that slot (0x220229, 0x2202ad).
+test("a gradient trigger's HSV is read per end, and only when switched on", async () => {
+  const { gradientHsv } = await import("../src/scenes/levelScene.ts");
+  const props = new Map<number, string>([
+    ["21", "3"], ["22", "3"], ["41", "1"], ["43", "0a2.32a0.16a0a0"], ["44", "0a1a0.5a0a0"],
+  ].map(([k, v]) => [Number(k), v]));
+  const base = gradientHsv(props, false);
+  assert.ok(base, "the base end is shifted");
+  assert.ok(Math.abs(base.hsv.v - 0.16) < 1e-6);
+  // key 42 is not set, so the detail end's stored shift is not used
+  assert.equal(gradientHsv(props, true), undefined);
+  props.set(42, "1");
+  assert.ok(Math.abs(gradientHsv(props, true)!.hsv.v - 0.5) < 1e-6);
+});
