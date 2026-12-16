@@ -305,3 +305,27 @@ test("an object's HSV shift bends a group pulse, not just the channel colour", a
   // nothing aimed at the object: the very same colour object comes back
   assert.equal(groupPulsed(rt, [8], false, black), black);
 });
+
+// `GJEffectManager`'s pass over the channel pulses (win 0x261510) hands every
+// pulse the channel's unpulsed colour and keeps only the last result, so an
+// older pulse is not seen through a newer one that is still fading in.
+test("of two pulses on one colour channel the newer decides alone", () => {
+  const level = fakeLevel([
+    { id: 1006, x: 100, props: { 51: "7", 46: "10", 7: "255", 8: "0", 9: "0" } },
+    { id: 1006, x: 120, props: { 51: "7", 45: "1", 46: "10", 7: "0", 8: "0", 9: "255" } },
+  ]);
+  const rt = createRuntime(level);
+  const trig = buildTriggers(level);
+  // the channel before anything fired
+  const base = pick(resolveColor(createRuntime(level), 7));
+  updateTriggers(rt, trig, 150, 0);
+  // the newer pulse has not faded in at all, and already hides the red one
+  assert.deepEqual(pick(resolveColor(rt, 7)), base);
+  assert.notDeepEqual(base, [255, 0, 0]);
+  updateTriggers(rt, trig, 150, 0.5);
+  const half = rt.pulses[1];
+  const v = pulseValue(half.t, half.fadeIn, half.hold, half.fadeOut);
+  assert.ok(v > 0.4 && v < 0.6, `the newer pulse is half in, got ${v}`);
+  const mix = (to: number, from: number) => Math.trunc(to * v + from * (1 - v));
+  assert.deepEqual(pick(resolveColor(rt, 7)), [mix(0, base[0]), mix(0, base[1]), mix(255, base[2])]);
+});

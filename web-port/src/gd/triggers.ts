@@ -2389,25 +2389,30 @@ export function reindexPulses(rt: TriggerRuntime) {
  * `activeColorForIndex` (m1 0x278138) resolves 0 and 1011 to white and 1010 to
  * black before it looks a channel up at all, so those three are answered here
  * too. Everything else follows `copyChannel` — live, because the source is
- * still being animated by its own triggers — and every live pulse on the
- * channel then lays over the result.
+ * still being animated by its own triggers — and the channel's newest live
+ * pulse then lays over the result.
+ *
+ * Channel pulses do not stack. `GJEffectManager`'s pass over
+ * `m_pulseEffectVector` (win 0x261510) gives every pulse the channel's
+ * *unpulsed* colour (the action's +0x147, 0x2615ca) and writes the result to a
+ * scratch field (+0x150, 0x261635); the scratch is copied back only after the
+ * whole vector has run (0x2616d0). So of several pulses on one channel the
+ * last in the vector decides alone, even while it has barely faded in. Group
+ * pulses are different: `colorForGroupID` feeds each one the previous result.
  */
 export function resolveColor(rt: TriggerRuntime, ch: number): ColorState {
   const base = resolveChannel(rt, ch);
   const list = rt.pulseIndex.get(ch);
   if (!list) return base;
-  let out = base;
-  for (const p of list) {
-    const v = pulseValue(p.t, p.fadeIn, p.hold, p.fadeOut);
-    if (v <= 0) continue;
-    // one copy for the whole stack: `base` is the live channel state the
-    // tweens write to, so it must not be mixed into in place
-    if (out === base) out = { ...base };
-    const to = pulseColor(rt, p, out, v);
-    out.r = mixChannel(to.r, out.r, v);
-    out.g = mixChannel(to.g, out.g, v);
-    out.b = mixChannel(to.b, out.b, v);
-  }
+  const p = list[list.length - 1];
+  const v = pulseValue(p.t, p.fadeIn, p.hold, p.fadeOut);
+  if (v <= 0) return base;
+  // a copy: `base` is the live channel state the tweens write to
+  const out = { ...base };
+  const to = pulseColor(rt, p, out, v);
+  out.r = mixChannel(to.r, out.r, v);
+  out.g = mixChannel(to.g, out.g, v);
+  out.b = mixChannel(to.b, out.b, v);
   return out;
 }
 

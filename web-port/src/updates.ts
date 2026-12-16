@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16a",
+    date: "16 Dec 2026",
+    title: "Colour pulses no longer pile up",
+    items: [
+      "When several pulses hit the same colour channel, the newest one decides the colour by itself, as in the game. Flashes that are followed by a fade to black now cut off instead of lingering.",
+    ],
+  },
+  {
     id: "2026-12-15n",
     date: "15 Dec 2026",
     title: "Glows and flashes at the game's brightness",
