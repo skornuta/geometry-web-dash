@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-15n",
+    date: "15 Dec 2026",
+    title: "Glows and flashes at the game's brightness",
+    items: [
+      "Objects with blending add light the way the game does, so glows and hazes are no longer about twice too bright.",
+      "A pulse on a group now passes through each object's own HSV shift, so darkened objects stay dark while their group flashes.",
+    ],
+  },
+  {
     id: "2026-12-15m",
     date: "15 Dec 2026",
     title: "Particle objects take their colour and size",

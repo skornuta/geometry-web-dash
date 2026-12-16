@@ -2426,7 +2426,17 @@ export class LevelScene {
         ? this.liveRgba(it.ch, it as unknown as Rgba)
         : (it as unknown as Rgba);
       // the item's own r/g/b already carry the shift; a live channel does not
-      if (it.hsv && col !== (it as unknown as Rgba)) col = this.hsvShift(col, it.hsv, it.hsvKey!);
+      // `GameObject::colorForMode` (win 0x1a1f90): the channel's colour, then
+      // every pulse on the object's groups (0x1a2001), and only then the
+      // object's own HSV (0x1a2049) — so a shifted object bends the pulse too
+      let pulsed = false;
+      if (it.hsv && col !== (it as unknown as Rgba)) {
+        if (rt && rt.pulses.length && it.groups.length && !it.glow) {
+          col = groupPulsed(rt, it.groups, it.detail, col);
+          pulsed = true;
+        }
+        col = this.hsvShift(col, it.hsv, it.hsvKey!);
+      }
       if (enterTints) col = this.enterTint(col, enterTints, it.detail === true);
       // Area Tint (3010): toward the tint channel by (1 − v)·amount
       if (rt && rt.areaTints.length && o) {
@@ -2528,10 +2538,8 @@ export class LevelScene {
         }
       }
       // a pulse aimed at one of this object's groups lays over the channel
-      if (rt && rt.pulses.length && it.groups.length && !it.glow) {
-        const p = applyGroupPulses(rt, it.groups, it.detail,
-          { r: col.r * 255, g: col.g * 255, b: col.b * 255 });
-        col = { ...col, r: p.r / 255, g: p.g / 255, b: p.b / 255 };
+      if (!pulsed && rt && rt.pulses.length && it.groups.length && !it.glow) {
+        col = groupPulsed(rt, it.groups, it.detail, col);
       }
       if (edgeA <= 0 || ew === 0) continue;
       if (this.fxWatch !== null && o && !it.glow && this.fxWatch.has(it.obj)) {
@@ -2561,7 +2569,8 @@ export class LevelScene {
         mat = [c * mat[0] - sn * mat[1], sn * mat[0] + c * mat[1], c * mat[2] - sn * mat[3], sn * mat[2] + c * mat[3]];
       }
       r.draw(it.tex, it.texW, it.texH, frame, x, ey, ew, eh, irot,
-        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA, col.blend, it.flipX, it.flipY, mat, it.vmod);
+        col.r, col.g, col.b, col.a * alpha * invisibleA * edgeA,
+        col.blend === "additive" ? "spriteAdd" : col.blend, it.flipX, it.flipY, mat, it.vmod);
     }
     }
     if (!ui) pi = this.drawParticlesUpTo(runs[run].z, pi);
@@ -2867,6 +2876,15 @@ function slotHsv(props: Map<number, string>, on: number, key: number): { hsv: HS
  * A grouped particle object's node scale: the object's own per axis (keys
  * 128/129, else key 32 for both — the loader's fallback, win 0x19dc25).
  */
+/** `col` (0..1) under every live pulse on `groups`; `col` itself when none reaches it */
+export function groupPulsed<T extends { r: number; g: number; b: number }>(
+  rt: TriggerRuntime, groups: number[], detail: boolean | undefined, col: T,
+): T {
+  const c = { r: col.r * 255, g: col.g * 255, b: col.b * 255 };
+  const p = applyGroupPulses(rt, groups, detail === true, c);
+  return p === c ? col : { ...col, r: p.r / 255, g: p.g / 255, b: p.b / 255 };
+}
+
 export function particleObjectScale(props: Map<number, string>): [number, number] {
   const s = propFloat(props, P.SCALE, 1) || 1;
   const sx = props.has(128) ? propFloat(props, 128, 0) : 0;

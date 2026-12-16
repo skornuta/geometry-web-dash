@@ -1,6 +1,6 @@
 // Capture the port at an x of an online level, with its trigger history.
 //
-//   node scripts/online-at.mjs <online id> <x> <out.png> [y]
+//   node scripts/online-at.mjs <online id> <x>[,<x>...] <out.png> [y]
 //
 // `?x=` skips the triggers before it, so colours and moved groups are wrong
 // there. There is no recorded run of an online level to follow, so this walks
@@ -46,21 +46,26 @@ const speeds = await page.evaluate(() => {
   const start = [311.58, 251.16, 387.42, 468, 576][Number(/kA4,(\d+)/.exec(lev.rawHeader ?? "")?.[1] ?? 0)] ?? 311.58;
   return { start, at: lev.objects.filter((o) => [200, 201, 202, 203, 1334].includes(o.id)).map((o) => [o.x, o.id]).sort((a, b) => a[0] - b[0]) };
 });
-const target = Number(x), CH = 2400;
+const targets = String(x).split(",").map(Number).sort((p, q) => p - q), CH = 2400;
 let px = 0, si = 0, v = speeds.start;
-while (px < target) {
-  const f = [];
-  for (let i = 0; i < CH && px < target; i++) {
-    while (si < speeds.at.length && speeds.at[si][0] <= px) v = SPEED[speeds.at[si++][1]];
-    f.push(px, yAt(px), 0);
-    px += v / 240;
+for (const target of targets) {
+  while (px < target) {
+    const f = [];
+    for (let i = 0; i < CH && px < target; i++) {
+      while (si < speeds.at.length && speeds.at[si][0] <= px) v = SPEED[speeds.at[si++][1]];
+      f.push(px, yAt(px), 0);
+      px += v / 240;
+    }
+    const tail = px >= target;
+    await page.evaluate(async ([f, tail]) => { window.__play.followTrace(f); if (tail) await new Promise((r) => requestAnimationFrame(r)); }, [f, tail]);
   }
-  const tail = px >= target;
-  await page.evaluate(async ([f, tail]) => { window.__play.followTrace(f); if (tail) await new Promise((r) => requestAnimationFrame(r)); }, [f, tail]);
+  for (let i = 0; i < 5; i++) await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
+  const draws = await page.evaluate(async () => { const s = window.__play.scene; s.captureDraws = []; await new Promise((r) => requestAnimationFrame(r)); const d = s.captureDraws; s.captureDraws = undefined; return d; });
+  // several x's (comma-separated) are captured along one walk, as <out>-<x>.png
+  const file = targets.length > 1 ? out.replace(/\.png$/, `-${target}.png`) : out;
+  writeFileSync(file.replace(/png$/, "json"), JSON.stringify(draws));
+  await page.screenshot({ path: file });
+  console.log(JSON.stringify(await page.evaluate(() => ({ x: __play.info.x, y: __play.info.y, view: __play.info.view, dead: __play.info.dead, length: __play.info.levelLength, time: __play.scene.rt.time }))));
 }
-for (let i = 0; i < 5; i++) await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
-const draws = await page.evaluate(async () => { const s = window.__play.scene; s.captureDraws = []; await new Promise((r) => requestAnimationFrame(r)); const d = s.captureDraws; s.captureDraws = undefined; return d; });
-writeFileSync(out.replace(/png$/, "json"), JSON.stringify(draws));
-await page.screenshot({ path: out });
-console.log(JSON.stringify(await page.evaluate(() => ({ x: __play.info.x, y: __play.info.y, view: __play.info.view, dead: __play.info.dead, length: __play.info.levelLength }))));
 await b.close();
+process.exit(0);

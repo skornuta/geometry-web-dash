@@ -285,3 +285,23 @@ test("resolving a colour does not walk the whole pulse list", () => {
   assert.ok(many < none * 8,
     `400 live pulses cost ${many.toFixed(2)} ms for 20,000 lookups, against ${none.toFixed(2)} ms with none`);
 });
+
+// `GameObject::colorForMode` (win 0x1a1f90) lays the group pulses over the
+// channel colour (0x1a2001) and applies the object's HSV last (0x1a2049), so a
+// darkened object darkens the pulse as well.
+test("an object's HSV shift bends a group pulse, not just the channel colour", async () => {
+  const { groupPulsed } = await import("../src/scenes/levelScene.ts");
+  const { transformColor, parseHSV } = await import("../src/gd/color.ts");
+  const level = fakeLevel([{ id: 1006, x: 100,
+    props: { 51: "9", 52: "1", 46: "10", 7: "200", 8: "0", 9: "0" } }]);
+  const rt = createRuntime(level);
+  updateTriggers(rt, buildTriggers(level), 150, 0);
+  const black = { r: 0, g: 0, b: 0, a: 1 };
+  const lit = groupPulsed(rt, [9], false, black);
+  assert.equal(Math.round(lit.r * 255), 200);
+  assert.equal(lit.a, 1);
+  const shifted = transformColor({ r: lit.r * 255, g: lit.g * 255, b: lit.b * 255 }, parseHSV("0a1a0.1a0a0"));
+  assert.ok(shifted.r > 10 && shifted.r < 30, `a tenth of the pulse, got ${shifted.r}`);
+  // nothing aimed at the object: the very same colour object comes back
+  assert.equal(groupPulsed(rt, [8], false, black), black);
+});

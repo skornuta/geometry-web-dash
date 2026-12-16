@@ -3,7 +3,15 @@
 import * as save from "../gd/save.ts";
 import type { SpriteFrame } from "./atlas.ts";
 
-export type BlendMode = "normal" | "additive";
+/**
+ * "spriteAdd" is an additive *sprite* as the game draws one: its batch blends
+ * (GL_SRC_ALPHA, GL_ONE) (`movl $0x302` / `$0x1`, e.g. win 0x20c86b), over a
+ * texture loaded with its alpha multiplied in and a quad colour multiplied by
+ * the sprite's opacity (cocos2d-x `CCSprite::updateColor` with
+ * opacityModifyRGB). The alpha is therefore applied twice: light added is
+ * rgb · (texture alpha · opacity)². "additive" applies it once.
+ */
+export type BlendMode = "normal" | "additive" | "spriteAdd";
 
 export interface Camera {
   x: number;
@@ -47,11 +55,13 @@ void main() {
   // One blend state for everything (ONE, ONE_MINUS_SRC_ALPHA) with
   // premultiplied output: a normal sprite writes (rgb·a, a), an additive one
   // (rgb·a, 0), which is exactly what (SRC_ALPHA, ONE) gave it. Additive
-  // vertices carry alpha + 2.
+  // vertices carry alpha + 2; an additive sprite (see BlendMode) alpha + 4,
+  // and its alpha counts twice.
   float add = step(1.5, vColor.a);
+  float sq = step(3.5, vColor.a);
   vec4 t = texture(uTex, vUV);
-  float a = t.a * (vColor.a - 2.0 * add);
-  outColor = vec4(t.rgb * vColor.rgb * a, a * (1.0 - add));
+  float a = t.a * (vColor.a - 2.0 * add - 2.0 * sq);
+  outColor = vec4(t.rgb * vColor.rgb * a * mix(1.0, a, sq), a * (1.0 - add));
 }`;
 
 /**
@@ -449,7 +459,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
 
@@ -535,7 +545,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     d[o] = x0; d[o + 1] = y0; d[o + 2] = u0; d[o + 3] = v0;
@@ -566,7 +576,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     for (const c of corners) {
