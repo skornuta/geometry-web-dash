@@ -10,8 +10,17 @@ import type { SpriteFrame } from "./atlas.ts";
  * the sprite's opacity (cocos2d-x `CCSprite::updateColor` with
  * opacityModifyRGB). The alpha is therefore applied twice: light added is
  * rgb · (texture alpha · opacity)². "additive" applies it once.
+ *
+ * "particleAdd" is a particle of an additive system. The system's blend is
+ * (GL_SRC_ALPHA, GL_ONE) and that leaves its opacityModifyRGB off
+ * (`CCParticleSystem::updateBlendFunc`, libcocos2d 0x6a0d0, turns it on only
+ * for (GL_ONE, GL_ONE_MINUS_SRC_ALPHA)), so the quad colour is not multiplied
+ * by its own alpha, while the texture still has its alpha multiplied in: the
+ * texture's alpha counts twice and the colour's once. The caller multiplies
+ * rgb and alpha by the particle's fade and the system's opacity, which the
+ * game applies to all four (`updateQuadWithParticle`, 0x6b0ae).
  */
-export type BlendMode = "normal" | "additive" | "spriteAdd";
+export type BlendMode = "normal" | "additive" | "spriteAdd" | "particleAdd";
 
 export interface Camera {
   x: number;
@@ -56,12 +65,15 @@ void main() {
   // premultiplied output: a normal sprite writes (rgb·a, a), an additive one
   // (rgb·a, 0), which is exactly what (SRC_ALPHA, ONE) gave it. Additive
   // vertices carry alpha + 2; an additive sprite (see BlendMode) alpha + 4,
-  // and its alpha counts twice.
+  // and its alpha counts twice; an additive particle alpha + 6, and its
+  // texture's alpha counts twice.
   float add = step(1.5, vColor.a);
-  float sq = step(3.5, vColor.a);
+  float s4 = step(3.5, vColor.a);
+  float pt = step(5.5, vColor.a);
+  float sq = s4 - pt;
   vec4 t = texture(uTex, vUV);
-  float a = t.a * (vColor.a - 2.0 * add - 2.0 * sq);
-  outColor = vec4(t.rgb * vColor.rgb * a * mix(1.0, a, sq), a * (1.0 - add));
+  float a = t.a * (vColor.a - 2.0 * add - 2.0 * s4 - 2.0 * pt);
+  outColor = vec4(t.rgb * vColor.rgb * a * mix(1.0, a, sq) * mix(1.0, t.a, pt), a * (1.0 - add));
 }`;
 
 /**
@@ -459,7 +471,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
 
@@ -545,7 +557,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     d[o] = x0; d[o + 1] = y0; d[o + 2] = u0; d[o + 3] = v0;
@@ -576,7 +588,7 @@ export class Renderer {
       this.closeBatch();
       this.curTex = tex;
     }
-    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : 0;
+    const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     for (const c of corners) {

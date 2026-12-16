@@ -24,7 +24,7 @@ import { createDashArt, stepDashArt, dashArtSprites, nativeDashSpeed,
   type DashArtPlayer, type DashArtState } from "../gd/dashArt.ts";
 import { ICON_TABS, iconFrames, playerColor, clampIcon, PLAYER_COLORS, playerGlow } from "../gd/icons.ts";
 import { IconSheets } from "../gd/iconSheets.ts";
-import type { CCEmitter } from "../engine/ccparticles.ts";
+import { additiveQuad, type CCEmitter } from "../engine/ccparticles.ts";
 import type { MotionStreak } from "../engine/streak.ts";
 import {
   PlayerEffects, EffectPool, loadEffectLibrary, particleColors, deathExplosion, deathVehicleScale,
@@ -1579,14 +1579,17 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (document.hidden) setPaused(true);
   });
 
+  const emitCol: [number, number, number, number] = [1, 1, 1, 1];
   /** one emitter's particles, with its plist's texture and blend */
   const drawEmitter = (e: CCEmitter) => {
     if (gigaHack().noParticles) return;
     const t = e.cfg.texture === "circle.png" ? fxTex.circle : fxTex.square;
-    const blend = e.cfg.additive ? "additive" : "normal";
+    const add = e.cfg.additive;
     e.forEach((q) => {
+      if (add) additiveQuad(q, 1, emitCol);
+      else { emitCol[0] = q.r; emitCol[1] = q.g; emitCol[2] = q.b; emitCol[3] = q.a; }
       renderer.draw(t.tex, t.texW, t.texH, t.frame, q.x, q.y, q.size, q.size, q.rot,
-        q.r, q.g, q.b, q.a, blend);
+        emitCol[0], emitCol[1], emitCol[2], emitCol[3], add ? "particleAdd" : "normal");
     });
   };
   /**

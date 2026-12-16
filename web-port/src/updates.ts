@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16c",
+    date: "16 Dec 2026",
+    title: "Glowing particles fade like the game's",
+    items: [
+      "Glowing particles now have softer edges, and they dim faster while fading in or out and when their group fades, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-16b",
     date: "16 Dec 2026",
     title: "Gradients keep their HSV",

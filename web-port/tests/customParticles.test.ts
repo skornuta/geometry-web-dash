@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { customParticleConfig, parseParticleString, particleTextureName } from "../src/gd/customParticles.ts";
-import { CCEmitter } from "../src/engine/ccparticles.ts";
+import { CCEmitter, additiveQuad } from "../src/engine/ccparticles.ts";
 
 // a real Dash string (x 2329: the green guide arrow)
 const DASH = "10a0.51a1a0.3a115a90a0a451a227a70a0a0a0a0a0a0a0a20a7a0a0a1a0a0.933333a0a0a0a1a0a-1a1a0a0a1a0a0a0a0a0a1a0a0a0a0.2a0a0a0a0a0a0a0a0a2a1a1a0a0a34a0a5.28a0.95a0a0";
@@ -68,6 +68,26 @@ test("fade in and fade out scale the opacity", () => {
   assert.ok(Math.abs(alpha() - 1) < 1e-6);
   e.update(0.3);    // 0.1 left of a 0.2 fade-out
   assert.ok(Math.abs(alpha() - 0.5) < 0.02, `out ${alpha()}`);
+});
+
+test("an additive particle's fade and its system's opacity reach its colour as well as its alpha", () => {
+  // `updateQuadWithParticle` (libcocos2d 0x6b0ae): one factor, the system's
+  // opacity byte times the fade, multiplies all four of the quad's colour
+  const { cfg } = customParticleConfig(DASH)!;
+  Object.assign(cfg, { life: 1, lifeVar: 0, maxParticles: 1, startColor: [1, 0.5, 0.25, 0.8], startColorVar: [0, 0, 0, 0],
+    endColor: [1, 0.5, 0.25, 0.8], endColorVar: [0, 0, 0, 0] });
+  cfg.gd = { ...cfg.gd!, emissionRate: 1000, fadeIn: 0.2, fadeInVar: 0, fadeOut: 0, fadeOutVar: 0,
+    frictionPos: 0, frictionPosVar: 0, uniformColor: undefined };
+  const e = new CCEmitter(cfg, seq(0.5));
+  e.update(0.0011);
+  e.update(0.1); // half way through the fade-in
+  const c: [number, number, number, number] = [0, 0, 0, 0];
+  let fade = -1;
+  e.forEach((q) => { fade = q.fade; additiveQuad(q, 0.5, c); });
+  assert.ok(Math.abs(fade - 0.5) < 0.01, `fade ${fade}`);
+  const k = fade * 0.5;
+  assert.ok(Math.abs(c[0] - 1 * k) < 1e-6 && Math.abs(c[1] - 0.5 * k) < 1e-6 && Math.abs(c[2] - 0.25 * k) < 1e-6, `${c}`);
+  assert.ok(Math.abs(c[3] - 0.8 * k) < 1e-6, `alpha ${c[3]}`);
 });
 
 test("friction slows the particle by 1 − f·dt a step", () => {

@@ -185,7 +185,26 @@ export interface DrawnCCParticle {
   r: number;
   g: number;
   b: number;
+  /** opacity, the fade already in it */
   a: number;
+  /**
+   * The fade in or out alone, 0..1. The game multiplies the red, green and
+   * blue of the quad by it as well as the alpha (`updateQuadWithParticle`,
+   * libcocos2d 0x6b0ae), which an additive system shows: see `additiveQuad`.
+   */
+  fade: number;
+}
+
+/**
+ * The quad colour of a particle in an additive system, for the renderer's
+ * "particleAdd": red, green and blue times the fade and the system's opacity
+ * (0..1, what `ParticleGameObject::setOpacity`, win 0x4a13c0, writes to the
+ * system's +0x346), and the alpha times the same.
+ */
+export function additiveQuad(q: DrawnCCParticle, opacity: number, out: [number, number, number, number]) {
+  const k = q.fade * opacity;
+  out[0] = q.r * k; out[1] = q.g * k; out[2] = q.b * k; out[3] = q.a * opacity;
+  return out;
 }
 
 const DEG = Math.PI / 180;
@@ -238,7 +257,7 @@ export class CCEmitter {
   private readonly fpos?: Float32Array;
   private readonly fsize?: Float32Array;
   private readonly frot?: Float32Array;
-  private readonly out: DrawnCCParticle = { x: 0, y: 0, size: 0, rot: 0, r: 1, g: 1, b: 1, a: 1 };
+  private readonly out: DrawnCCParticle = { x: 0, y: 0, size: 0, rot: 0, r: 1, g: 1, b: 1, a: 1, fade: 1 };
 
   constructor(cfg: ParticleConfig, rand: () => number = Math.random) {
     this.cfg = {
@@ -513,6 +532,7 @@ export class CCEmitter {
       const k = i * 4;
       o.r = this.col[k]; o.g = this.col[k + 1]; o.b = this.col[k + 2];
       o.a = Math.min(1, Math.max(0, this.col[k + 3]));
+      o.fade = 1;
       const g = this.cfg.gd;
       if (g) {
         const age = this.age![i], left = this.ttl[i];
@@ -524,8 +544,9 @@ export class CCEmitter {
           o.b = u.start[2] + (u.end[2] - u.start[2]) * t;
         }
         // `updateQuadWithParticle`: fading in, else fading out
-        if (age < this.fin![i]) o.a *= age / this.fin![i];
-        else if (left < this.fout![i]) o.a *= left / this.fout![i];
+        if (age < this.fin![i]) o.fade = age / this.fin![i];
+        else if (left < this.fout![i]) o.fade = left / this.fout![i];
+        o.a *= o.fade;
       }
       fn(o);
     }

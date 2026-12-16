@@ -20,7 +20,7 @@ import {
 } from "../gd/glow.ts";
 import { invisibleFade } from "../gd/invisible.ts";
 import { AUDIO_SCALE, KEY_NO_AUDIO_SCALE, audioScaleFactor } from "../gd/audioPulse.ts";
-import { CCEmitter } from "../engine/ccparticles.ts";
+import { CCEmitter, additiveQuad } from "../engine/ccparticles.ts";
 import { portalBackId } from "../gd/portalBacks.ts";
 import { rodBallFor, rodBallFrame, rodAsDrawn } from "../gd/rodBalls.ts";
 import { pitFrames } from "../gd/pits.ts";
@@ -432,6 +432,7 @@ export class LevelScene {
   private seenStamp: Int32Array | null = null;
   /** each sprite's group-list number (0: no groups), and the lists' summed states */
   private gsetOf: Int32Array | null = null;
+  private readonly quadCol: [number, number, number, number] = [1, 1, 1, 1];
   private gsets: GroupSetState[] = [];
   private gsetStamp = 0;
   /** each list's summed state as the cluster pass reads it: the pass it is from, its x shift, hidden (1) and whole (2) */
@@ -1844,10 +1845,13 @@ export class LevelScene {
         }
         if (hidden) continue;
       }
-      const blend: BlendMode = e.cfg.additive ? "additive" : "normal";
+      const add = e.cfg.additive;
+      const c = this.quadCol;
       e.forEach((q) => {
+        if (add) additiveQuad(q, alpha, c);
+        else { c[0] = q.r; c[1] = q.g; c[2] = q.b; c[3] = q.a * alpha; }
         this.renderer.draw(sheet.tex, sheet.texW, sheet.texH, frame, q.x, q.y, q.size, q.size, q.rot,
-          q.r, q.g, q.b, q.a * alpha, blend);
+          c[0], c[1], c[2], c[3], add ? "particleAdd" : "normal");
       });
     }
     return k;
