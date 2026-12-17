@@ -19,6 +19,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16g",
+    date: "16 Dec 2026",
+    title: "Player profiles and demon tiers on the leaderboard",
+    items: [
+      "Tap a player on the leaderboard to open their profile: their icons, stars, coins, demons and the levels they have beaten.",
+      "The leaderboard has a find button: type a name to open that player's profile.",
+      "Players whose hardest level is the same difficulty are now ranked by its Demon Ladder tier, the data the Demons In Between mod uses, and the tier is shown beside the level.",
+    ],
+  },
+  {
     id: "2026-12-16f",
     date: "16 Dec 2026",
     title: "The spider has its floor and ceiling",

@@ -80,7 +80,13 @@ export const cloudLoad = () => api<{ data: string; updated: number }>("GET", "/a
 export const requestReset = (name: string, email: string) => api<{ ok: true }>("POST", "/account/reset/request", { name, email });
 export const confirmReset = (token: string, password: string) => api<{ ok: true }>("POST", "/account/reset/confirm", { token, password });
 
-export interface BoardPlayer { name: string; stars: number; completed: number; demons: number; hardest: string; hardestRank: string }
+export interface BoardPlayer {
+  name: string; stars: number; completed: number; demons: number; hardest: string; hardestRank: string;
+  /** the demons beaten at the player's highest difficulty, by the server's level key */
+  topDemons?: { key: string; name: string }[];
+  /** the ladder tier of the hardest of them, once `rateBoard` has looked it up */
+  hardestTier?: number;
+}
 export const leaderboard = () => api<{ players: BoardPlayer[] }>("GET", "/leaderboard");
 export const levelBoard = (kind: "main" | "online", id: number) =>
   api<{ scores: { name: string; percent: number }[] }>("GET", `/leaderboard/level?kind=${kind}&id=${id}`);
@@ -91,8 +97,15 @@ export interface Profile {
   /** place on the leaderboard; 0 without a completed level */
   rank: number;
   stars: number; moons: number; coins: number; userCoins: number; demons: number;
+  /** levels beaten, and what they are, hardest first (absent from an older server) */
+  completed?: number;
+  levels?: ProfileLevel[];
   icons: (Record<"cube" | "ship" | "ball" | "ufo" | "wave" | "robot" | "spider" | "swing" | "jetpack" | "col1" | "col2", number> & { glow: boolean }) | null;
 }
+/** one level a player has beaten: the server's key ("o<id>" / "m<n>"), its name, stars and difficulty word */
+export interface ProfileLevel { key: string; name: string; stars: number; difficulty: string; coins: number }
+/** players whose name holds what was typed, the closest first */
+export const searchProfiles = (q: string) => api<{ names: string[] }>("GET", `/profile/search?q=${encodeURIComponent(q)}`);
 export const getProfile = (name: string) => api<Profile>("GET", `/profile?name=${encodeURIComponent(name)}`);
 
 const ICONS_SENT = "gd-web-icons-sent";

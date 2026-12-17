@@ -118,7 +118,14 @@ test("a score is what the replay reaches, not what the page says", async () => {
   await run(2, [{ step: 5, hold: true }]);
   await run(2, []); // a worse run later does not lower the score
   const board = (await s.call("GET", "/leaderboard")).body.players;
-  assert.deepEqual(board, [{ name: "Dasher", stars: 13, completed: 2, demons: 1, hardest: "Level 2", hardestRank: "Hard Demon" }]);
+  assert.deepEqual(board, [{ name: "Dasher", stars: 13, completed: 2, demons: 1, hardest: "Level 2", hardestRank: "Hard Demon", topDemons: [{ key: "o2", name: "Level 2" }] }]);
+  // the profile lists what was beaten, hardest first, and a name can be searched by a part of it
+  const prof = (await s.call("GET", "/profile?name=dasher")).body;
+  assert.equal(prof.completed, 2);
+  assert.deepEqual(prof.levels.map((l: { key: string; difficulty: string }) => [l.key, l.difficulty]), [["o2", "Hard Demon"], ["o1", "Normal"]]);
+  assert.deepEqual((await s.call("GET", "/profile/search?q=ASH")).body.names, ["Dasher"]);
+  assert.deepEqual((await s.call("GET", "/profile/search?q=%25")).body.names, []);
+  assert.deepEqual((await s.call("GET", "/profile/search?q=zz")).body.names, []);
   assert.deepEqual((await s.call("GET", "/leaderboard/level?kind=online&id=2")).body.scores, [{ name: "Dasher", percent: 100 }]);
   assert.equal((await s.call("POST", "/score", { kind: "online", id: 1, steps: 10, events: [] })).status, 401, "no account, no score");
   assert.equal((await run(1, [{ step: 9 }])).status, 400, "an event that is neither a press nor a hold");
@@ -223,7 +230,9 @@ test("a profile shows verified stars, demons, coins split into secret and user c
   coinsNext = 1;
   await call("POST", "/score", { kind: "online", id: 9, steps: 100, percent: 100, events: [] }, B);
   const pa = await call("GET", "/profile?name=alpha");
-  assert.deepEqual(pa.data, { name: "Alpha", rank: 2, stars: 1, moons: 0, coins: 3, userCoins: 0, demons: 0, icons: null });
+  const { levels: beatenA, ...restA } = pa.data;
+  assert.deepEqual(restA, { name: "Alpha", rank: 2, stars: 1, moons: 0, coins: 3, userCoins: 0, demons: 0, icons: null, completed: 1 });
+  assert.equal(beatenA.length, 1);
   const pb = await call("GET", "/profile?name=Bravo");
   assert.equal(pb.data.rank, 1);
   assert.equal(pb.data.userCoins, 1);

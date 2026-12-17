@@ -31,8 +31,11 @@ import { ASSET, BASE } from "../assetBase.ts";
 import { resolveView } from "../gd/camera.ts";
 import { storeCustomLevel } from "../gd/gmd.ts";
 import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
-import { isCreator, leaderboard, session, type BoardPlayer } from "../gd/account.ts";
-import { sortBoard, type BoardSort } from "../gd/boardSort.ts";
+import { isCreator, leaderboard, searchProfiles, session, type BoardPlayer } from "../gd/account.ts";
+import { AccountScreens, loadAccountArt, type AccountArt } from "../ui/accountScreens.ts";
+import { IconSheets } from "../gd/iconSheets.ts";
+import { rateBoard, sortBoard, type BoardSort } from "../gd/boardSort.ts";
+import { loadDemonTiers, tierLabel } from "../gd/demonTiers.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
@@ -340,6 +343,7 @@ export async function startOnlineLevels(renderer: Renderer) {
 
   const show = (v: View) => {
     view = v;
+    stopFinding();
     field.style.display = v === "search" ? "block" : "none";
     if (v !== "search") field.blur();
     layout = "";
@@ -353,6 +357,11 @@ export async function startOnlineLevels(renderer: Renderer) {
       if (mine !== request) return;
       players = sortBoard(res.players, boardSort);
       status = players.length ? "" : "Nobody is on the board yet";
+      // demons of one difficulty are told apart by their ladder tier, once it is known
+      void loadDemonTiers().then((tiers) => {
+        if (mine !== request || !tiers.size) return;
+        players = sortBoard(rateBoard(res.players, tiers), boardSort);
+      });
     } catch {
       if (mine === request) status = "Could not load the leaderboard";
     } finally {
@@ -465,10 +474,15 @@ export async function startOnlineLevels(renderer: Renderer) {
   document.body.appendChild(field);
   field.addEventListener("keydown", (e) => {
     e.stopPropagation();
+    if (finding) {
+      if (e.key === "Enter") void findPlayer(field.value);
+      else if (e.key === "Escape") stopFinding();
+      return;
+    }
     if (e.key === "Enter") { startSearch(0, field.value); }
     if (e.key === "Escape") field.blur();
   });
-  field.addEventListener("input", persist);
+  field.addEventListener("input", () => { if (!finding) persist(); });
   const placeField = (scale: number, viewH: number) => {
     const c = renderer.canvas;
     const r = c.getBoundingClientRect();
@@ -484,8 +498,56 @@ export async function startOnlineLevels(renderer: Renderer) {
   // ---- controls: one menu, rebuilt for the screen being shown ----
   const menu = new UiMenu("online");
   const viewScale = () => resolveView(renderer.canvas.width, renderer.canvas.height).scale;
-  const host = new MenuHost(renderer.canvas, [menu], viewScale);
+  let host = new MenuHost(renderer.canvas, [menu], viewScale);
   let layout = "";
+
+  // ---- a player's profile, over the leaderboard: the main menu's own window (ui/accountScreens.ts) ----
+  const iconSheets = new IconSheets(renderer, sprites);
+  let screens: AccountScreens | null = null;
+  let screensArt: Promise<AccountArt> | null = null;
+  const openProfile = async (name: string) => {
+    screensArt ??= loadAccountArt(renderer, sprites, iconSheets);
+    const art = await screensArt;
+    if (!screens) {
+      screens = new AccountScreens(art, {
+        onChange: () => {},
+        onEmpty: () => { screens?.dispose(); screens = null; host = new MenuHost(renderer.canvas, [menu], viewScale); },
+      });
+      host.dispose();
+    }
+    screens.openProfile(name);
+  };
+  /** the leaderboard's "find a player": typing a name, then the closest match's profile */
+  let finding = false, typedBefore = "";
+  const stopFinding = () => {
+    if (!finding) return;
+    finding = false;
+    field.value = typedBefore;
+    field.style.display = "none";
+    field.blur();
+  };
+  const startFinding = () => {
+    if (finding) { stopFinding(); return; }
+    typedBefore = field.value;
+    field.value = "";
+    finding = true;
+    field.style.display = "block";
+    field.focus();
+  };
+  const findPlayer = async (typed: string) => {
+    const q = typed.trim();
+    stopFinding();
+    if (!q) return;
+    try {
+      const { names } = await searchProfiles(q);
+      if (names.length) { void openProfile(names[0]); return; }
+      const said = status = "No player by that name";
+      setTimeout(() => { if (status === said) status = ""; }, 2500);
+    } catch {
+      // a server without the search still opens an exact name
+      void openProfile(q);
+    }
+  };
   const sprite = (id: string, frame: string, x: number, y: number, onActivate: () => void, opts: { scale?: number; flipX?: boolean; sizeMult?: number } = {}) =>
     menu.add(new MenuItem({
       id, frame: F(frame), x, y, spriteScale: opts.scale ?? 1, sizeMult: opts.sizeMult ?? 1.2, onActivate,
@@ -597,6 +659,8 @@ export async function startOnlineLevels(renderer: Renderer) {
         }));
       });
       sprite("refresh", "GJ_updateBtn_001.png", R - 26, Y(26), () => { if (!busy) void loadScores(); });
+      // find a player by name (not the game's: its board has no search)
+      sprite("findPlayer", "GJ_longBtn06_001.png", R - 26, Y(64), startFinding, { scale: 0.8 });
     } else {
       sprite("play", "GJ_playBtn2_001.png", 0, Y(211), () => { void play(); });
       sprite("info", "GJ_infoBtn_001.png", R - 30.5, Y(190.5), () => setPopup(true));
@@ -615,7 +679,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     return p.x >= r.x0 && p.x <= r.x0 + r.w && p.y >= r.y0 && p.y <= r.y0 + r.h;
   };
   renderer.canvas.addEventListener("pointerdown", (e) => {
-    if ((view !== "browse" && view !== "scores") || e.button !== 0 || drag || host.touch.selectedItem) return;
+    if (screens || (view !== "browse" && view !== "scores") || e.button !== 0 || drag || host.touch.selectedItem) return;
     const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
     if (!inList(p)) return;
     drag = { id: e.pointerId, y: p.y, scroll, moved: false };
@@ -631,17 +695,23 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag;
     drag = null;
-    if (!tap || d.moved || busy || view !== "browse") return;
+    if (!tap || d.moved || busy || screens || (view !== "browse" && view !== "scores")) return;
     const p = toDesignSpace(renderer.canvas, e.clientX, e.clientY, viewScale());
     if (!inList(p)) return;
     const r = listRect(resolveView(renderer.canvas.width, renderer.canvas.height).viewH);
+    if (view === "scores") {
+      // a tap on a player's row opens their profile
+      const who = players[Math.floor((r.y0 + r.h + scroll - p.y) / SCORE_H)];
+      if (who) void openProfile(who.name);
+      return;
+    }
     const i = Math.floor((r.y0 + r.h + scroll - p.y) / CELL_H);
     if (levels[i]) { level = levels[i]; status = ""; show("info"); }
   };
   renderer.canvas.addEventListener("pointerup", (e) => endDrag(e, true));
   renderer.canvas.addEventListener("pointercancel", (e) => endDrag(e, false));
   renderer.canvas.addEventListener("wheel", (e) => {
-    if (view !== "browse" && view !== "scores") return;
+    if (screens || (view !== "browse" && view !== "scores")) return;
     e.preventDefault();
     scroll = Math.max(0, Math.min(maxScroll(), scroll + e.deltaY * (e.deltaMode === 1 ? 30 : 0.6)));
   }, { passive: false });
@@ -649,6 +719,7 @@ export async function startOnlineLevels(renderer: Renderer) {
   addEventListener("keydown", (e) => {
     if (jukeboxOpen()) { if (e.code === "Escape") closeJukebox(); return; }
     if (fade.leaving) return;
+    if (screens) { if (screens.key(e.code)) e.preventDefault(); return; }
     if (e.code === "Escape") { e.preventDefault(); goBack(); return; }
     if (view === "search") {
       if (e.code === "Enter") { e.preventDefault(); startSearch(0, field.value); }
@@ -848,7 +919,8 @@ export async function startOnlineLevels(renderer: Renderer) {
       if (face) drawUiSprite(renderer, F(FACE[face]), x0 + LIST.w - 22, mid + 1, { scale: 0.55 });
       if (p.hardest) {
         label(font, p.hardest, x0 + LIST.w - 42, mid + 6, 0.4, 1, [1, 1, 1], 1, 120);
-        if (p.hardestRank) label(font, p.hardestRank, x0 + LIST.w - 42, mid - 8, 0.3, 1, rgb(255, 200, 120), 1, 120);
+        if (p.hardestRank) label(font, p.hardestTier ? `${p.hardestRank} - ${tierLabel(p.hardestTier)}` : p.hardestRank,
+          x0 + LIST.w - 42, mid - 8, 0.3, 1, rgb(255, 200, 120), 1, 120);
       }
     });
     renderer.flush();
@@ -968,8 +1040,8 @@ export async function startOnlineLevels(renderer: Renderer) {
     const { scale, viewW, viewH } = resolveView(renderer.canvas.width, renderer.canvas.height);
     const key = `${view}:${viewW}:${viewH}`;
     if (key !== layout) { layout = key; build(viewW, viewH); }
-    if (view === "search") placeField(scale, viewH);
-    host.update(dt);
+    if (view === "search" || finding) placeField(scale, viewH);
+    if (screens) screens.update(dt); else host.update(dt);
     spin += dt;
 
     renderer.camera = { x: 0, y: 0, scale };
@@ -993,6 +1065,14 @@ export async function startOnlineLevels(renderer: Renderer) {
       } else label(font, status, 0, busy ? -34 : 0, 0.5);
     }
 
+    if (finding) {
+      // what is being typed, on a dark plate over the top of the table
+      const text = `Find player: ${field.value}${Math.floor(now / 400) % 2 ? "_" : " "}`;
+      const y = viewH / 2 - 22, w = Math.min(viewW - 40, Math.max(200, widthOf(font, text, 0.5) + 30));
+      nine(squareSmall, 0, y, w + 14, 34, [0, 0, 0], 0.97);
+      label(font, text, 0, y, 0.5, 0, [1, 1, 1], 1, w - 16);
+    }
+    screens?.draw(viewW, viewH);
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();
     // Jukebox's button, by the level page's song panel

@@ -9,6 +9,7 @@
 //   POST /score                   (Bearer) { kind, id, events, steps } -> { percent, verified }
 //   GET  /leaderboard                                        -> { players: [...] }
 //   GET  /leaderboard/level?kind=main|online&id=<n>          -> { scores: [...] }
+//   GET  /profile/search?q=<part of a name>                  -> { names: [...] }
 //   GET  /admin/pending, POST /admin/verdict, POST /admin/ban, POST /admin/rename  (admin key)
 //
 // What is stored about a person: the name, a salted PBKDF2 hash of the
@@ -336,7 +337,14 @@ const routes = {
         `SELECT s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
          WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 ORDER BY s.rank DESC, s.stars DESC, s.updated ASC LIMIT 1`,
       ).bind(r.name).first();
-      players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "" });
+      // the demons beaten at the player's highest difficulty, so the page can
+      // tell two of the same difficulty apart by their ladder tier
+      const { results: tops } = r.rank >= 10 ? await db.prepare(
+        `SELECT s.level_key AS key, s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
+         WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 AND s.rank = ? ORDER BY s.updated ASC LIMIT 40`,
+      ).bind(r.name, r.rank).all() : { results: [] };
+      players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "",
+        topDemons: tops.map((t) => ({ key: t.key, name: t.name })) });
     }
     return { players };
   },
@@ -392,7 +400,24 @@ const routes = {
     const p = await db.prepare("SELECT icons FROM profiles WHERE user_id = ?").bind(u.id).first();
     let icons = null;
     try { icons = p ? JSON.parse(p.icons) : null; } catch { icons = null; }
-    return { name: u.name, rank: place?.pos ?? 0, stars: t.stars, moons: 0, coins: t.coins, userCoins: t.userCoins, demons: t.demons, icons };
+    // what the player has beaten, hardest first
+    const { results: beaten } = await db.prepare(
+      `SELECT level_key AS key, level_name AS name, stars, rank, coins FROM scores
+       WHERE user_id = ? AND verified = 1 AND percent = 100 ORDER BY rank DESC, stars DESC, updated DESC LIMIT 200`,
+    ).bind(u.id).all();
+    const levels = beaten.map((b) => ({ key: b.key, name: b.name, stars: b.stars, difficulty: RANK_NAMES[b.rank] ?? "", coins: b.coins }));
+    return { name: u.name, rank: place?.pos ?? 0, stars: t.stars, moons: 0, coins: t.coins, userCoins: t.userCoins, demons: t.demons, icons,
+      completed: beaten.length, levels };
+  },
+  // players whose name starts with (then contains) what was typed
+  "GET /profile/search": async ({ db, request }) => {
+    const q = nameKey((new URL(request.url).searchParams.get("q") ?? "").slice(0, 20)).replace(/[\\%_]/g, "");
+    if (!q) return { names: [] };
+    const { results } = await db.prepare(
+      `SELECT name FROM users WHERE banned = 0 AND name_key LIKE ?
+       ORDER BY CASE WHEN name_key = ? THEN 0 WHEN name_key LIKE ? THEN 1 ELSE 2 END, name_key ASC LIMIT 20`,
+    ).bind(`%${q}%`, q, `${q}%`).all();
+    return { names: results.map((r) => r.name) };
   },
   "POST /profile/icons": async ({ db, request, now }) => {
     const user = await currentUser(db, request, now);

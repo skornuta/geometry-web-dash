@@ -20,7 +20,7 @@ import { LoadedFont } from "../engine/bmfont.ts";
 import { createTexture, loadAtlas, type SpriteFrame } from "../engine/atlas.ts";
 import { ASSET } from "../assetBase.ts";
 import {
-  AccountError, cloudLoad, cloudSave, getProfile, login, logout, register, session, type Profile,
+  AccountError, cloudLoad, cloudSave, getProfile, login, logout, register, session, type Profile, type ProfileLevel,
 } from "../gd/account.ts";
 import { mergeCloud, packCloud } from "../gd/cloudSave.ts";
 import { easedValue } from "../gd/easing.ts";
@@ -750,6 +750,10 @@ export const ICON_ROW_X = [-147.1, -104.5, -61.9, -19.3, 23.3, 59.9, 102.5, 147.
  * 0x3bfe80). Everything is laid out around the window's centre and scaled with
  * it as it pops in.
  */
+/** the box the beaten levels are listed in (the comment list's: 340x100 from y -103) and a row's height */
+const BEATEN_BOX = { left: -170, bottom: -103, w: 340, h: 100 };
+const BEATEN_ROW = 20;
+
 class ProfilePage implements Layer {
   private t = 0;
   private readonly fast = save.settings().fastMenu;
@@ -766,9 +770,17 @@ class ProfilePage implements Layer {
   private readonly refreshBtn: MenuItem;
   private readonly shipBtn: MenuItem;
   private readonly base = new Map<MenuItem, { x: number; y: number }>();
+  /** how far the list of beaten levels is scrolled, in design units */
+  private scroll = 0;
+  private readonly onWheel = (e: WheelEvent) => {
+    if (!this.profile?.levels?.length) return;
+    e.preventDefault();
+    this.scrollBy(e.deltaY * (e.deltaMode === 1 ? 30 : 0.6));
+  };
 
   constructor(private readonly scr: AccountScreens, private readonly name: string) {
     const S = scr.art.sprites;
+    scr.art.renderer.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     // close: the menu at (cx-210, cy+135), sizeMult 1.6
     this.close = this.place(new MenuItem({ id: "close", frame: S.require("GJ_closeBtn_001.png"), sizeMult: 1.6, onActivate: () => scr.remove(this) }), -210, 135);
     // refresh: (cx-210, cy-134), sizeMult 1.5; a 5 s cooldown ("upd_profile")
@@ -829,15 +841,60 @@ class ProfilePage implements Layer {
     this.spin += dt;
   }
 
+  private scrollBy(d: number) {
+    const n = this.profile?.levels?.length ?? 0;
+    this.scroll = Math.max(0, Math.min(Math.max(0, n * BEATEN_ROW - BEATEN_BOX.h), this.scroll + d));
+  }
+
   key(code: string) {
     if (code === "Escape") { this.scr.remove(this); return true; }
+    if (code === "ArrowDown") { this.scrollBy(BEATEN_ROW); return true; }
+    if (code === "ArrowUp") { this.scrollBy(-BEATEN_ROW); return true; }
     return false;
+  }
+
+  /**
+   * The levels the player has beaten, in the box the game keeps for comments
+   * (the port has none). Not the game's: one 20-unit row a level, hardest
+   * first - the name, then its difficulty and stars on the right.
+   */
+  private drawBeaten(levels: readonly ProfileLevel[], s: number) {
+    const { renderer, white, sprites, font, goldFont } = this.scr.art;
+    const B = BEATEN_BOX;
+    if (!levels.length) { drawText(renderer, goldFont, "No levels beaten yet", 0, -53 * s, 0.5 * s); return; }
+    renderer.flush();
+    const gl = renderer.ctx, c = renderer.canvas, k = this.scr.viewScale();
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(Math.round(c.width / 2 + B.left * s * k), Math.round(c.height / 2 + B.bottom * s * k), Math.round(B.w * s * k), Math.round(B.h * s * k));
+    const star = sprites.require("GJ_starsIcon_001.png");
+    levels.forEach((l, i) => {
+      const top = B.bottom + B.h + this.scroll - i * BEATEN_ROW, mid = top - BEATEN_ROW / 2;
+      if (top < B.bottom || top - BEATEN_ROW > B.bottom + B.h) return;
+      const shade = i % 2 === 0 ? 161 / 255 : 194 / 255;
+      renderer.draw(white.tex, white.texW, white.texH, white.frame, (B.left + B.w / 2) * s, mid * s, B.w * s, BEATEN_ROW * s, 0,
+        shade, shade * 0.55, shade * 0.3, 1);
+      const name = l.name || (l.key.startsWith("m") ? `Level ${l.key.slice(1)}` : `#${l.key.slice(1)}`);
+      drawText(renderer, font, name, (B.left + 8) * s, mid * s, limitScale(font, name, 170, 0.45) * s, 0, 0.5);
+      const right = B.left + B.w - 8;
+      if (l.stars > 0) {
+        drawUiSprite(renderer, star, (right - 6) * s, mid * s, { scale: 0.5 * s });
+        drawText(renderer, font, String(l.stars), (right - 15) * s, mid * s, 0.4 * s, 1, 0.5);
+      }
+      if (l.difficulty) drawText(renderer, goldFont, l.difficulty, (right - 38) * s, mid * s, limitScale(goldFont, l.difficulty, 90, 0.45) * s, 1, 0.5);
+    });
+    renderer.flush();
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   /** a `GJCommentListLayer` box (0x291dd0): the colour, its top and bottom edges, the two sides */
   private listBox(left: number, bottom: number, W: number, H: number, s: number) {
-    const { renderer, white, sprites } = this.scr.art;
+    const { renderer, white } = this.scr.art;
     renderer.draw(white.tex, white.texW, white.texH, white.frame, (left + W / 2) * s, (bottom + H / 2) * s, W * s, H * s, 0, 191 / 255, 114 / 255, 62 / 255, 1);
+    this.listEdges(left, bottom, W, H, s);
+  }
+
+  private listEdges(left: number, bottom: number, W: number, H: number, s: number) {
+    const { renderer, sprites } = this.scr.art;
     const top = sprites.require("GJ_commentTop_001.png"), side = sprites.require("GJ_commentSide_001.png");
     drawUiSprite(renderer, top, (left + W / 2) * s, (bottom + 4) * s, { scale: s, flipY: true });
     drawUiSprite(renderer, top, (left + W / 2) * s, (bottom + H - 4) * s, { scale: s });
@@ -915,6 +972,11 @@ class ProfilePage implements Layer {
         spr("gj_globalRankTxt_001.png", -124, 129);
         drawText(renderer, chatFont, String(p.rank), -124 * s, 117 * s, 0.6 * s);
       }
+      // what they have beaten, in the lower box (redrawn over by the box's own edges)
+      if (p.levels) {
+        this.drawBeaten(p.levels, s);
+        this.listEdges(-170, -103, 340, 100, s);
+      }
     } else if (this.failed) {
       drawText(renderer, goldFont, "Something went wrong...", 0, -53 * s, 0.6 * s);
     }
@@ -924,6 +986,6 @@ class ProfilePage implements Layer {
     this.menu.draw(renderer);
   }
 
-  dispose() {}
+  dispose() { this.scr.art.renderer.canvas.removeEventListener("wheel", this.onWheel); }
 }
 
