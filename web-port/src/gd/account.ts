@@ -84,6 +84,8 @@ export interface BoardPlayer {
   name: string; stars: number; completed: number; demons: number; hardest: string; hardestRank: string;
   /** the demons beaten at the player's highest difficulty, by the server's level key */
   topDemons?: { key: string; name: string }[];
+  /** the cube and colours from the player's garage; null until they have sent a kit */
+  icon?: { cube: number; col1: number; col2: number; glow: boolean } | null;
   /** the ladder tier of the hardest of them, once `rateBoard` has looked it up */
   hardestTier?: number;
 }

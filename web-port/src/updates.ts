@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16h",
+    date: "16 Dec 2026",
+    title: "Cubes on the leaderboard, and a rank for the hardest",
+    items: [
+      "Each player on the leaderboard now wears their own cube in their colours.",
+      "The Global Rank on a profile now goes by the hardest level beaten first, then stars.",
+    ],
+  },
+  {
     id: "2026-12-16g",
     date: "16 Dec 2026",
     title: "Player profiles and demon tiers on the leaderboard",

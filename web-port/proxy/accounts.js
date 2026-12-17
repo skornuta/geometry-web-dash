@@ -343,8 +343,12 @@ const routes = {
         `SELECT s.level_key AS key, s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
          WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 AND s.rank = ? ORDER BY s.updated ASC LIMIT 40`,
       ).bind(r.name, r.rank).all() : { results: [] };
+      // the cube and colours the row wears
+      const kit = await db.prepare("SELECT p.icons AS icons FROM profiles p JOIN users u ON u.id = p.user_id WHERE u.name = ?").bind(r.name).first();
+      let icon = null;
+      try { const k = kit ? JSON.parse(kit.icons) : null; if (k) icon = { cube: k.cube, col1: k.col1, col2: k.col2, glow: k.glow === true }; } catch { icon = null; }
       players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "",
-        topDemons: tops.map((t) => ({ key: t.key, name: t.name })) });
+        topDemons: tops.map((t) => ({ key: t.key, name: t.name })), icon });
     }
     return { players };
   },
@@ -389,10 +393,11 @@ const routes = {
               COALESCE(SUM(CASE WHEN level_key LIKE 'o%' THEN coins END), 0) AS userCoins
        FROM scores WHERE user_id = ? AND verified = 1`,
     ).bind(u.id).first();
-    // the board's own order (GET /leaderboard); no place without a completed level
+    // the global rank: the hardest level beaten first, then stars, then levels
+    // completed; no place without a completed level
     const place = await db.prepare(
       `SELECT pos FROM (
-         SELECT s.user_id AS id, ROW_NUMBER() OVER (ORDER BY SUM(s.stars) DESC, MAX(s.rank) DESC, COUNT(*) DESC, s.user_id ASC) AS pos
+         SELECT s.user_id AS id, ROW_NUMBER() OVER (ORDER BY MAX(s.rank) DESC, SUM(s.stars) DESC, COUNT(*) DESC, s.user_id ASC) AS pos
          FROM scores s JOIN users u ON u.id = s.user_id
          WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0 GROUP BY s.user_id
        ) WHERE id = ?`,

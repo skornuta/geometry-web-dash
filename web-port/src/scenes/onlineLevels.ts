@@ -34,6 +34,8 @@ import { onlineLevelOrbs, orbsAt } from "../gd/currency.ts";
 import { isCreator, leaderboard, searchProfiles, session, type BoardPlayer } from "../gd/account.ts";
 import { AccountScreens, loadAccountArt, type AccountArt } from "../ui/accountScreens.ts";
 import { IconSheets } from "../gd/iconSheets.ts";
+import { ICON_COUNTS, iconFrames } from "../gd/icons.ts";
+import { drawPlayerIcon } from "../ui/playerIcon.ts";
 import { rateBoard, sortBoard, type BoardSort } from "../gd/boardSort.ts";
 import { loadDemonTiers, tierLabel } from "../gd/demonTiers.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
@@ -503,6 +505,9 @@ export async function startOnlineLevels(renderer: Renderer) {
 
   // ---- a player's profile, over the leaderboard: the main menu's own window (ui/accountScreens.ts) ----
   const iconSheets = new IconSheets(renderer, sprites);
+  /** cubes whose sheet has been asked for, so a row asks once */
+  const cubesAsked = new Set<number>();
+  const validCube = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= ICON_COUNTS.cube ? n : 1);
   let screens: AccountScreens | null = null;
   let screensArt: Promise<AccountArt> | null = null;
   const openProfile = async (name: string) => {
@@ -896,15 +901,24 @@ export async function startOnlineLevels(renderer: Renderer) {
       const x0 = r.x0, mid = y0 + SCORE_H / 2;
       flat(x0 + LIST.w / 2, mid, LIST.w, SCORE_H, i % 2 === 0 ? CELL_ODD : CELL_EVEN);
       label(font, `${i + 1}`, x0 + 22, mid + 0.5, 0.55, 0, i < 3 ? GOLD : [1, 1, 1], 1, 34);
-      if (p.name === me) label(font, p.name, x0 + 46, mid + 8.5, 0.5, -1, MINE, 1, 150);
-      else label(goldFont, p.name, x0 + 46, mid + 8.5, 0.7, -1, [1, 1, 1], 1, 150);
+      // the player's cube in their colours, before the name (not the game's row; the default kit until one is sent)
+      const cube = validCube(p.icon?.cube);
+      if (sprites.has(iconFrames("cube", cube).main)) {
+        drawPlayerIcon(renderer, sprites, "cube", cube, x0 + 56, mid, 0.85,
+          { col1: p.icon?.col1 ?? 0, col2: p.icon?.col2 ?? 3, glow: p.icon?.glow ?? false });
+      } else if (!cubesAsked.has(cube)) {
+        cubesAsked.add(cube);
+        void iconSheets.load("cube", cube).catch(() => {});
+      }
+      if (p.name === me) label(font, p.name, x0 + 76, mid + 8.5, 0.5, -1, MINE, 1, 130);
+      else label(goldFont, p.name, x0 + 76, mid + 8.5, 0.7, -1, [1, 1, 1], 1, 130);
       // the site's maker wears a crown after the name
       if (isCreator(p.name)) {
-        const w = Math.min(150, p.name === me ? widthOf(font, p.name, 0.5) : widthOf(goldFont, p.name, 0.7));
+        const w = Math.min(130, p.name === me ? widthOf(font, p.name, 0.5) : widthOf(goldFont, p.name, 0.7));
         const cr = crown ??= crownTexture(renderer);
-        renderer.draw(cr.tex, cr.texW, cr.texH, cr.frame, x0 + 46 + w + 11, mid + 9.5, 16, 12.5, 0, 1, 1, 1, 1);
+        renderer.draw(cr.tex, cr.texW, cr.texH, cr.frame, x0 + 76 + w + 11, mid + 9.5, 16, 12.5, 0, 1, 1, 1, 1);
       }
-      let x = x0 + 46;
+      let x = x0 + 76;
       const stat = (icon: string, n: number, lit: boolean) => {
         const text = `${n}`;
         label(font, text, x, mid - 9.5, 0.4, -1, lit ? [1, 1, 1] : rgb(225, 225, 225));

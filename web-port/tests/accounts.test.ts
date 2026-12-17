@@ -118,7 +118,7 @@ test("a score is what the replay reaches, not what the page says", async () => {
   await run(2, [{ step: 5, hold: true }]);
   await run(2, []); // a worse run later does not lower the score
   const board = (await s.call("GET", "/leaderboard")).body.players;
-  assert.deepEqual(board, [{ name: "Dasher", stars: 13, completed: 2, demons: 1, hardest: "Level 2", hardestRank: "Hard Demon", topDemons: [{ key: "o2", name: "Level 2" }] }]);
+  assert.deepEqual(board, [{ name: "Dasher", stars: 13, completed: 2, demons: 1, hardest: "Level 2", hardestRank: "Hard Demon", topDemons: [{ key: "o2", name: "Level 2" }], icon: null }]);
   // the profile lists what was beaten, hardest first, and a name can be searched by a part of it
   const prof = (await s.call("GET", "/profile?name=dasher")).body;
   assert.equal(prof.completed, 2);
