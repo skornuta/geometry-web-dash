@@ -12,7 +12,7 @@ for f in gd verify; do
     --outfile="$OUT/api/$f.mjs" --log-level=warning
 done
 cat > "$OUT/vercel.json" <<'JSON'
-{ "functions": { "api/*.mjs": { "maxDuration": 60, "memory": 1024 } } }
+{ "functions": { "api/*.mjs": { "maxDuration": 15, "memory": 1024 } } }
 JSON
 echo '{ "name": "gd-relay-helper", "private": true, "type": "module" }' > "$OUT/package.json"
 

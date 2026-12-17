@@ -29,11 +29,17 @@ export interface RunResult {
   coins: number;
 }
 
+/** thrown when a replay runs past its deadline; the run is left waiting, not judged */
+export class ReplayTooLong extends Error {
+  constructor() { super("the replay took too long"); this.name = "ReplayTooLong"; }
+}
+
 /**
  * Play `events` from the start of the level for at most `steps` steps.
  * `mainLevel` is the main level's number (its progress may run on a clock).
+ * `deadline` (a `performance.now()` time) stops a replay that runs past it.
  */
-export function replayRun(level: Level, world: CollisionWorld, events: readonly RunEvent[], steps: number, mainLevel = 0): RunResult {
+export function replayRun(level: Level, world: CollisionWorld, events: readonly RunEvent[], steps: number, mainLevel = 0, deadline = Infinity): RunResult {
   const s = createSim(0, SPEEDS[1], level);
   const length = s.levelLength;
   const timestamp = LEVEL_TIMESTAMP.get(mainLevel) ?? 0;
@@ -47,6 +53,7 @@ export function replayRun(level: Level, world: CollisionWorld, events: readonly 
       if (e.hold !== undefined) holding = e.hold;
     }
     simStep(s, world, STEP, holding);
+    if ((s.steps & 1023) === 0 && performance.now() > deadline) throw new ReplayTooLong();
     if (!s.dead) best = Math.max(best, progressPercent(s.player.x, length, s.steps, timestamp));
   }
   const completed = s.ended && !s.dead;
