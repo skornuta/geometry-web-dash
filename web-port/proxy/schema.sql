@@ -31,3 +31,8 @@ CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT
 CREATE TABLE IF NOT EXISTS cloud (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);
+-- indexes, so the board, a level's board, the waiting runs and the clear-out read only the rows they need
+CREATE INDEX IF NOT EXISTS scores_done ON scores (user_id, rank, stars) WHERE verified = 1 AND percent = 100;
+CREATE INDEX IF NOT EXISTS scores_level ON scores (level_key, verified, percent DESC);
+CREATE INDEX IF NOT EXISTS scores_waiting ON scores (updated) WHERE verified = 0;
+CREATE INDEX IF NOT EXISTS upstream_fetched ON upstream (fetched);

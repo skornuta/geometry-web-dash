@@ -70,10 +70,11 @@ const PRUNE_OLDEST = 400;
  * `PRUNE_OLDEST` too. The table only ever held copies of the level server's answers.
  */
 export async function prune(db, now, hard = false) {
+  // key ranges ("x?" up to "x@") and the age come first, so the indexes are used, not the whole table
   for (const [endpoint, age] of Object.entries(KEPT_FOR)) {
-    await db.prepare("DELETE FROM upstream WHERE key LIKE ? AND fetched < ?").bind(`${endpoint}?%`, now - age).run();
+    await db.prepare("DELETE FROM upstream WHERE fetched < ? AND key >= ? AND key < ?").bind(now - age, `${endpoint}?`, `${endpoint}@`).run();
   }
-  await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream WHERE key LIKE 'downloadGJLevel22.php?%' LIMIT ?)").bind(OLD_LEVELS_A_PRUNE).run();
+  await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream WHERE key >= 'downloadGJLevel22.php?' AND key < 'downloadGJLevel22.php@' LIMIT ?)").bind(OLD_LEVELS_A_PRUNE).run();
   if (hard) {
     await db.prepare("DELETE FROM upstream WHERE key IN (SELECT key FROM upstream ORDER BY fetched LIMIT ?)").bind(PRUNE_OLDEST).run();
   }
@@ -91,7 +92,8 @@ export function bridgedUpstream(o) {
     if (!BRIDGE_ENDPOINTS.has(endpoint)) throw new Error("unknown question");
     const key = `${endpoint}?${new URLSearchParams(Object.entries(fields).sort()).toString()}`;
     const unkept = o.skip?.has(endpoint) ?? false;
-    const kept = unkept ? null : await o.db.prepare("SELECT body, fetched FROM upstream WHERE key = ?").bind(key).first();
+    // a database that refuses (over its daily reads) leaves the level server still asked
+    const kept = unkept ? null : await o.db.prepare("SELECT body, fetched FROM upstream WHERE key = ?").bind(key).first().catch(() => null);
     if (kept && now() - kept.fetched < FRESH[endpoint]) return kept.body;
     let problem = "";
     try {

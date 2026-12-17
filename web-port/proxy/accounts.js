@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS profiles (user_id INTEGER PRIMARY KEY, icons TEXT NOT
 CREATE TABLE IF NOT EXISTS cloud (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
 -- the level server's answers, kept so they are served while no host is connected (bridge.js)
 CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);
+-- indexes, so the board, a level's board, the waiting runs and the clear-out read only the rows they need
+CREATE INDEX IF NOT EXISTS scores_done ON scores (user_id, rank, stars) WHERE verified = 1 AND percent = 100;
+CREATE INDEX IF NOT EXISTS scores_level ON scores (level_key, verified, percent DESC);
+CREATE INDEX IF NOT EXISTS scores_waiting ON scores (updated) WHERE verified = 0;
+CREATE INDEX IF NOT EXISTS upstream_fetched ON upstream (fetched);
 `;
 
 /** changes to a database made before the table above had them; each may fail once it is applied */
@@ -76,6 +81,10 @@ const MAX_BODY = 600 * 1024;
 export const MAX_EVENTS = 40000;
 /** ten minutes of play at 240 steps a second */
 export const MAX_STEPS = 240 * 600;
+/** how long one reading of the leaderboard is served */
+const BOARD_MS = 60 * 1000;
+/** each database's last reading of the board */
+const boards = new WeakMap();
 
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -180,6 +189,7 @@ const levelKey = (kind, id) => `${kind === "main" ? "m" : "o"}${id}`;
 
 /** keep the better of the stored score and this one */
 async function storeScore(db, userId, key, s, now) {
+  boards.delete(db);
   const old = await db.prepare("SELECT percent, verified, coins FROM scores WHERE user_id = ? AND level_key = ?").bind(userId, key).first();
   // a later verified completion can add coins without beating the percentage
   if (old && old.verified && s.verified && (s.coins ?? 0) > old.coins) {
@@ -322,10 +332,17 @@ const routes = {
     return { percent: claimed, verified: false };
   },
 
-  "GET /leaderboard": async ({ db }) => {
+  "GET /leaderboard": async ({ db, now }) => {
+    // the board is the same for everyone: one reading serves a minute of visitors
+    const board = boards.get(db);
+    if (board && now - board.at < BOARD_MS) return board.out;
+    const cache = globalThis.caches?.default;
+    const cacheKey = "https://leaderboard.cache/v1";
+    const hit = cache ? await cache.match(cacheKey).catch(() => null) : null;
+    if (hit) { const out = await hit.json(); boards.set(db, { at: now, out }); return out; }
     // only completed, verified levels count; a banned account is not listed
     const { results } = await db.prepare(
-      `SELECT u.name AS name, SUM(s.stars) AS stars, MAX(s.rank) AS rank, COUNT(*) AS completed,
+      `SELECT u.id AS id, u.name AS name, SUM(s.stars) AS stars, MAX(s.rank) AS rank, COUNT(*) AS completed,
               SUM(CASE WHEN s.rank >= 10 THEN 1 ELSE 0 END) AS demons
        FROM scores s JOIN users u ON u.id = s.user_id
        WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0
@@ -334,23 +351,26 @@ const routes = {
     const players = [];
     for (const r of results) {
       const top = await db.prepare(
-        `SELECT s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
-         WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 ORDER BY s.rank DESC, s.stars DESC, s.updated ASC LIMIT 1`,
-      ).bind(r.name).first();
+        `SELECT level_name AS name FROM scores
+         WHERE user_id = ? AND verified = 1 AND percent = 100 ORDER BY rank DESC, stars DESC, updated ASC LIMIT 1`,
+      ).bind(r.id).first();
       // the demons beaten at the player's highest difficulty, so the page can
       // tell two of the same difficulty apart by their ladder tier
       const { results: tops } = r.rank >= 10 ? await db.prepare(
-        `SELECT s.level_key AS key, s.level_name AS name FROM scores s JOIN users u ON u.id = s.user_id
-         WHERE u.name = ? AND s.verified = 1 AND s.percent = 100 AND s.rank = ? ORDER BY s.updated ASC LIMIT 40`,
-      ).bind(r.name, r.rank).all() : { results: [] };
+        `SELECT level_key AS key, level_name AS name FROM scores
+         WHERE user_id = ? AND verified = 1 AND percent = 100 AND rank = ? ORDER BY updated ASC LIMIT 40`,
+      ).bind(r.id, r.rank).all() : { results: [] };
       // the cube and colours the row wears
-      const kit = await db.prepare("SELECT p.icons AS icons FROM profiles p JOIN users u ON u.id = p.user_id WHERE u.name = ?").bind(r.name).first();
+      const kit = await db.prepare("SELECT icons FROM profiles WHERE user_id = ?").bind(r.id).first();
       let icon = null;
       try { const k = kit ? JSON.parse(kit.icons) : null; if (k) icon = { cube: k.cube, col1: k.col1, col2: k.col2, glow: k.glow === true }; } catch { icon = null; }
       players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "",
         topDemons: tops.map((t) => ({ key: t.key, name: t.name })), icon });
     }
-    return { players };
+    const out = { players };
+    boards.set(db, { at: now, out });
+    if (cache) await cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Cache-Control": "max-age=60" } })).catch(() => {});
+    return out;
   },
 
   "GET /leaderboard/level": async ({ db, url }) => {
@@ -425,6 +445,7 @@ const routes = {
     return { names: results.map((r) => r.name) };
   },
   "POST /profile/icons": async ({ db, request, now }) => {
+    boards.delete(db);
     const user = await currentUser(db, request, now);
     const body = await readJson(request);
     // only small whole numbers and a flag: what the garage can choose
@@ -442,11 +463,13 @@ const routes = {
 
   "GET /admin/pending": async ({ db, env, request }) => {
     requireAdmin(request, env);
+    boards.delete(db);
     const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE verified = 0 AND run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
     return { runs: results.map((r) => ({ user: r.user_id, level: r.level_key, claimed: r.percent, run: JSON.parse(r.run) })) };
   },
   "POST /admin/verdict": async ({ db, env, request, now }) => {
     requireAdmin(request, env);
+    boards.delete(db);
     const { user, level, percent, meta, coins } = await readJson(request);
     const kept = await db.prepare("SELECT coins FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).first();
     // the verifier's own reading of the level, for a run stored without one
@@ -463,6 +486,7 @@ const routes = {
   },
   "POST /admin/ban": async ({ db, env, request }) => {
     requireAdmin(request, env);
+    boards.delete(db);
     const { name, banned } = await readJson(request);
     const r = await db.prepare("UPDATE users SET banned = ? WHERE name_key = ?").bind(banned === false ? 0 : 1, nameKey(String(name))).run();
     if (banned !== false) await db.prepare("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE name_key = ?)").bind(nameKey(String(name))).run();
@@ -470,6 +494,7 @@ const routes = {
   },
   "POST /admin/rename": async ({ db, env, request }) => {
     requireAdmin(request, env);
+    boards.delete(db);
     const { name, to } = await readJson(request);
     const bad = nameProblem(to);
     if (bad) refuse(400, bad);
