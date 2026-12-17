@@ -792,3 +792,14 @@ test("a free-mode portal's camera settings (112 / 113 / 114) stay until another 
   assert.equal(p.freeMode, false);
   assert.equal(p.camEasing, 30);
 });
+
+test("the spider draws a floor and a ceiling 270 apart, the floor where its band rests", async () => {
+  const { groundPair, bandFor } = await import("../src/gd/camera.ts");
+  assert.deepEqual(groundPair("spider", 1080), { floor: 960, ceiling: 1230 });
+  // the drawn pair is the one the spider stands on and hangs from: its reach is the same short of each
+  const band = bandFor("spider", false)!;
+  assert.equal((1080 - band.below) - 960, 1230 - (1080 + band.above));
+  assert.deepEqual(groundPair("ship", 1080), { floor: 930, ceiling: 1230 });
+  assert.deepEqual(groundPair("ball", 1080), { floor: 960, ceiling: 1200 });
+  assert.equal(groundPair("cube", 1080), null);
+});

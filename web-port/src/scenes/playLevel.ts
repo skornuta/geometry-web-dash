@@ -104,7 +104,7 @@ import { EndSequence } from "../gd/endSequence.ts";
 import { GhostTrail, ghostIcon, type GhostPose } from "../gd/ghostTrail.ts";
 import { easedValue } from "../gd/easing.ts";
 import { groupAnchor, moveWithCamera, proximityVolume, type SongRequest, type Trigger } from "../gd/triggers.ts";
-import { scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
+import { groundPair, scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
 import type { CustomLevel } from "../gd/gmd.ts";
 import {
   createEndViewTextures, drawEndFlash, drawEndGhosts, drawEndPortal, drawEndScreen, drawEndWorld,
@@ -2993,7 +2993,10 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         ? (player.cameraYCenter + sim.dual.player.cameraYCenter) / 2
         : player.cameraYCenter;
       // Options trigger 161 hides the ground (`toggleGroundVisibility`)
+      // the spider's pair is not centred: 270 apart, from the 240 band's floor
+      const spider = !player.freeMode && !sim.dual && player.mode === "spider" ? groundPair("spider", centre, zoom) : null;
       if (sim.triggers?.rt.options.hideGround) { /* hidden */ }
+      else if (spider) scene.drawGround(vX, vY, zvW, zvH, spider.floor, spider.ceiling);
       else if (edge > 0) scene.drawGround(vX, vY, zvW, zvH, Math.max(0, centre - edge), centre + edge);
       else scene.drawGround(vX, vY, zvW, zvH);
     }

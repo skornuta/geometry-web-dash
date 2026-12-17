@@ -19,6 +19,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16f",
+    date: "16 Dec 2026",
+    title: "The spider has its floor and ceiling",
+    items: [
+      "Spider parts now draw the floor and the ceiling around the spider, as the game does, so levels built against them no longer show gaps at the top and bottom.",
+    ],
+  },
+  {
     id: "2026-12-16e",
     date: "16 Dec 2026",
     title: "Golden Best, and saves that carry everything",

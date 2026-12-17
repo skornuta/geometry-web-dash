@@ -152,6 +152,21 @@ export function bandFor(mode: Gamemode, mini: boolean, zoom = 1): { below: numbe
 }
 
 /**
+ * Where the floor and ceiling a mode draws sit around the camera centre, or
+ * null for a mode with the level floor alone. The fliers' pair is 300 apart
+ * and the ball's 240, centred; the spider's is 270 apart (`getModeHeight`,
+ * win 0x211d50) with its floor where the 240 band puts it, as `bandFor` has it.
+ */
+export function groundPair(mode: Gamemode, centre: number, zoom = 1): { floor: number; ceiling: number } | null {
+  const base = mode === "swing" ? 150 : BAND_EDGE[mode];
+  if (base === undefined) return null;
+  const edge = scaledBandEdge(base, zoom);
+  const floor = Math.max(0, centre - edge);
+  if (mode === "spider") return { floor, ceiling: centre - edge + scaledBandEdge(SPIDER_HEIGHT / 2, zoom) * 2 };
+  return { floor, ceiling: centre + edge };
+}
+
+/**
  * The camera centre a gamemode portal installs. Below a mode-specific height
  * the game snaps to a fixed value, otherwise it quantises the portal's y to the
  * 30-unit grid.
