@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16d",
+    date: "16 Dec 2026",
+    title: "Particle objects show their particles",
+    items: [
+      "The bubble and fire particle objects now show their particles in the object's own colours, instead of the editor's \"P\" box.",
+      "The jukebox button is gone from the pause screen.",
+    ],
+  },
+  {
     id: "2026-12-16c",
     date: "16 Dec 2026",
     title: "Glowing particles fade like the game's",

@@ -61,7 +61,6 @@ import { AudioEngine } from "../engine/audio.ts";
 import { RELAY } from "../gd/online.ts";
 import { sfxSources, songSources } from "../gd/audioPaths.ts";
 import { activeNongs, jukeboxSongId, levelAudio, sfxKey, type NongPlay } from "../gd/jukebox.ts";
-import { closeJukebox, jukeboxButton, jukeboxOpen, openJukebox, type JukeEntry } from "../ui/jukeboxPopup.ts";
 import { AudioEffects, newPulse, stepPulse } from "../gd/audioPulse.ts";
 import { AUDIO_STRINGS } from "../gd/audioStrings.ts";
 import { LoadedFont } from "../engine/bmfont.ts";
@@ -764,7 +763,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     void audio.playMusic(music, () => songOffset + nongOffset + (sim.triggers?.rt.time ?? 0));
   };
   const restartMusic = () => { prepared.clear(); proxEffects.clear(); audio.clearProximity(); if (musicStarted) startMusic(); };
-  // Jukebox's button, on the pause menu; a change restarts the music where the level is
   /** a sound's file: the player's own if Jukebox has one chosen for it */
   const sfxFiles = (id: number) => { const n = nongs.get(sfxKey(id)); return n ? [n.url] : sfxSources(id, ASSET, RELAY); };
   // every other song the level's triggers can start is fetched now, so it is at hand when asked for
@@ -773,19 +771,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     audio.prefetch(used.songs.filter((id) => !nongs.has(id)).map((id) => songSources(id, ASSET, RELAY)));
     for (const id of used.sfx.slice(0, 48)) if (!nongs.has(sfxKey(id))) audio.prepare(sfxSources(id, ASSET, RELAY));
   }
-  const jukeEntries = (): JukeEntry[] => {
-    const used = levelAudio(scene.level.objects);
-    return [
-      ...(jukeSong === null ? [] : [{ song: jukeSong, artist: (custom?.customSongId && custom.songNames?.[custom.customSongId]?.artist) || "",
-        name: custom?.customSongId ? custom.songNames?.[custom.customSongId]?.name || `Song ${custom.customSongId}` : LEVELS[(custom ? custom.songLevel ?? 1 : levelNum) - 1]?.name ?? "Main song" }]),
-      ...used.songs.filter((id) => id !== jukeSong).map((id) => ({ song: id, name: custom?.songNames?.[id]?.name || `Song ${id}`, artist: custom?.songNames?.[id]?.artist ?? "" })),
-      ...used.sfx.map((id) => ({ song: sfxKey(id), name: `Sound ${id}`, artist: "" })),
-    ];
-  };
-  const jukeBtn = !jukeEntries().length ? null : jukeboxButton(() => openJukebox(jukeEntries(),
-    () => { void activeNongs().then((m) => { nongs = m; applyNong(); if (musicStarted) { audio.stopMusic(); startMusic(); } }); },
-    custom?.onlineId));
-  if (jukeBtn) { jukeBtn.style.left = "calc(100% - 36px)"; jukeBtn.style.top = "calc(100% - 36px)"; jukeBtn.style.width = jukeBtn.style.height = "46px"; }
   // The music pulse the orbs and pulsing balls beat with (`gd/audioPulse.ts`):
   // an official song's audio string drives `AudioEffectsLayer`; a song without
   // one (Dash) pulses from the music's own peak level (`updateMetering`).
@@ -1435,8 +1420,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   };
 
   addEventListener("keydown", (e) => {
-    // Jukebox's popup has the keyboard while it is up
-    if (jukeboxOpen()) { if (e.code === "Escape") closeJukebox(); return; }
     if (gameOptions) {
       if (e.code === "Escape") { e.preventDefault(); closeGameOptions(); }
       return;
@@ -1883,7 +1866,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     checkpoints.unlimited = gh.checkpointLimit;
     if (pfx1) pfx1.forceStreak = gh.trailAlwaysOn;
     if (pfx2) pfx2.forceStreak = gh.trailAlwaysOn;
-    if (jukeBtn) jukeBtn.style.display = paused && !completed && !gigaHackOpen() ? "block" : "none";
     renderer.canvas.style.cursor = gh.lockCursor && !paused && !gigaHackOpen() && !sim.ended ? "none" : "";
     debugFlags.hazardScale = gh.hitboxMultiplier ? gh.hitboxScale : 1;
     // Noclip Tint: a red wash that fades, set off by each skipped death

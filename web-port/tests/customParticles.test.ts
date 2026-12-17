@@ -135,3 +135,26 @@ test("a gradient trigger's HSV is read per end, and only when switched on", asyn
   props.set(42, "1");
   assert.ok(Math.abs(gradientHsv(props, true)!.hsv.v - 0.5) < 1e-6);
 });
+
+test("the plist particle objects take their colours and scale as claimParticle sets them", async () => {
+  const { PLIST_PARTICLE_OBJECTS, plistParticleColors, scaledDefaults } = await import("../src/gd/particleObjects.ts");
+  const { cfg } = customParticleConfig(DASH)!;
+  const base = { ...cfg, startColor: [1, 1, 1, 0.75] as [number, number, number, number], startSize: 8, startSizeVar: 2, endSize: 1,
+    posVarX: 40, posVarY: 0, speed: 15, speedVar: 5, mode: "gravity" as const };
+  const main = { r: 0.2, g: 0.4, b: 0.6 }, detail = { r: 0.9, g: 0.8, b: 0.7 };
+  // 1700 (bubbleEffect): the object's colour at the plist's start alpha, fading to its detail colour at 0
+  const bubble = PLIST_PARTICLE_OBJECTS.get(1700)!;
+  assert.equal(bubble.plist, "bubbleEffect");
+  assert.equal(bubble.grouped, true);
+  assert.deepEqual(plistParticleColors(bubble, base, main, detail), { start: [0.2, 0.4, 0.6, 0.75], end: [0.9, 0.8, 0.7, 0] });
+  // 1586 (fireballEffect): the detail colour at alpha 1, fading to the object's colour at 0
+  const fire = PLIST_PARTICLE_OBJECTS.get(1586)!;
+  assert.equal(fire.plist, "fireballEffect");
+  assert.equal(fire.grouped, false);
+  assert.deepEqual(plistParticleColors(fire, base, main, detail), { start: [0.9, 0.8, 0.7, 1], end: [0.2, 0.4, 0.6, 0] });
+  // loadScaledDefaults: sizes, position variance and speed by the object's scale; nothing else
+  const s = scaledDefaults(base, 2);
+  assert.deepEqual([s.startSize, s.startSizeVar, s.endSize, s.posVarX, s.speed, s.speedVar], [16, 4, 2, 80, 30, 10]);
+  assert.equal(s.life, base.life);
+  assert.equal(scaledDefaults({ ...base, mode: "radius" }, 2).speed, 15);
+});

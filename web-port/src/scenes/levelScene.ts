@@ -20,7 +20,9 @@ import {
 } from "../gd/glow.ts";
 import { invisibleFade } from "../gd/invisible.ts";
 import { AUDIO_SCALE, KEY_NO_AUDIO_SCALE, audioScaleFactor } from "../gd/audioPulse.ts";
-import { CCEmitter, additiveQuad } from "../engine/ccparticles.ts";
+import { CCEmitter, additiveQuad, particleConfigFromPlist, type ParticleConfig } from "../engine/ccparticles.ts";
+import { parsePlist } from "../engine/plist.ts";
+import { PLIST_PARTICLE_OBJECTS, plistParticleColors, scaledDefaults, type PlistParticleObject } from "../gd/particleObjects.ts";
 import { portalBackId } from "../gd/portalBacks.ts";
 import { rodBallFor, rodBallFrame, rodAsDrawn } from "../gd/rodBalls.ts";
 import { pitFrames } from "../gd/pits.ts";
@@ -760,6 +762,17 @@ export class LevelScene {
     ]);
     s.font = font;
     names.forEach((n, i) => s.sheets.set(n, loaded[i]));
+    // the plist particle objects' systems and their two loose textures
+    const plists = new Set<string>();
+    for (const o of s.level.objects) { const sp = PLIST_PARTICLE_OBJECTS.get(o.id); if (sp) plists.add(sp.plist); }
+    await Promise.all([...plists].map(async (n) => {
+      try {
+        const xml = await fetch(`${ASSET}${n}.plist`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.text(); });
+        const cfg = particleConfigFromPlist(parsePlist(xml) as Record<string, unknown>);
+        s.plistParticles.set(n, cfg);
+        if (!s.looseParticleTex.has(cfg.texture)) s.looseParticleTex.set(cfg.texture, await loadLooseTexture(renderer, `${ASSET}${cfg.texture}`));
+      } catch (e) { console.warn(`particle plist ${n} unavailable`, e); }
+    }));
     s.bgTex = bgTex;
     s.bgTexes.set(bgId, bgTex);
     s.ground2Tex = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(groundId)}_2_001-hd.png`)
@@ -863,6 +876,9 @@ export class LevelScene {
    * their object is in view — see `gd/customParticles.ts` and `stepParticles`.
    */
   private particles: CustomParticle[] = [];
+  /** the plists of `PLIST_PARTICLE_OBJECTS` this level needs, and the loose textures they name */
+  private readonly plistParticles = new Map<string, ParticleConfig>();
+  private readonly looseParticleTex = new Map<string, Tex>();
   /** the skewed axes of the object being emitted (`axesOf`), or null */
   private curAxes: { ax: number; ay: number } | null = null;
   /** the vertex modifiers of the sprite being emitted, and the object's whole list (`gd/vertexMods.ts`) */
@@ -1345,8 +1361,12 @@ export class LevelScene {
       }
       return;
     }
-    // invisible on purpose: art exists, but only for the editor
-    if (INVISIBLE_GAMEPLAY_BLOCKS.has(o.id)) {
+    // invisible on purpose: art exists, but only for the editor. The plist
+    // particle objects (1586, 1700) are their system alone in a level; their
+    // sprite is the editor's "P" button (`gd/particleObjects.ts`).
+    // APPROXIMATION: that the game hides the button in play is taken from how
+    // the levels look, not from the code that hides it.
+    if (INVISIBLE_GAMEPLAY_BLOCKS.has(o.id) || PLIST_PARTICLE_OBJECTS.has(o.id)) {
       this.skipped++;
       this.skippedInvisible++;
       return;
@@ -1575,6 +1595,26 @@ export class LevelScene {
   private collectParticles(layerOf: (o: LevelObject) => number) {
     this.particles = [];
     this.level.objects.forEach((o, i) => {
+      const spec = PLIST_PARTICLE_OBJECTS.get(o.id);
+      if (spec) {
+        // hidden (key 135) or No Particles (key 507, `createAndAddParticle` win 0x198b9a makes none)
+        if (propBool(o.props, GLOW_OFF_KEYS.NO_GLOW_135) || propBool(o.props, 507)) return;
+        const base = this.plistParticles.get(spec.plist);
+        if (!base) return;
+        const def = OBJECT_DEFS.get(o.id);
+        this.particles.push({
+          obj: i, z: layerOf(o), cfg: spec.scaledDefaults ? scaledDefaults(base, propFloat(o.props, P.SCALE, 1) || 1) : base,
+          plist: spec, loose: this.looseParticleTex.get(base.texture),
+          grouped: spec.grouped, groups: parseGroups(o), quick: false, animate: false,
+          seen: -Infinity, pending: false, useColor: true, uniform: false,
+          mainCh: propInt(o.props, P.MAIN_COLOR, 0) || (def?.primaryCh ?? 1011),
+          secCh: propInt(o.props, P.SECONDARY_COLOR, 0) || (def?.secondaryCh ?? 1011),
+          mainHsv: slotHsv(o.props, P.MAIN_HSV_ENABLED, P.MAIN_HSV),
+          secHsv: slotHsv(o.props, P.SECONDARY_HSV_ENABLED, P.SECONDARY_HSV),
+          e: null,
+        });
+        return;
+      }
       if (o.id !== CUSTOM_PARTICLE_ID || propBool(o.props, GLOW_OFF_KEYS.NO_GLOW_135)) return;
       const made = customParticleConfig(o.props.get(KEY_PARTICLE_DATA));
       if (!made) return;
@@ -1732,7 +1772,7 @@ export class LevelScene {
         // every copy sits on the spawn point. Each takes its source's
         // rotation + rot and scale × scale.
         const main = this.groupMainObject(req.group);
-        for (const src of this.particles.filter((q) => !q.oneShot && q.groups.includes(req.group))) {
+        for (const src of this.particles.filter((q) => !q.oneShot && !q.plist && q.groups.includes(req.group))) {
           const so = this.level.objects[src.obj];
           let x = at.x, y = at.y;
           if (main) {
@@ -1790,7 +1830,8 @@ export class LevelScene {
           e.scaleY = psy === psx ? undefined : psy;
         } else {
           e.positionType = "relative";
-          e.cfg.angle = p.cfg.angle - rot;
+          // (1586 keeps its plist's angle: `claimParticle` turns it to 0, win 0x198fab)
+          if (!p.plist) e.cfg.angle = p.cfg.angle - rot;
         }
         e.x = x; e.y = o.y + dy;
         // the settings — colours included — are applied when the system is
@@ -1811,7 +1852,15 @@ export class LevelScene {
 
   private colorParticles(p: CustomParticle, e: CCEmitter) {
     let main = this.liveRgba(p.mainCh, this.boundChannel(p.mainCh) ?? WHITE);
-    e.cfg.additive = p.struct.additive || main.blend === "additive";
+    e.cfg.additive = (p.struct?.additive ?? p.cfg.additive) || main.blend === "additive";
+    if (p.plist) {
+      let det = this.liveRgba(p.secCh, this.boundChannel(p.secCh) ?? WHITE);
+      if (p.mainHsv) main = this.hsvShift(main, p.mainHsv.hsv, p.mainHsv.key);
+      if (p.secHsv) det = this.hsvShift(det, p.secHsv.hsv, p.secHsv.key);
+      const c = plistParticleColors(p.plist, p.cfg, main, det);
+      e.cfg.startColor = c.start; e.cfg.endColor = c.end;
+      return;
+    }
     if (!p.useColor && !p.uniform) return;
     let sec = this.liveRgba(p.secCh, this.boundChannel(p.secCh) ?? WHITE);
     // the colours are the object's own (`getColor`, win 0x4a0325), which carry its HSV (41/43, 42/44)
@@ -1832,8 +1881,9 @@ export class LevelScene {
     for (; k < this.particles.length && this.particles[k].z <= z; k++) {
       const p = this.particles[k];
       const e = p.e;
-      if (!e || !e.count || !sheet) continue;
-      const frame = sheet.atlas.get(p.cfg.texture);
+      const tex = p.loose ?? sheet;
+      if (!e || !e.count || !tex) continue;
+      const frame = p.loose ? p.loose.frame : sheet!.atlas.get(p.cfg.texture);
       if (!frame) continue;
       let alpha = 1;
       if (this.rt) {
@@ -1850,7 +1900,7 @@ export class LevelScene {
       e.forEach((q) => {
         if (add) additiveQuad(q, alpha, c);
         else { c[0] = q.r; c[1] = q.g; c[2] = q.b; c[3] = q.a * alpha; }
-        this.renderer.draw(sheet.tex, sheet.texW, sheet.texH, frame, q.x, q.y, q.size, q.size, q.rot,
+        this.renderer.draw(tex.tex, tex.texW, tex.texH, frame, q.x, q.y, q.size, q.size, q.rot,
           c[0], c[1], c[2], c[3], add ? "particleAdd" : "normal");
       });
     }
@@ -2849,8 +2899,13 @@ export class LevelScene {
 interface CustomParticle {
   obj: number;
   z: number;
-  struct: ParticleStruct;
-  cfg: import("../engine/ccparticles.ts").ParticleConfig;
+  /** a custom particle object's own settings; a plist particle object has none */
+  struct?: ParticleStruct;
+  /** set for 1586 / 1700 (`gd/particleObjects.ts`): the plist's system, coloured by `claimParticle`'s rule */
+  plist?: PlistParticleObject;
+  /** the loose texture a plist system draws with, in place of a particle sheet frame */
+  loose?: Tex;
+  cfg: ParticleConfig;
   grouped: boolean;
   groups: number[];
   quick: boolean;
