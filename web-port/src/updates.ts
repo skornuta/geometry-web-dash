@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16e",
+    date: "16 Dec 2026",
+    title: "Golden Best, and saves that carry everything",
+    items: [
+      "Giga-Hack has a Golden Best option, on by default: the percentage turns gold while your run is past your best.",
+      "An account Save now keeps your icons, settings, keybinds, Giga-Hack options and chosen songs as well as your progress, and a Load brings them to the device you are on.",
+    ],
+  },
+  {
     id: "2026-12-16d",
     date: "16 Dec 2026",
     title: "Particle objects show their particles",

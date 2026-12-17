@@ -198,6 +198,7 @@ export const GIGAHACK_DEFAULTS = {
   hitboxTrail: false,
   hitboxTrailLen: 240,
   noCircle: false,
+  goldenBest: true,
   noParticles: false,
   noGhostTrail: false,
   noEndShake: false,
@@ -290,6 +291,7 @@ export const GIGAHACK_WINDOWS: { title: string; entries: GigaHackEntry[] }[] = [
       { kind: "toggle", id: "hidePauseButton", label: "Hide Pause Button", hint: "Hides the pause button" },
       { kind: "toggle", id: "hidePlayer", label: "Hide Player", hint: "Hides the player" },
       { kind: "toggle", id: "noCameraZoom", label: "No Camera Zoom", hint: "Disables camera zoom triggers" },
+      { kind: "toggle", id: "goldenBest", label: "Golden Best", hint: "The percentage turns gold while the run is past your best" },
       { kind: "toggle", id: "noCircle", label: "No Circle Effect", hint: "Removes the circle effect from orbs, coins and portals" },
       { kind: "toggle", id: "hidePauseMenu", label: "Hide Pause Menu", hint: "Hides the pause menu, so the paused level can be seen" },
       { kind: "toggle", id: "noDashFire", label: "No Dash Fire", hint: "Removes the fire behind the player while dashing" },
@@ -563,6 +565,19 @@ export function gigaHackLayout(): GigaHackLayout {
   return layout ??= parseGigaHackLayout(read());
 }
 
+/** the stored settings and layout as they are kept, for the account's cloud copy */
+export function gigaHackBlob(): unknown {
+  return { ...gigaHack(), ...gigaHackLayout() };
+}
+/** take settings and layout from a cloud copy; anything unreadable falls back to the defaults */
+export function restoreGigaHack(raw: unknown) {
+  if (!raw || typeof raw !== "object") return;
+  const text = JSON.stringify(raw);
+  cache = parseGigaHack(text);
+  layout = parseGigaHackLayout(text);
+  write();
+}
+
 export function setGigaHack(patch: Partial<GigaHackSettings>) {
   Object.assign(gigaHack(), patch);
   gigaHackLayout();
@@ -637,4 +652,12 @@ export class StepInputQueue {
     }
     return out;
   }
+}
+
+/** Golden Best's colour for the percentage: gold (255, 215, 0) */
+export const GOLDEN_BEST_RGB: readonly [number, number, number] = [1, 215 / 255, 0];
+
+/** whether the run is past the saved best: normal mode only, and never once the level is already beaten */
+export function goldenBest(on: boolean, percent: number, savedBest: number, practice: boolean): boolean {
+  return on && !practice && savedBest < 100 && Math.floor(percent) > Math.floor(savedBest);
 }

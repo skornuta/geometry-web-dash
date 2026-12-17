@@ -7,7 +7,7 @@ import { Renderer } from "../engine/renderer.ts";
 import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { LevelScene, HD, headerFloat } from "./levelScene.ts";
 import { CollisionWorld, PLAYER_INNER_HALF } from "../game/collision.ts";
-import { cheating, CPS_CLICK_COLORS, gameSpeed, gigaHack, Macro, StepInputQueue } from "../gd/gigahack.ts";
+import { cheating, CPS_CLICK_COLORS, gameSpeed, gigaHack, goldenBest, GOLDEN_BEST_RGB, Macro, StepInputQueue } from "../gd/gigahack.ts";
 import { gigaHackOpen, gigaHackToast, setGigaHackActionHandler } from "../ui/gigaHackMenu.ts";
 import {
   advanceFixedSteps, applyPortalsBefore, applySmartStart, chosenStartPos, cloneSim, createSim, restoreSim, smartStart, startPositions, type StartPos, debugFlags, MAX_FRAME, resetSim, simPress, simStep, timeWarpSteps, STEP,
@@ -3181,6 +3181,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // both the bar and the label read the *live* position, as
         // `getCurrentPercent` does — not the best progress
         percent: currentPercent(progX(drawX), L),
+        percentColor: goldenBest(gigaHack().goldenBest, currentPercent(progX(drawX), L), bestStats().normal, practice)
+          ? GOLDEN_BEST_RGB : undefined,
         fillColor: P1,
         pauseFrame, pauseScale: 1,
       });

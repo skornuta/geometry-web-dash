@@ -179,6 +179,8 @@ export interface HudDrawArgs {
   geometry: HudGeometry;
   settings: HudSettings;
   percent: number;
+  /** the percentage label's colour; white when absent */
+  percentColor?: readonly [number, number, number];
   /** the fill takes the player's first colour, as `setupHasCompleted +1524` does */
   fillColor: { r: number; g: number; b: number };
   pauseFrame?: UiFrame | null;
@@ -186,6 +188,8 @@ export interface HudDrawArgs {
 }
 
 /** draw the bar and the percentage, honouring both visibility settings */
+const WHITE3: readonly [number, number, number] = [1, 1, 1];
+
 export function drawHud(a: HudDrawArgs) {
   const { renderer, font, textures, geometry: g, settings: s } = a;
   const ox = a.originX, oy = a.originY;
@@ -206,9 +210,10 @@ export function drawHud(a: HudDrawArgs) {
   if (s.showPercentage) {
     const sc = HD * PERCENT_LABEL_SCALE;
     const text = percentLabel(a.percent, s.percentageDecimals);
+    const pc = a.percentColor ?? WHITE3;
     font.draw(renderer, text, ox + g.labelX,
       oy + g.labelY - (font.font.base - font.font.lineHeight / 2) * sc,
-      sc, 1, 1, 1, 1, g.labelAlign);
+      sc, pc[0], pc[1], pc[2], 1, g.labelAlign);
   }
 
   if (s.showPauseButton && a.pauseFrame) {

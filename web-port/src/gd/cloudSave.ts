@@ -3,9 +3,14 @@
 // merged back in. The game's Load text says it "will merge current data with
 // the saved data"; how its merge decides each field is not decoded.
 // APPROXIMATION: progress only ever goes up (best percentages, coins united,
-// the larger counts), and this browser's settings, icons and keys are kept.
+// the larger counts); the settings, icons, keys, Giga-Hack options and chosen
+// songs are the saved copy's, so a Load on another device brings them along.
 
 import * as save from "./save.ts";
+import { gigaHackBlob, restoreGigaHack } from "./gigahack.ts";
+
+/** the songs picked in the jukebox, by song id */
+const JUKEBOX = "gd-jukebox-active";
 
 const CURRENCY = "gd-web-currency";
 const ONLINE = "gd-web-online-progress";
@@ -13,7 +18,8 @@ const ONLINE = "gd-web-online-progress";
 /** the parts of the stores that are progress, as one string */
 export function packCloud(): string {
   const read = (k: string) => { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } };
-  return JSON.stringify({ v: 1, save: save.save(), currency: read(CURRENCY), online: read(ONLINE) });
+  return JSON.stringify({ v: 1, save: save.save(), currency: read(CURRENCY), online: read(ONLINE),
+    giga: gigaHackBlob(), jukebox: read(JUKEBOX) });
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -38,8 +44,20 @@ export function mergeCloud(text: string) {
       jumps: Math.max(l.jumps, num(c.jumps)),
     };
   }
-  save.loadFrom(merged);
+  // settings, icons and keys: the saved copy's, where it has them (`loadFrom`
+  // repairs each field, so a damaged or older copy keeps this browser's)
+  const cs = obj(cloud.save);
+  const withPrefs = {
+    ...merged,
+    settings: { ...merged.settings, ...obj(cs.settings) },
+    icons: { ...merged.icons, ...obj(cs.icons) },
+    keybinds: cs.keybinds && typeof cs.keybinds === "object" ? cs.keybinds : merged.keybinds,
+    kbRev: cs.keybinds && typeof cs.keybinds === "object" ? num(cs.kbRev) : merged.kbRev,
+  };
+  save.loadFrom(withPrefs);
   save.flush();
+  restoreGigaHack(cloud.giga);
+  if (cloud.jukebox && typeof cloud.jukebox === "object") write(JUKEBOX, cloud.jukebox);
 
   // orbs: what each level has paid, at its furthest
   const lc = obj(readJson(CURRENCY)), cc = obj(cloud.currency);
