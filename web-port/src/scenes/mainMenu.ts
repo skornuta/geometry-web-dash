@@ -27,7 +27,9 @@ import { createTexture, loadAtlas, loadImage, loadImageRaw, imgW, imgH, setRepea
 import { AudioEngine } from "../engine/audio.ts";
 import { MenuMusic } from "../engine/menuMusic.ts";
 import { LoadedFont, parseBMFont } from "../engine/bmfont.ts";
-import { iconFace, nameLogo } from "../ui/creditArt.ts";
+import { badge, iconFace, nameLogo } from "../ui/creditArt.ts";
+import { UpdatesLayer } from "../ui/updatesLayer.ts";
+import { CHANGELOG, markUpdatesSeen, unseenUpdates } from "../updates.ts";
 import { resolveView } from "../gd/camera.ts";
 import { HD } from "../gd/sheets.ts";
 import { GRAVITY, JUMP_VELOCITY, SPEEDS, integrate, snapRotation, type CubeState } from "../gd/physics.ts";
@@ -316,13 +318,30 @@ export async function startMainMenu(renderer: Renderer) {
     stats = null;
     host = makeHost();
   };
-
   let notice: AlertLayer | null = null;
   let noticeArt: ReturnType<typeof loadInfoArt> | null = null;
-  const showNotice = async (title: string, text: string) => {
-    if (notice || overlay || stats || screens) return;
+  let updates: UpdatesLayer | null = null;
+  const goUpdates = async () => {
+    if (overlay || stats || notice || screens || updates) return;
+    if (!optionsArtLoaded) await loadOptionsArt();
     const art = await (noticeArt ??= loadInfoArt(renderer));
-    if (notice || overlay || stats || screens) return;
+    if (overlay || stats || notice || screens || updates) return;
+    updates = new UpdatesLayer({
+      renderer, sprites, font, goldFont, chatFont: art.chatFont, white, entries: CHANGELOG, onClose: closeUpdates,
+    });
+    markUpdatesSeen();
+    host.dispose();
+  };
+  const closeUpdates = () => {
+    updates?.dispose();
+    updates = null;
+    host = makeHost();
+  };
+
+  const showNotice = async (title: string, text: string) => {
+    if (notice || overlay || stats || screens || updates) return;
+    const art = await (noticeArt ??= loadInfoArt(renderer));
+    if (notice || overlay || stats || screens || updates) return;
     notice = new AlertLayer({
       ...art, white, title, desc: wrapLines(art.chatFont, text, 240).join("\n"),
       width: 300, button: "OK", onClose: closeNotice,
@@ -363,14 +382,20 @@ export async function startMainMenu(renderer: Renderer) {
   bottomMenu.alignItemsHorizontallyWithPadding(BOTTOM_MENU_PADDING);
 
   const openLink = (url: string) => () => { window.open(url, "_blank", "noopener"); };
-  const looseItem = (id: string, c: HTMLCanvasElement, h: number, opts: { spriteScale: number; sizeMult: number; under?: UiFrame }, url: string) => {
-    const tex = createTexture(renderer.ctx, c), w = (h * c.width) / c.height;
-    const frame: SpriteFrame = { x: 0, y: 0, w: c.width, h: c.height, rotated: false, offsetX: 0, offsetY: 0, sourceW: c.width, sourceH: c.height };
+  const loose = (c: HTMLCanvasElement) => ({
+    tex: createTexture(renderer.ctx, c), texW: c.width, texH: c.height,
+    frame: { x: 0, y: 0, w: c.width, h: c.height, rotated: false, offsetX: 0, offsetY: 0, sourceW: c.width, sourceH: c.height } as SpriteFrame,
+  });
+  const dot = loose(badge(48));
+  const looseItem = (id: string, c: HTMLCanvasElement, h: number,
+    opts: { spriteScale: number; sizeMult: number; under?: UiFrame; flag?: () => boolean }, onActivate: () => void) => {
+    const t = loose(c), w = (h * c.width) / c.height;
     return new MenuItem({
-      id, ...opts, onActivate: openLink(url), content: { w, h },
+      id, spriteScale: opts.spriteScale, sizeMult: opts.sizeMult, onActivate, content: { w, h },
       render: (r, x, y, s) => {
         if (opts.under) drawUiSprite(r, opts.under, x, y, { scale: s });
-        r.draw(tex, c.width, c.height, frame, x, y, w * s, h * s, 0, 1, 1, 1, 1);
+        r.draw(t.tex, t.texW, t.texH, t.frame, x, y, w * s, h * s, 0, 1, 1, 1, 1);
+        if (opts.flag?.()) r.draw(dot.tex, dot.texW, dot.texH, dot.frame, x + w * s * 0.42, y + h * s * 0.42, 12 * s, 12 * s, 0, 1, 1, 1, 1);
       },
     });
   };
@@ -378,11 +403,12 @@ export async function startMainMenu(renderer: Renderer) {
   const iconH = ytIcon.frame.sourceH * HD;
   const socialMenu = new UiMenu("social");
   const authorBtn = socialMenu.add(looseItem("author", nameLogo(parseBMFont(bigFnt), bigPng, "stas"), iconH * NAME_LOGO_H,
-    { spriteScale: 0.8, sizeMult: 1.1 }, GITHUB_URL));
-  const social = (id: string, kind: "github" | "kofi", url: string) =>
-    socialMenu.add(looseItem(id, iconFace(kind, 126), iconH, { spriteScale: 0.8, sizeMult: 1.5, under: ytIcon }, url));
-  const githubBtn = social("github", "github", GITHUB_URL);
-  const kofiBtn = social("kofi", "kofi", SUPPORT_URL);
+    { spriteScale: 0.8, sizeMult: 1.1 }, openLink(GITHUB_URL)));
+  const social = (kind: "github" | "kofi" | "updates", onActivate: () => void, flag?: () => boolean) =>
+    socialMenu.add(looseItem(kind, iconFace(kind, 126), iconH, { spriteScale: 0.8, sizeMult: 1.5, under: ytIcon, flag }, onActivate));
+  const githubBtn = social("github", openLink(GITHUB_URL));
+  const kofiBtn = social("kofi", openLink(SUPPORT_URL));
+  const updatesBtn = social("updates", () => void goUpdates(), unseenUpdates);
 
   // 4. more games, alone in its own menu exactly as the original has it
   const moreGamesMenu = new UiMenu("moreGames");
@@ -539,6 +565,7 @@ export async function startMainMenu(renderer: Renderer) {
     if (overlay && overlay.handleKey(e.code)) { e.preventDefault(); return; }
     if (overlay) return;
     if (stats) { if (stats.handleKey(e.code)) e.preventDefault(); return; }
+    if (updates) { if (updates.handleKey(e.code)) e.preventDefault(); return; }
     if (notice) {
       if (["Escape", "Enter", "Space"].includes(e.code)) { e.preventDefault(); closeNotice(); }
       return;
@@ -582,6 +609,7 @@ export async function startMainMenu(renderer: Renderer) {
     const first = gd(s.left + SOCIAL_FIRST_X, s.bottom + SOCIAL_FIRST_Y);
     githubBtn.x = first.x - socialMenu.x; githubBtn.y = first.y - socialMenu.y;
     kofiBtn.x = githubBtn.x + SOCIAL_STEP; kofiBtn.y = githubBtn.y;
+    updatesBtn.x = kofiBtn.x + SOCIAL_STEP; updatesBtn.y = githubBtn.y;
     authorBtn.x = githubBtn.x - githubBtn.contentW / 2 + authorBtn.contentW / 2;
 
     const more = gd(s.right - MORE_GAMES_X_INSET, s.bottom + BOTTOM_MENU_Y);
@@ -684,6 +712,9 @@ export async function startMainMenu(renderer: Renderer) {
     } else if (stats) {
       stats.update(dt);
       stats.layout(viewW, viewH);
+    } else if (updates) {
+      updates.update(dt);
+      updates.layout(viewW, viewH);
     } else if (screens) {
       screens.update(dt);
     } else if (notice) {
@@ -734,6 +765,7 @@ export async function startMainMenu(renderer: Renderer) {
     // the drop-down sits over the whole menu, dim included
     overlay?.draw(viewW, viewH);
     stats?.draw(viewW, viewH);
+    updates?.draw(viewW, viewH);
     screens?.draw(viewW, viewH);
     notice?.draw(renderer, viewW, viewH);
 
@@ -787,6 +819,7 @@ export async function startMainMenu(renderer: Renderer) {
     openOptions: goOptions,
     closeOptions,
     openStats: goStats,
+    openUpdates: goUpdates,
     closeStats,
     /** the drop-down's `Options` button: MoreOptionsLayer */
     openMoreOptions: () => overlay?.openMoreOptions(),

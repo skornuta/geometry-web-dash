@@ -55,12 +55,13 @@ export function nameLogo(font: BMFont, img: CanvasImageSource, text: string): HT
   return out.c;
 }
 
-export function iconFace(kind: "github" | "kofi", size: number): HTMLCanvasElement {
+export function iconFace(kind: "github" | "kofi" | "updates", size: number): HTMLCanvasElement {
   const { c, g } = canvas(size, size);
   const k = size / 63, inset = 6.5 * k, s = size - inset * 2;
   const grad = g.createLinearGradient(0, inset, 0, size - inset);
-  grad.addColorStop(0, kind === "github" ? "#4a525c" : "#5cc8f0");
-  grad.addColorStop(1, kind === "github" ? "#1b1f24" : "#1a92c8");
+  const [hi, lo] = { github: ["#4a525c", "#1b1f24"], kofi: ["#5cc8f0", "#1a92c8"], updates: ["#9be84a", "#3c9c0a"] }[kind];
+  grad.addColorStop(0, hi);
+  grad.addColorStop(1, lo);
   g.beginPath();
   g.roundRect(inset, inset, s, s, 7 * k);
   g.fillStyle = grad;
@@ -75,6 +76,20 @@ export function iconFace(kind: "github" | "kofi", size: number): HTMLCanvasEleme
     g.scale((34 * k) / 16, (34 * k) / 16);
     g.fill(new Path2D(GITHUB_MARK));
     g.restore();
+    return c;
+  }
+  if (kind === "updates") {
+    const x = size / 2 - 12 * k, y = size / 2 - 15 * k;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + 17 * k, y);
+    g.lineTo(x + 24 * k, y + 7 * k);
+    g.lineTo(x + 24 * k, y + 30 * k);
+    g.lineTo(x, y + 30 * k);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#3c9c0a";
+    for (const ly of [10, 16, 22]) g.fillRect(x + 5 * k, y + ly * k, 14 * k, 2.6 * k);
     return c;
   }
   const cx = size / 2 - 3 * k, cy = size / 2 + 1 * k;
@@ -92,5 +107,23 @@ export function iconFace(kind: "github" | "kofi", size: number): HTMLCanvasEleme
   g.bezierCurveTo(cx - 12 * k, cy - 1 * k, cx - 6 * k, cy - 10 * k, cx - 1 * k, cy - 4 * k);
   g.bezierCurveTo(cx + 4 * k, cy - 10 * k, cx + 10 * k, cy - 1 * k, cx - 1 * k, cy + 6 * k);
   g.fill();
+  return c;
+}
+
+export function badge(size: number): HTMLCanvasElement {
+  const { c, g } = canvas(size, size);
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
+  g.fillStyle = "#fff";
+  g.fill();
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2 - size * 0.1, 0, Math.PI * 2);
+  g.fillStyle = "#e0222a";
+  g.fill();
+  g.fillStyle = "#fff";
+  g.font = `800 ${size * 0.62}px system-ui, sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText("!", size / 2, size / 2 + size * 0.03);
   return c;
 }

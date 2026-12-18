@@ -1,11 +1,7 @@
 /**
- * The update log: a "What's new" button next to "Report a bug", a red ! on
- * it while there are entries this browser has not opened yet, and a prompt to
- * refresh once a newer build of the site is live.
- *
- * Like the bug link it is DOM over the canvas, not part of the game's own UI,
- * so the menus keep the original's layout. Add an entry at the top of
- * `CHANGELOG` with each deploy that changes something players notice.
+ * The update log, opened from the main menu's What's new button, and a prompt
+ * to refresh once a newer build of the site is live. Add an entry at the top
+ * of `CHANGELOG` with each deploy that changes something players notice.
  */
 import { BASE } from "./assetBase.ts";
 
@@ -25,6 +21,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     items: [
       "Online levels are off for now while the servers are sorted out. The main levels, accounts and the leaderboard still work.",
       "The corner of the main menu now has GitHub and Ko-fi buttons. The Ko-fi one helps pay for the servers, if you want to keep them running.",
+      "What's new is now the green button next to them, and opens inside the game.",
     ],
   },
   {
@@ -472,13 +469,17 @@ export function isNewerBuild(ours: string, live: string | undefined): boolean {
 function readSeen(): string | null {
   try { return localStorage.getItem(SEEN_KEY); } catch { return null; }
 }
+export function unseenUpdates(): boolean {
+  return hasUnseen(readSeen()) || newerLive;
+}
+export function markUpdatesSeen() {
+  if (CHANGELOG.length) writeSeen(CHANGELOG[0].id);
+}
 function writeSeen(id: string) {
   try { localStorage.setItem(SEEN_KEY, id); } catch { /* private mode: the badge just comes back */ }
 }
 
-let button: HTMLButtonElement | null = null;
-let badge: HTMLSpanElement | null = null;
-let panel: HTMLDivElement | null = null;
+let mounted = false;
 let refreshBar: HTMLDivElement | null = null;
 let visible = true;
 let newerLive = false;
@@ -488,35 +489,10 @@ const pill: Partial<CSSStyleDeclaration> = {
   color: "#fff", font: "600 12px/1.3 system-ui, sans-serif", border: "0", cursor: "pointer",
 };
 
-/** Mount the button (and the update check) once. `show` starts it visible or hidden. */
 export function mountUpdates(show: boolean) {
-  if (button) return;
+  if (mounted) return;
+  mounted = true;
   visible = show;
-  const b = document.createElement("button");
-  b.id = "updates";
-  b.type = "button";
-  b.tabIndex = -1;
-  b.textContent = "What's new";
-  Object.assign(b.style, pill, {
-    position: "fixed", left: "8px", bottom: "6px", opacity: ".8", zIndex: "5",
-  } satisfies Partial<CSSStyleDeclaration>);
-  const dot = document.createElement("span");
-  dot.textContent = "!";
-  Object.assign(dot.style, {
-    display: "none", position: "absolute", top: "-6px", right: "-6px", width: "16px", height: "16px",
-    borderRadius: "50%", background: "#e0222a", color: "#fff", font: "800 12px/16px system-ui, sans-serif",
-    textAlign: "center", boxShadow: "0 0 0 2px rgba(0,0,0,.5)",
-  } satisfies Partial<CSSStyleDeclaration>);
-  b.appendChild(dot);
-  // keep the game from taking the click as a jump or a menu press
-  b.addEventListener("pointerdown", (e) => e.stopPropagation());
-  b.addEventListener("click", (e) => { e.stopPropagation(); b.blur(); openPanel(); });
-  b.addEventListener("pointerenter", () => { b.style.opacity = "1"; });
-  b.addEventListener("pointerleave", () => { b.style.opacity = ".8"; });
-  document.body.appendChild(b);
-  button = b;
-  badge = dot;
-  render();
   if (BUILD !== "dev") {
     void checkForUpdate();
     setInterval(() => void checkForUpdate(), 120_000);
@@ -527,13 +503,10 @@ export function mountUpdates(show: boolean) {
 /** shown on menus and the pause screen, hidden while a level is being played */
 export function showUpdates(v: boolean) {
   visible = v;
-  if (!v) closePanel();
   render();
 }
 
 function render() {
-  if (button) button.style.display = visible ? "block" : "none";
-  if (badge) badge.style.display = hasUnseen(readSeen()) || newerLive ? "block" : "none";
   if (refreshBar) refreshBar.style.display = visible && newerLive ? "flex" : "none";
 }
 
@@ -574,59 +547,3 @@ function showRefreshBar() {
   refreshBar = bar;
 }
 
-function closePanel() {
-  panel?.remove();
-  panel = null;
-}
-
-function openPanel() {
-  if (panel) { closePanel(); return; }
-  const p = document.createElement("div");
-  p.id = "updates-panel";
-  Object.assign(p.style, {
-    position: "fixed", left: "50%", top: "50%", transform: "translate(-50%, -50%)", zIndex: "7",
-    width: "min(520px, 92vw)", maxHeight: "80vh", overflowY: "auto", boxSizing: "border-box",
-    padding: "16px 18px", borderRadius: "14px", background: "rgba(20,16,12,.94)", color: "#fff",
-    font: "14px/1.45 system-ui, sans-serif", boxShadow: "0 6px 30px rgba(0,0,0,.6)",
-    border: "2px solid rgba(255,255,255,.15)",
-  } satisfies Partial<CSSStyleDeclaration>);
-  const head = document.createElement("div");
-  Object.assign(head.style, { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" });
-  const h = document.createElement("strong");
-  h.textContent = "What's new";
-  h.style.fontSize = "18px";
-  const close = document.createElement("button");
-  close.type = "button";
-  close.tabIndex = -1;
-  close.textContent = "Close";
-  Object.assign(close.style, pill);
-  close.addEventListener("click", (e) => { e.stopPropagation(); closePanel(); });
-  head.append(h, close);
-  p.appendChild(head);
-  if (newerLive) {
-    const n = document.createElement("p");
-    n.textContent = "A newer version is live: refresh the page to get it.";
-    Object.assign(n.style, { margin: "4px 0 10px", color: "#9f9" });
-    p.appendChild(n);
-  }
-  for (const e of CHANGELOG) {
-    const t = document.createElement("div");
-    Object.assign(t.style, { margin: "12px 0 4px", fontWeight: "700", color: "#ffd75e" });
-    t.textContent = `${e.title} · ${e.date}`;
-    const ul = document.createElement("ul");
-    Object.assign(ul.style, { margin: "0", paddingLeft: "20px" });
-    for (const item of e.items) {
-      const li = document.createElement("li");
-      li.textContent = item;
-      ul.appendChild(li);
-    }
-    p.append(t, ul);
-  }
-  // clicks inside the panel are not the game's
-  p.addEventListener("pointerdown", (e) => e.stopPropagation());
-  p.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(p);
-  panel = p;
-  if (CHANGELOG.length) writeSeen(CHANGELOG[0].id);
-  render();
-}
