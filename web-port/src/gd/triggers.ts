@@ -1172,6 +1172,7 @@ export interface TriggerRuntime {
    */
   uid22: boolean;
   /** the trigger list and player position of the running update — not snapshot state */
+  lastTriggerX?: number;
   ctx?: { list: Trigger[]; x: number; y: number; base?: number; uid22: boolean };
   /** seconds since the attempt began, for spawn delays */
   time: number;
@@ -2023,6 +2024,7 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.pending.length = 0;
   rt.activated.clear();
   rt.spawnGuard.clear();
+  rt.lastTriggerX = undefined;
   rt.next = 0;
   rt.channel = 0;
   rt.dir = 4;
@@ -2118,6 +2120,7 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   for (const i of snap.activated) rt.activated.add(i);
   rt.spawnGuard.clear();
   for (const k of snap.spawnGuard) rt.spawnGuard.add(k);
+  rt.lastTriggerX = snap.lastTriggerX;
   rt.next = snap.next;
   rt.channel = snap.channel;
   rt.dir = snap.dir;
@@ -2203,7 +2206,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
   const groups = new Map<number, GroupState>();
   for (const [k, v] of rt.groups) groups.set(k, { ...v });
   const out: TriggerRuntime = {
-    colors, groups, next: rt.next, time: rt.time,
+    colors, groups, lastTriggerX: rt.lastTriggerX, next: rt.next, time: rt.time,
     channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
     cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, endBy: rt.endBy, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, yRing: { ...rt.yRing, buf: rt.yRing.buf.slice() }, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
@@ -4417,7 +4420,7 @@ function inDisabledGroup(rt: TriggerRuntime, t: Trigger): boolean {
   return false;
 }
 
-function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number) {
+function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number, previousX: number) {
   if (rt.channel === 0 && rt.dir === 4) {
     while (rt.next < triggers.length && triggers[rt.next].x <= playerX) {
       const t = triggers[rt.next++];
@@ -4436,6 +4439,7 @@ function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, pl
     if (rt.fired.has(t.index)) continue;
     // channel 0's sweep already fired everything before its cursor
     if (t.channel === 0 && t.index < rt.next) continue;
+    if (rt.channel === 0 && rt.dir === 3 && t.x > previousX) break;
     if (!passed(rt.dir, t.x, t.y, playerX, playerY)) continue;
     rt.fired.add(t.index);
     if (inDisabledGroup(rt, t)) continue;
@@ -4506,6 +4510,8 @@ export function updateTriggers(
     if (r.acc >= Math.fround(0.01)) { r.acc = Math.fround(r.acc - Math.fround(0.01)); r.idx++; }
     r.buf[r.idx % 200] = Math.fround(playerY);
   }
+  const previousX = rt.lastTriggerX ?? playerX;
+  rt.lastTriggerX = playerX;
   const ctx: NonNullable<TriggerRuntime["ctx"]> = rt.ctx = { list: triggers, x: playerX, y: playerY, uid22: rt.uid22 };
   stepTimers(rt, dt);
   // the chromatic glitch's own clock (`preChromaticGlitchShader` m1 0x34ff24, kept under 1000)
@@ -4537,7 +4543,7 @@ export function updateTriggers(
     }
   }
 
-  firePassed(rt, triggers, playerX, playerY);
+  firePassed(rt, triggers, playerX, playerY, previousX);
 
   // Spawns that have come due, oldest first, and only those queued before this
   // pass (`GJEffectManager::updateSpawnTriggers`, win 0x261da0: the count is

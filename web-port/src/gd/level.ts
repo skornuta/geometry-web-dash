@@ -51,6 +51,12 @@ export interface Level {
   mgStyle: number;
 }
 
+export class PlatformerError extends Error {}
+
+export function requireClassic(level: Level) {
+  if (/(?:^|,)kA22,1(?:,|$)/.test(level.rawHeader)) throw new PlatformerError("Platformer levels are not supported yet.");
+}
+
 export async function decodeLevelString(b64: string): Promise<Level> {
   let norm = b64
     .replace(/[\x00-\x1f]/g, "") // strip control chars (22.txt is wrapped in NULs)

@@ -71,6 +71,8 @@ export interface SearchPage {
   pageSize: number;
 }
 
+export const isClassic = (level: OnlineLevel) => level.length !== 5;
+
 export const LENGTH_NAMES = ["Tiny", "Short", "Medium", "Long", "XL", "Plat."] as const;
 
 /** `key<sep>value<sep>key<sep>value…` -> map */

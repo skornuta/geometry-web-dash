@@ -1,3 +1,4 @@
+import { PlatformerError } from "./gd/level.ts";
 import { Renderer } from "./engine/renderer.ts";
 import { startLevelView } from "./scenes/levelView.ts";
 import { mountBugReport } from "./bugReport.ts";
@@ -89,6 +90,11 @@ window.addEventListener("drop", (e) => {
 });
 
 start().then(() => { const done = (window as unknown as { __bootDone?: () => void }).__bootDone; if (done) done(); else boot?.remove(); }).catch((e) => {
+  if (e instanceof PlatformerError) {
+    alert(e.message);
+    location.replace(custom?.onlineId ? "?online=1" : "./");
+    return;
+  }
   console.error(e);
   bootError("Something went wrong while loading the game. Reload the page to try again.",
     String(e?.message ?? e));

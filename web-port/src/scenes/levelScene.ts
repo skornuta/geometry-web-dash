@@ -6,7 +6,7 @@ import { Renderer, type BlendMode } from "../engine/renderer.ts";
 import { loadAtlas, loadImage, imgW, imgH, createTexture, type SpriteFrame } from "../engine/atlas.ts";
 import * as save from "../gd/save.ts";
 import {
-  decodeLevelString, type Level, type LevelObject, type ColorChannel,
+  decodeLevelString, requireClassic, type Level, type LevelObject, type ColorChannel,
 } from "../gd/level.ts";
 import {
   OBJECT_DEFS, EDITOR_ONLY_IDS, INVISIBLE_GAMEPLAY_BLOCKS, type ChildDef, type ColorSlot, type SheetName,
@@ -726,6 +726,7 @@ export class LevelScene {
       });
     s.level = await decodeLevelString(text);
     if (customData === undefined) s.level.mainLevelId = levelNum;
+    else requireClassic(s.level);
 
     // only load the atlases this level actually references
     const needed = new Set<SheetName>();

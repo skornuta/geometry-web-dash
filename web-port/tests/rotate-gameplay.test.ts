@@ -95,3 +95,14 @@ test("a y-only Camera Static carries the free-fly band onto its target", () => {
   assert.notEqual(start, 765);
   assert.ok(Math.abs(s.player.cameraYCenter - 765) < 1e-6, `centre ${s.player.cameraYCenter}`);
 });
+
+test("reversing on the same channel doesn't fire triggers far ahead of the turn", () => {
+  const level = levelOf([
+    { id: 2900, x: 45, y: 0, props: { 166: "2", 167: "3" } },
+    { id: 1049, x: 500, y: 0, props: { 51: "7" } },
+  ]);
+  const rt = createRuntime(level), list = buildTriggers(level);
+  updateTriggers(rt, list, 46, STEP);
+  updateTriggers(rt, list, 44, STEP);
+  assert.equal(groupState(rt, 7).enabled, true);
+});

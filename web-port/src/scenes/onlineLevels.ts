@@ -41,7 +41,7 @@ import { loadDemonTiers, tierLabel } from "../gd/demonTiers.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
-  ONLINE_LEVELS, LENGTH_NAMES, downloadLevel, emptySearch, searchLevels,
+  ONLINE_LEVELS, LENGTH_NAMES, isClassic, downloadLevel, emptySearch, searchLevels,
   type Difficulty, type OnlineLevel, type SearchRequest,
 } from "../gd/online.ts";
 import { onlineProgress } from "../gd/onlineProgress.ts";
@@ -322,18 +322,18 @@ export async function startOnlineLevels(renderer: Renderer) {
         // Saved Levels: read from this browser, the level server is not asked
         const list = await listSaved();
         if (mine !== request) return;
-        levels = list.map((s) => s.level);
+        levels = list.map((s) => s.level).filter(isClassic);
         savedIds.clear();
         for (const s of list) savedIds.add(s.id);
         total = levels.length;
-        status = levels.length ? "" : "No saved levels yet";
+        status = levels.length ? "" : list.length ? "Platformers are not supported yet" : "No saved levels yet";
         return;
       }
       const res = await searchLevels(req, page);
       if (mine !== request) return;
-      levels = res.levels;
+      levels = res.levels.filter(isClassic);
       total = Math.max(res.total, page * 10 + levels.length);
-      status = levels.length ? "" : "Nothing found";
+      status = levels.length ? "" : res.levels.length ? "Platformers are not supported yet" : "Nothing found";
     } catch (e) {
       if (mine !== request) return;
       status = "Could not reach the level server";
@@ -631,15 +631,15 @@ export async function startOnlineLevels(renderer: Renderer) {
           },
         }));
       });
-      LENGTH_NAMES.forEach((name, i) => {
+      LENGTH_NAMES.slice(0, 5).forEach((name, i) => {
         menu.add(new MenuItem({
-          id: `len-${i}`, content: { w: 44, h: 26 }, x: (i - 3) * 50, y: Y(LEN_PANEL.y),
+          id: `len-${i}`, content: { w: 44, h: 26 }, x: (i - 2.5) * 58, y: Y(LEN_PANEL.y),
           onActivate: () => { if (!filters.lengths.delete(i)) filters.lengths.add(i); },
           render: (_r, px, py, s) => label(font, name, px, py, 0.5 * s, 0, filters.lengths.has(i) ? [1, 1, 1] : DIM, 1, 44 * s),
         }));
       });
       menu.add(new MenuItem({
-        id: "star", frame: F("GJ_starsIcon_001.png"), x: 3 * 50, y: Y(LEN_PANEL.y),
+        id: "star", frame: F("GJ_starsIcon_001.png"), x: 2.5 * 58, y: Y(LEN_PANEL.y),
         onActivate: () => { filters.star = !filters.star; },
         render: (r, px, py, s) => {
           const c = filters.star ? [1, 1, 1] : DIM;
@@ -868,8 +868,8 @@ export async function startOnlineLevels(renderer: Renderer) {
     label(font, savedMode ? "Saved Levels" : TITLES[req.type] ?? "Online Levels", 0, r.y0 + r.h + 21, 0.8, 0, [1, 1, 1], 1, 280);
     if (savedMode) drawSavedExtras(viewW, viewH);
     if (levels.length) {
-      const first = page * 10 + 1;
-      label(goldFont, `${first} to ${first + levels.length - 1} of ${total}`, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
+      const count = savedMode ? `${levels.length} saved` : `Page ${page + 1} of ${Math.ceil(total / 10)}`;
+      label(goldFont, count, viewW / 2 - 7, viewH / 2 - 12, 0.6, 1);
     }
     for (const it of menu.items) {
       if (it.id === "prev" && page === 0) it.scale = 0;
@@ -1031,11 +1031,12 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (s && s.req && typeof s.page === "number") {
       field.value = s.text ?? "";
       req = { ...emptySearch(), ...s.req };
+      req.lengths = req.lengths.filter(n => n !== 5);
       for (const d of req.diffs) filters.diffs.add(d);
       for (const n of req.lengths) filters.lengths.add(n);
       filters.star = req.star;
       page = s.page;
-      level = s.level;
+      level = s.level && isClassic(s.level) ? s.level : null;
       savedMode = !!s.saved;
       if (s.view === "browse" || s.view === "info") {
         const keep = s.scroll ?? 0;

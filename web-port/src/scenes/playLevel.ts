@@ -532,7 +532,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const stepCameraY = () => {
     const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
     if (yStaticLive()) { camY = lastView.y - vh / 2; return; }
-    const partner = sim.dual?.player;
+    const partner = player.dualGroundless ? undefined : sim.dual?.player;
     const target = partner
       ? dualCameraBottom(player.dualCamCentre ?? (player.cameraYCenter + partner.cameraYCenter) / 2, vh)
       : cameraBottomTarget(player.mode, player.y,
@@ -547,7 +547,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const settleStartCam = (force = false) => {
     if ((!startPos && !force) || yStaticLive()) return;
     const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
-    if (sim.dual) {
+    if (sim.dual && !player.dualGroundless) {
       camY = dualCameraBottom(player.dualCamCentre ?? (player.cameraYCenter + sim.dual.player.cameraYCenter) / 2, vh);
       return;
     }
@@ -2151,7 +2151,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // `cameraYCenter` anchors outside it. Those anchors are equal in practice:
     // a dual keeps the dual portal's centre through gamemode portals (see
     // `stepOne` in sim.ts), so the midpoint is that centre.
-    const camPartner = sim.dual?.player;
+    const camPartner = player.dualGroundless ? undefined : sim.dual?.player;
     const camTrackY = camPartner ? (player.y + camPartner.y) / 2 : player.y;
     const camAnchor = camPartner
       ? player.dualCamCentre ?? (player.cameraYCenter + camPartner.cameraYCenter) / 2
@@ -3698,7 +3698,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         // loop's own rule, or a capture lands with the camera wherever it
         // started (Geometrical Dominator 50% was 100 units off that way).
         const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
-        const partner = sim.dual?.player;
+        const partner = player.dualGroundless ? undefined : sim.dual?.player;
         const target = partner
           ? dualCameraBottom(player.dualCamCentre ?? (player.cameraYCenter + partner.cameraYCenter) / 2, vh)
           : cameraBottomTarget(player.mode, player.y, player.gravityFlipped,

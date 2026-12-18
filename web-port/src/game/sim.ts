@@ -560,6 +560,7 @@ function applySettings(s: SimState, st: Settings, fromStartPos: boolean) {
     // the floor. It starts one player-height up instead and rises from there.
     s.dual.player.y += PLAYER_SIZE * (p.mini ? MINI_SCALE : 1) * gravitySign(p);
     s.dual.player.onGround = false;
+    p.dualGroundless = s.dual.player.dualGroundless = true;
   }
 }
 
@@ -1104,6 +1105,7 @@ function spawnDual(s: SimState, portalY: number): SimState {
   // so the partner died there on the real run's inputs.
   // (the binary's own rule, `dualAnchor`; a gamemode portal later in the same
   // frame recomputes it — see the portal pass)
+  p.dualGroundless = false;
   p.dualPortalY = portalY;
   p.cameraYCenter = dualAnchor(portalY, p.mode, p.mode);
   return {
@@ -1884,9 +1886,13 @@ function stepCore(
   // there is no landing snap: Electrodynamix frame 1134, the real cube
   // launches from 0.74 inside the platform where the port snapped it on top
   // first. Same rules as the main pass below, which then skips these.
+  let spawnTeleport = false;
   const padsFired = new Set<number>();
   const padBox: Box = player.mode === "wave" ? ib : b;
   for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
+    if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
+        propFloat(it.props, P.Y, player.y) + propFloat(it.props, P.TELEPORT_Y_OFFSET, 0) !== player.y &&
+        (it.obb && player.mode === "wave" ? obbTouches(padBox, rotForPass, it) : touchesRect(padBox, it))) spawnTeleport = true;
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
     if (it.id === 67 && !gravityPadFaces(it, player)) continue;
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
@@ -1912,7 +1918,7 @@ function stepCore(
   // `destroyed` is empty for all but a handful of objects in two levels, and
   // this runs 240x a second across thousands of autopilot clones — so only pay
   // for the copy when something has actually been broken.
-  const near = s.destroyed.size === 0
+  const near = spawnTeleport ? [] : s.destroyed.size === 0
     ? world.near(b, rt, true)
     : world.near(b, rt, true).filter((c) => !s.destroyed.has(c.index));
   // **Native slopes** (`NATIVE_SLOPES`): the transcribed routine, driven as
@@ -2457,6 +2463,7 @@ function stepCore(
           // and its ceiling in the middle of the corridor.
           if (s.dual || root !== s) {
             const other = s === root ? root.dual?.player : root.player;
+            if (other && GAMEMODE_PORTALS[it.id]) player.dualGroundless = other.dualGroundless = false;
             if (player.dualPortalY !== undefined && other && GAMEMODE_PORTALS[it.id]) {
               // `updateDualGround` on the mode change: both players' band moves
               const c = dualAnchor(player.dualPortalY, player.mode, other.mode);
@@ -2752,7 +2759,8 @@ export function simStep(
   s.player.inDual = !!s.dual;
   if (s.dual) s.dual.player.inDual = true;
   if (s.dual) {
-    const edge = isFlyingMode(s.player.mode) || isFlyingMode(s.dual.player.mode) ? 150 : 135;
+    const edge = s.player.dualGroundless ? undefined
+      : isFlyingMode(s.player.mode) || isFlyingMode(s.dual.player.mode) ? 150 : 135;
     s.player.dualEdge = edge;
     s.dual.player.dualEdge = edge;
   }

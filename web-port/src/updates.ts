@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-18d",
+    date: "18 Dec 2026",
+    title: "Online level fixes",
+    items: [
+      "Fixed early crashes into walls at teleport and dual starts, and effects firing too soon when reversing.",
+      "Online and saved lists hide unsupported platformers. Your saved copies stay on this device.",
+    ],
+  },
+  {
     id: "2026-12-18c",
     date: "18 Dec 2026",
     title: "Start position camera",

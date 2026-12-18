@@ -4,9 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  decodeBase64Text, difficultyOf, isServerError, parseDownload, parseSearch, toCustomLevel,
+  decodeBase64Text, difficultyOf, isClassic, isServerError, parseDownload, parseSearch, toCustomLevel,
 } from "../src/gd/online.ts";
-import { decodeLevelString } from "../src/gd/level.ts";
+import { decodeLevelString, PlatformerError, requireClassic } from "../src/gd/level.ts";
 // @ts-expect-error plain JS module shared with the Cloudflare Worker
 import { handle } from "../proxy/relay.js";
 
@@ -144,4 +144,12 @@ test("a level download lists every song it uses, by id", () => {
   assert.equal(toCustomLevel(d, 5).songNames?.[168734]?.name, "-Jumper-");
   // an answer without that part has none
   assert.deepEqual(parseDownload("1:5:2:Plain:4:H4sIAAAA")!.songNames, {});
+});
+
+test("classic browsing excludes platformers and the level header guards direct loads", async () => {
+  const page = parseSearch(SEARCH.replace(":15:3:", ":15:5:"));
+  assert.deepEqual(page.levels.filter(isClassic).map(l => l.id), [128]);
+  const platformer = await decodeLevelString("kA2,0,kA22,1;");
+  assert.throws(() => requireClassic(platformer), PlatformerError);
+  requireClassic(await decodeLevelString("kA22,0;"));
 });

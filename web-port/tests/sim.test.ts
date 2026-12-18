@@ -1470,3 +1470,28 @@ test("ship, UFO, wave and swing take an orb only with a click on it; a cube take
     assert.equal(fired, mode === "cube", `${mode} held into a yellow orb`);
   }
 });
+
+test("a teleport touching the spawn moves the player before an overlapping wall can kill", () => {
+  const w = worldOf([
+    { id: 747, x: -30, y: 0, props: new Map([[3, "0"], [54, "190"]]) },
+    { id: 1, x: 15, y: 15 },
+  ]);
+  const s = createSim(0, SPEEDS[1]);
+  simStep(s, w, STEP, false);
+  assert.equal(s.dead, false);
+  assert.equal(s.player.y, 190);
+});
+
+test("a dual start has no ground pair until a mode portal places it", () => {
+  const level = { rawHeader: "kA8,1,kA36,7", colors: new Map(),
+    objects: [{ id: 1, x: 300, y: 1035, props: new Map([[57, "7"]]) }] } as unknown as Level;
+  const s = createSim(0, SPEEDS[1], level);
+  simStep(s, worldOf([]), STEP, false);
+  assert.equal(s.dead, false);
+  assert.ok(s.dual);
+  assert.equal(s.player.dualEdge, undefined);
+  assert.equal(s.dual.player.dualGroundless, true);
+  simStep(s, worldOf([{ id: 13, x: 10, y: 1035 }]), STEP, false);
+  assert.equal(s.player.dualGroundless, false);
+  assert.equal(s.dual.player.dualGroundless, false);
+});
