@@ -15,6 +15,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-18e",
+    date: "18 Dec 2026",
+    title: "Opening camera",
+    items: [
+      "The camera follows delayed teleports in the starting block, including the jump from JARONA's menu into gameplay.",
+    ],
+  },
+  {
     id: "2026-12-18d",
     date: "18 Dec 2026",
     title: "Online level fixes",

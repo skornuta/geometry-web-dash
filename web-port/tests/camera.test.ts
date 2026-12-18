@@ -2,7 +2,7 @@
 // docs/fidelity/traces (gd-ui-capture `seek`, `m_cameraPosition.y`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cameraBottomTarget, GD_Y_OFFSET } from "../src/gd/camera.ts";
+import { cameraBottomTarget, GD_Y_OFFSET, holdsCameraY, settleOpeningCamera } from "../src/gd/camera.ts";
 
 /** cameraBottomTarget in game units (the port's y is the game's minus 90) */
 const target = (mode: Parameters<typeof cameraBottomTarget>[0], y: number, flipped: boolean, cam: number, free = false) =>
@@ -69,4 +69,19 @@ test("a ball portal inside a dual centres the view with the dual's 270 height", 
   assert.equal(cameraCenterForPortal("ball", 464)! + 90, 540);
   // low portals keep the 90 floor: 135 + 90 = 225
   assert.equal(cameraCenterForDualBall(50) + 90, 225);
+});
+
+test("the camera settles on a delayed teleport within the starting block", () => {
+  assert.equal(settleOpeningCamera(8, 19.2, 750, true), true);
+  assert.equal(settleOpeningCamera(8, 19.2, 750, false), false);
+  assert.equal(settleOpeningCamera(2, 0, -415, false), true);
+  assert.equal(settleOpeningCamera(20, 48, 750, true), false);
+  assert.equal(settleOpeningCamera(100, 10, 750, true), false);
+});
+
+test("an instant vertical exit releases the camera before the next draw", () => {
+  assert.equal(holdsCameraY({ axis: 0, exitAxis: 3, dur: 0 }), false);
+  assert.equal(holdsCameraY({ axis: 0, exitAxis: 1, dur: 0 }), true);
+  assert.equal(holdsCameraY({ axis: 2, exitAxis: 2, dur: 0.5 }), true);
+  assert.equal(holdsCameraY({ axis: 1, exitAxis: 0, dur: 0 }), false);
 });

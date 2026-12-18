@@ -93,7 +93,7 @@ import { BACK_LIMB_TINT } from "../gd/anim.ts";
 import { actionForKey } from "../gd/keybinds.ts";
 import { animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim, type LimbMode } from "../gd/player-anim.ts";
 import {
-  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap, maxGameplayY,
+  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, holdsCameraY, settleOpeningCamera, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap, maxGameplayY,
 } from "../gd/camera.ts";
 import { toWorld } from "../game/frame.ts";
 import {
@@ -526,8 +526,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   const yStaticLive = () => {
     const r = sim.triggers?.rt;
-    const own = (v: { axis: number } | null | undefined) => !!v && (v.axis === 0 || v.axis === 2);
-    return !!r && (own(r.viewStatic) || own(r.viewStaticOther));
+    return holdsCameraY(r?.viewStatic) || holdsCameraY(r?.viewStaticOther);
   };
   const stepCameraY = () => {
     const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
@@ -1232,9 +1231,11 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // ground, chasing it up for a second. APPROXIMATION: what the game does
     // with the camera on a spawn teleport is not decoded; this treats it as a
     // StartPos, whose camera the port also starts settled.
-    // Any teleport counts, however short (Day N Nite's is 415): nothing else
-    // moves a player 30 units in its first four steps.
-    else if (camera && sim.steps <= 4 && Math.abs(sim.player.y - spawnY) > 30) { spawnY = sim.player.y; settleStartCam(true); }
+    else if (camera && settleOpeningCamera(sim.steps, player.x - startX, player.y - spawnY, !!sim.teleportedStep)) {
+      spawnY = player.y;
+      if (sim.steps > 4 && !yStaticLive()) camY = Math.max(CAM_MIN_Y, player.y - VIEW_H / 2);
+      settleStartCam(true);
+    }
     // a teleport with Instant Camera: the view lands on the player at once
     else if (camera && sim.camSnap) settleStartCam(true);
     else if (camera) stepCameraY();
@@ -3659,12 +3660,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
      * recorded run deterministically). `held` is the input state for the tick;
      * a false->true transition counts as a fresh press, as a real tap would.
      */
-    stepTick: (held: boolean) => {
+    stepTick: (held: boolean, steps: 1 | 2 | 3 | 4 = 4) => {
       // the same gate `press` has: nothing reaches a locked player
       if (paused || completed) return !sim.dead;
       if (held && !holding && !sim.ended) pressSim();
       holding = held;
-      for (let i = 0; i < 4 && !sim.dead; i++) {
+      for (let i = 0; i < steps && !sim.dead; i++) {
         stepGame();
         pressUnseen = false;
         if (releaseAfterStep) { releaseAfterStep = false; holding = false; }

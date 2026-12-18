@@ -70,6 +70,14 @@ export function resolveView(canvasW: number, canvasH: number): {
 /** the camera's floor: `cam.y` never below GD 0 (the cap above is per level, see `setLevelHeightCap`) */
 export const CAM_MIN_Y = 0 - GD_Y_OFFSET;
 
+export function holdsCameraY(v: Pick<ViewStatic, "axis" | "exitAxis" | "dur"> | null | undefined) {
+  return !!v && (v.axis === 0 || v.axis === 2) && (v.dur > 0 || !(v.exitAxis & 2));
+}
+
+export function settleOpeningCamera(steps: number, dx: number, dy: number, teleported: boolean) {
+  return Math.abs(dy) > 30 && (steps <= 4 || (teleported && steps <= 30 && Math.abs(dx) <= 30));
+}
+
 /** cube deadzone: the player may sit this far from the view's bottom / top */
 const DEAD_BOTTOM = 120;
 const DEAD_TOP = 90;
