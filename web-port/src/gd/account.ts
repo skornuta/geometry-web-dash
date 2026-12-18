@@ -149,6 +149,7 @@ export class RunRecorder {
   }
 }
 
+const sending = new Map<string, number>();
 const SENT_KEY = "gd-web-sent";
 function sent(): Record<string, number> {
   try { return JSON.parse(localStorage.getItem(SENT_KEY) ?? "{}") ?? {}; } catch { return {}; }
@@ -163,14 +164,18 @@ function sent(): Record<string, number> {
 export async function submitRun(kind: "main" | "online", id: number, percent: number, events: RunEvent[], steps: number): Promise<void> {
   const s = session();
   if (!s) return;
-  const key = `${s.name}:${kind[0]}${id}`, done = sent();
+  const key = `${s.name}:${kind[0]}${id}`;
   const p = Math.floor(percent);
-  if (p <= (done[key] ?? 0)) return;
+  if (p <= Math.max(sent()[key] ?? 0, sending.get(key) ?? 0)) return;
+  sending.set(key, p);
   try {
     await api("POST", "/score", { kind, id, percent: p, events, steps }, true);
-    done[key] = p;
+    const done = sent();
+    done[key] = Math.max(done[key] ?? 0, p);
     try { localStorage.setItem(SENT_KEY, JSON.stringify(done)); } catch { /* storage off */ }
   } catch (e) {
     console.warn("run not sent:", (e as Error).message);
+  } finally {
+    if (sending.get(key) === p) sending.delete(key);
   }
 }

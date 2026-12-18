@@ -64,10 +64,20 @@ export class AudioEngine {
     if (!this.suspended && this.ctx.state === "suspended") void this.ctx.resume();
   }
 
+  private loading = new Map<string, Promise<AudioBuffer>>();
+
   async load(url: string): Promise<AudioBuffer> {
     this.ensure();
     const cached = this.buffers.get(url);
     if (cached) return cached;
+    const pending = this.loading.get(url);
+    if (pending) return pending;
+    const result = this.decode(url).finally(() => this.loading.delete(url));
+    this.loading.set(url, result);
+    return result;
+  }
+
+  private async decode(url: string): Promise<AudioBuffer> {
     const res = await keptFetch(url);
     // a missing file must not reach the decoder: the dev server answers an unknown
     // path with index.html (200), which would only fail later as a decode error

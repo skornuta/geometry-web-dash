@@ -230,7 +230,7 @@ async function relayText(path: string, onBytes?: (got: number, total: number) =>
   const signal = AbortSignal.timeout(18000);
   const ask = () => fetch(`${RELAY}${path}`, { signal });
   let res: Response;
-  try { res = await ask(); if (res.status >= 500) throw new Error(String(res.status)); }
+  try { res = await ask(); }
   catch (e) { if (signal.aborted) throw e; await new Promise((r) => setTimeout(r, relayRetryMs)); res = await ask(); }
   if (!res.ok) throw new Error(`the level server relay answered ${res.status}`);
   if (!onBytes || !res.body) return res.text();
@@ -270,14 +270,21 @@ export const emptySearch = (): SearchRequest => ({ type: 0, query: "", diffs: []
 
 export function searchPath(req: SearchRequest, page: number): string {
   let path = `/search?q=${encodeURIComponent(req.query.trim())}&page=${page}&type=${req.type}`;
-  if (req.diffs.length) path += `&diff=${req.diffs.join(",")}`;
-  if (req.lengths.length) path += `&len=${req.lengths.join(",")}`;
+  if (req.diffs.length) path += `&diff=${[...req.diffs].sort().join(",")}`;
+  if (req.lengths.length) path += `&len=${[...req.lengths].sort().join(",")}`;
   if (req.star) path += "&star=1";
   return path;
 }
 
-export async function searchLevels(req: SearchRequest, page = 0): Promise<SearchPage> {
-  return parseSearch(await relayText(searchPath(req, page)));
+const searches = new Map<string, Promise<SearchPage>>();
+
+export function searchLevels(req: SearchRequest, page = 0): Promise<SearchPage> {
+  const path = searchPath(req, page);
+  const active = searches.get(path);
+  if (active) return active;
+  const result = relayText(path).then(parseSearch).finally(() => searches.delete(path));
+  searches.set(path, result);
+  return result;
 }
 
 export async function downloadLevel(id: number, onBytes?: (got: number, total: number) => void): Promise<CustomLevel> {

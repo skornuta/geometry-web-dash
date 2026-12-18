@@ -15,6 +15,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-17d",
+    date: "17 Dec 2026",
+    title: "Less data while playing",
+    items: [
+      "Repeated searches and sounds now share downloads while loading. Switching screens also uses fewer update checks.",
+    ],
+  },
+  {
     id: "2026-12-17c",
     date: "17 Dec 2026",
     title: "Online levels are back",
@@ -497,6 +505,9 @@ function writeSeen(id: string) {
   try { localStorage.setItem(SEEN_KEY, id); } catch { /* private mode: the badge just comes back */ }
 }
 
+const CHECK_MS = 120_000;
+const CHECK_KEY = "gd-web-update-check";
+let checking = false;
 let mounted = false;
 let refreshBar: HTMLDivElement | null = null;
 let visible = true;
@@ -513,7 +524,7 @@ export function mountUpdates(show: boolean) {
   visible = show;
   if (BUILD !== "dev") {
     void checkForUpdate();
-    setInterval(() => void checkForUpdate(), 120_000);
+    setInterval(() => void checkForUpdate(), CHECK_MS);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkForUpdate(); });
   }
 }
@@ -529,16 +540,25 @@ function render() {
 }
 
 async function checkForUpdate() {
-  if (newerLive) return;
+  if (newerLive || checking || document.hidden) return;
+  try {
+    const last = JSON.parse(localStorage.getItem(CHECK_KEY) ?? "null");
+    if (last?.build === BUILD && Date.now() - last.at < CHECK_MS && last.at <= Date.now()) return;
+  } catch {}
+  checking = true;
   try {
     const r = await fetch(`${BASE}version.json?t=${Date.now()}`, { cache: "no-store" });
     if (!r.ok) return;
     const live = (await r.json() as { build?: string }).build;
+    if (live === BUILD) {
+      try { localStorage.setItem(CHECK_KEY, JSON.stringify({ build: BUILD, at: Date.now() })); } catch {}
+    }
     if (!isNewerBuild(BUILD, live)) return;
     newerLive = true;
     showRefreshBar();
     render();
   } catch { /* offline: try again later */ }
+  finally { checking = false; }
 }
 
 function showRefreshBar() {
