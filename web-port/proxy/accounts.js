@@ -259,7 +259,10 @@ async function storeScore(db, userId, key, s, now) {
   }
   // a verified score is only replaced by a better verified one; a pending one by any better run
   if (old && old.percent >= s.percent && (old.verified || !s.verified)) return;
-  if (old && old.verified && !s.verified) return;
+  if (old && old.verified && !s.verified) {
+    await db.prepare("UPDATE scores SET run = ? WHERE user_id = ? AND level_key = ?").bind(s.run ?? null, userId, key).run();
+    return;
+  }
   const coins = Math.max(s.coins ?? 0, old?.verified ? old.coins : 0);
   await db.prepare(
     `INSERT INTO scores (user_id, level_key, percent, verified, stars, rank, level_name, coins, run, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -492,13 +495,21 @@ const routes = {
 
   "GET /admin/pending": async ({ db, env, request }) => {
     requireAdmin(request, env);
-    const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE verified = 0 AND run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
+    const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
     return { runs: results.map((r) => ({ user: r.user_id, level: r.level_key, claimed: r.percent, run: JSON.parse(r.run) })) };
   },
   "POST /admin/verdict": async ({ db, env, request, now }) => {
     requireAdmin(request, env);
     boards.delete(db);
     const { user, level, percent, meta, coins } = await readJson(request);
+    const parked = await db.prepare("SELECT 1 FROM scores WHERE user_id = ? AND level_key = ? AND verified = 1 AND run IS NOT NULL").bind(user, level).first();
+    if (parked) {
+      const reached = percent === null || percent === undefined ? -1 : Math.max(0, Math.min(100, Math.floor(percent)));
+      await db.prepare("UPDATE scores SET coins = MAX(coins, ?), run = NULL WHERE user_id = ? AND level_key = ?")
+        .bind(reached < 0 ? 0 : Math.max(0, Math.min(3, Math.floor(Number(coins) || 0))), user, level).run();
+      if (reached >= 0) await db.prepare("UPDATE scores SET percent = ?, updated = ? WHERE user_id = ? AND level_key = ? AND percent < ?").bind(reached, now, user, level, reached).run();
+      return { ok: true };
+    }
     const kept = await db.prepare("SELECT coins FROM scores WHERE user_id = ? AND level_key = ? AND verified = 0").bind(user, level).first();
     // the verifier's own reading of the level, for a run stored without one
     if (meta && percent !== null && percent !== undefined) {

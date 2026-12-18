@@ -148,6 +148,28 @@ test("without a verifier in the request a run waits, unseen, for the outside ver
   assert.equal((await s.call("GET", "/admin/pending", undefined, admin)).body.runs.length, 0);
 });
 
+test("a pending run that beats a checked score waits beside it and replaces it once checked", async () => {
+  const s = server();
+  const { token } = (await s.call("POST", "/account/register", ACCOUNT)).body;
+  const admin = { "X-Admin-Key": "admin-key" };
+  const send = (percent: number) => s.call("POST", "/score", { kind: "main", id: 2, steps: 500, percent, events: [{ step: 1, press: true }] }, s.auth(token));
+  const settle = async (percent: number | null) => {
+    const [r] = (await s.call("GET", "/admin/pending", undefined, admin)).body.runs;
+    await s.call("POST", "/admin/verdict", { user: r.user, level: r.level, percent }, admin);
+  };
+  const best = async () => (await s.call("GET", "/leaderboard/level?kind=main&id=2")).body.scores;
+  await send(13);
+  await settle(13);
+  await send(100);
+  assert.equal((await s.call("GET", "/admin/pending", undefined, admin)).body.runs.length, 1);
+  await settle(null);
+  assert.deepEqual(await best(), [{ name: "Dasher", percent: 13 }], "a run thrown away leaves the checked score");
+  await send(100);
+  await settle(100);
+  assert.equal((await s.call("GET", "/admin/pending", undefined, admin)).body.runs.length, 0);
+  assert.equal((await s.call("GET", "/leaderboard")).body.players[0].stars, 10);
+});
+
 test("a banned account is logged out, cannot log in and leaves the board", async () => {
   const s = server({ verify: async () => ({ percent: 100 }) });
   const { token } = (await s.call("POST", "/account/register", ACCOUNT)).body;

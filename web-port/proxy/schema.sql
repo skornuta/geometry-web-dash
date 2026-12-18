@@ -35,4 +35,5 @@ CREATE TABLE IF NOT EXISTS upstream (key TEXT PRIMARY KEY, body TEXT NOT NULL, f
 CREATE INDEX IF NOT EXISTS scores_done ON scores (user_id, rank, stars) WHERE verified = 1 AND percent = 100;
 CREATE INDEX IF NOT EXISTS scores_level ON scores (level_key, verified, percent DESC);
 CREATE INDEX IF NOT EXISTS scores_waiting ON scores (updated) WHERE verified = 0;
+CREATE INDEX IF NOT EXISTS scores_parked ON scores (updated) WHERE run IS NOT NULL;
 CREATE INDEX IF NOT EXISTS upstream_fetched ON upstream (fetched);
