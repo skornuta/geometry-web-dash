@@ -67,6 +67,7 @@ test("keys are shown by a short name", () => {
 import { MAX_CANVAS_PIXELS, backingSize } from "../src/engine/renderer.ts";
 
 test("the canvas follows the screen up to 2x and never passes the pixel budget", () => {
+  assert.deepEqual(backingSize(0, 0, 2, false), { w: 1, h: 1 });
   assert.deepEqual(backingSize(1366, 768, 1, false), { w: 1366, h: 768 });
   assert.deepEqual(backingSize(960, 540, 2, false), { w: 1920, h: 1080 });
   // a 3x phone is drawn at 2x

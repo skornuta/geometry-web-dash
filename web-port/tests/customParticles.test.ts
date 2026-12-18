@@ -158,3 +158,18 @@ test("the plist particle objects take their colours and scale as claimParticle s
   assert.equal(s.life, base.life);
   assert.equal(scaledDefaults({ ...base, mode: "radius" }, 2).speed, 15);
 });
+
+test("particle anchors distinguish a single member, a parent and an ambiguous group", async () => {
+  const { LevelScene } = await import("../src/scenes/levelScene.ts");
+  const scene = new LevelScene();
+  const objects = ["1.1.2.3", "2.3", "2"].map((groups, i) => ({
+    id: 2065, x: i, y: 0, props: new Map([[57, groups], [34, i === 2 ? "1" : "0"]]),
+  }));
+  scene.level = { objects } as typeof scene.level;
+  const anchors = scene as unknown as { groupMainObject(id: number, any?: boolean): unknown };
+  assert.equal(anchors.groupMainObject(1), objects[0]);
+  assert.equal(anchors.groupMainObject(2), objects[2]);
+  assert.equal(anchors.groupMainObject(2, true), objects[0]);
+  assert.equal(anchors.groupMainObject(3), null);
+  assert.equal(anchors.groupMainObject(4), null);
+});

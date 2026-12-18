@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-18a",
+    date: "18 Dec 2026",
+    title: "Rendering and level loading",
+    items: [
+      "Glows stay visible when effects cover only some layers.",
+      "Busy scenes use fewer draw calls, and levels can load backgrounds and particle textures together.",
+    ],
+  },
+  {
     id: "2026-12-17d",
     date: "17 Dec 2026",
     title: "Less data while playing",

@@ -1,5 +1,4 @@
 // WebGL2 batched quad renderer: positions, UVs, RGBA tint per vertex.
-// One draw call per (texture, blendMode) batch — mirrors cocos2d SpriteBatchNode.
 import * as save from "../gd/save.ts";
 import type { SpriteFrame } from "./atlas.ts";
 
@@ -33,11 +32,16 @@ export interface Camera {
   rotation?: number;
 }
 
+const SLOTS = 8;
+const units = Array.from({ length: SLOTS }, (_, i) => i);
+
 const VERT = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 aPos;
 in vec2 aUV;
 in vec4 aColor;
+in float aSlot;
+flat out highp int vSlot;
 uniform vec2 uResolution; // canvas pixels
 uniform vec4 uCamera;     // x, y, scale, horizontal direction
 uniform vec2 uRot;        // cos, sin of the screen rotation (clockwise)
@@ -52,13 +56,19 @@ void main() {
   gl_Position = vec4(clip, 0.0, 1.0);
   vUV = aUV;
   vColor = aColor;
+  vSlot = int(aSlot);
 }`;
 
 const FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUV;
 in vec4 vColor;
-uniform sampler2D uTex;
+flat in highp int vSlot;
+uniform sampler2D uTex[${SLOTS}];
+vec4 sampleSprite() {
+  ${units.slice(1).map(i => `if (vSlot == ${i}) return textureLod(uTex[${i}], vUV, 0.0);`).join("\n  ")}
+  return textureLod(uTex[0], vUV, 0.0);
+}
 out vec4 outColor;
 void main() {
   // One blend state for everything (ONE, ONE_MINUS_SRC_ALPHA) with
@@ -71,7 +81,7 @@ void main() {
   float s4 = step(3.5, vColor.a);
   float pt = step(5.5, vColor.a);
   float sq = s4 - pt;
-  vec4 t = texture(uTex, vUV);
+  vec4 t = sampleSprite();
   float a = t.a * (vColor.a - 2.0 * add - 2.0 * s4 - 2.0 * pt);
   outColor = vec4(t.rgb * vColor.rgb * a * mix(1.0, a, sq) * mix(1.0, t.a, pt), a * (1.0 - add));
 }`;
@@ -86,7 +96,7 @@ in vec2 aPos;
 out vec2 vUV;
 void main() { vUV = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 const POST_FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUV;
 uniform sampler2D uTex;
 uniform float uGray; uniform vec3 uGrayTint; uniform bool uGrayLum;
@@ -119,7 +129,7 @@ uniform vec4 uMB; uniform vec2 uMB2;
 uniform vec4 uPI; uniform vec3 uPI2;
 // GLSL leaves smoothstep undefined for edge0 > edge1, which the game's shock
 // edges use; written out it is the same curve either way round
-float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+float sstep(float a, float b, float x) { if (a == b) return step(a, x); float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float rand(vec2 n) { return fract(sin(dot(n, vec2(12.9898, 4.1414))) * 437.5854); }
 float noise(vec2 n) {
   const vec2 d = vec2(0.0, 1.0);
@@ -150,7 +160,7 @@ void main() {
     float k = uSW.w != 0.0 ? clamp(1.0 - dis * uSW.w, 0.0, 1.0) : 1.0;
     if (uSWInv > 0.5) dis = uSW3.w - max(dis, uSW3.z);
     k *= clamp(sstep(uSW2.x, uSW2.y, dis) - sstep(uSW2.z, uSW2.w, dis), 0.0, 1.0);
-    tv += k * ((p / dis) * sin(dis * uSW.y - uSW.x) * uSW.z) * vec2(1.0, 1.0 / uAspect);
+    if (abs(dis) > 0.000001) tv += k * ((p / dis) * sin(dis * uSW.y - uSW.x) * uSW.z) * vec2(1.0, 1.0 / uAspect);
   }
   if (uSL.x != 0.0) {
     // SHOCKLINE, as the game's ShaderLayer runs it (texture scale 1)
@@ -165,7 +175,7 @@ void main() {
     // BULGE, as the game's ShaderLayer runs it (texture scale 1)
     vec2 d = (tv - uBGO) * vec2(1.0, uAspect);
     float di = length(d);
-    if (di < uBG.z) {
+    if (di > 0.0 && di < uBG.z) {
       float fadeValue = pow(di / uBG.z, 3.0);
       vec2 bulged = (uBGO * vec2(1.0, uAspect) + normalize(d) * tan(sqrt(dot(d, d)) * uBG.x) * uBG.y) * vec2(1.0, 1.0 / uAspect);
       tv = tv * fadeValue + bulged * (1.0 - fadeValue);
@@ -175,7 +185,7 @@ void main() {
     // PINCH, as the game's ShaderLayer runs it (texture scale 1)
     vec2 d = (tv - uPI2.xy) * vec2(1.0, uAspect);
     float di = length(d);
-    if (di < uPI2.z) {
+    if (di > 0.0 && di < uPI2.z) {
       float fadeValue = pow(di / uPI2.z, 2.0);
       vec2 pinched = (uPI2.xy * vec2(1.0, uAspect) + normalize(d) * atan(sqrt(dot(d, d)) * -uPI.xy * 20.0) * uPI.zw) * vec2(1.0, 1.0 / uAspect);
       tv = tv * fadeValue + pinched * (1.0 - fadeValue);
@@ -256,7 +266,9 @@ void main() {
   // layers (\`ShaderLayer\`'s z range) leaves the rest transparent, so the
   // maths runs on straight colour and goes back premultiplied
   float alpha = c.a;
-  if (alpha > 0.0) c.rgb /= alpha;
+  if (alpha == 0.0 && all(equal(c.rgb, vec3(0.0)))) { outColor = c; return; }
+  float coverage = alpha > 0.0 ? alpha : 1.0;
+  c.rgb /= coverage;
   if (uGray > 0.0) {
     float gray = !uGrayLum ? (c.r + c.g + c.b) * 0.333 : dot(c.rgb, vec3(0.299, 0.587, 0.114));
     c.rgb = c.rgb * (1.0 - uGray) + vec3(gray) * uGray * uGrayTint;
@@ -269,7 +281,7 @@ void main() {
     vec4 t = 1.0 - c;
     c.rgb = c.rgb * (1.0 - uInvert.rgb) + t.rgb * uInvert.rgb;
   }
-  if (uHueCos != 0.0) {
+  if (uHueCos != 1.0 || uHueSin != 0.0) {
     c.rgb = vec3(c.rgb * uHueCos + cross(hueK, c.rgb) * uHueSin + hueK * dot(hueK, c.rgb) * (1.0 - uHueCos));
   }
   if (uChangeC.r > 0.0) c.rgb = c.rgb * uChangeC + uChangeB;
@@ -282,7 +294,7 @@ void main() {
     if (uLensAdditive) c.rgb = c.rgb + uLensTint * k;
     else c.rgb = c.rgb * (1.0 - k) + uLensTint * k;
   }
-  outColor = vec4(c.rgb * alpha, alpha);
+  outColor = vec4(c.rgb * coverage, alpha);
 }`;
 
 /** the colour-pass uniforms, already in the shader's terms */
@@ -314,7 +326,7 @@ export interface PostFx {
   lens?: { strength: number; start: number; end: number; origin: [number, number]; tint: [number, number, number]; additive: boolean };
 }
 
-const FLOATS_PER_VERTEX = 8; // x y u v r g b a
+const FLOATS_PER_VERTEX = 9;
 const MAX_QUADS = 16384;
 
 /**
@@ -329,7 +341,7 @@ export function backingSize(cssW: number, cssH: number, dpr: number, lowDetail: 
   let k = Math.min(dpr, lowDetail ? 1 : 2);
   const px = cssW * cssH * k * k;
   if (px > MAX_CANVAS_PIXELS) k *= Math.sqrt(MAX_CANVAS_PIXELS / px);
-  return { w: Math.floor(cssW * k), h: Math.floor(cssH * k) };
+  return { w: Math.max(1, Math.floor(cssW * k)), h: Math.max(1, Math.floor(cssH * k)) };
 }
 
 export class Renderer {
@@ -343,8 +355,8 @@ export class Renderer {
   private quadCount = 0;
   /** where the batch being built starts in `data` */
   private batchStart = 0;
-  private batches: { tex: WebGLTexture; camera: Readonly<Camera>; start: number; count: number }[] = [];
-  private curTex: WebGLTexture | null = null;
+  private batches: { textures: WebGLTexture[]; camera: Readonly<Camera>; start: number; count: number }[] = [];
+  private textures: WebGLTexture[] = [];
   private currentCamera: Readonly<Camera> = { x: 0, y: 0, scale: 1 };
   get camera(): Readonly<Camera> { return this.currentCamera; }
   set camera(value: Camera) {
@@ -383,6 +395,7 @@ export class Renderer {
     this.ctx = ctx;
     this.prog = makeProgram(ctx, VERT, FRAG);
     ctx.useProgram(this.prog);
+    ctx.uniform1iv(ctx.getUniformLocation(this.prog, "uTex[0]"), units);
     this.uResolution = ctx.getUniformLocation(this.prog, "uResolution")!;
     this.uCamera = ctx.getUniformLocation(this.prog, "uCamera")!;
     this.uRot = ctx.getUniformLocation(this.prog, "uRot")!;
@@ -391,7 +404,6 @@ export class Renderer {
     ctx.bindVertexArray(this.vao);
     this.vbo = ctx.createBuffer()!;
     ctx.bindBuffer(ctx.ARRAY_BUFFER, this.vbo);
-    ctx.bufferData(ctx.ARRAY_BUFFER, this.data.byteLength, ctx.DYNAMIC_DRAW);
 
     const ibo = ctx.createBuffer()!;
     ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, ibo);
@@ -411,15 +423,15 @@ export class Renderer {
     ctx.vertexAttribPointer(loc("aUV"), 2, ctx.FLOAT, false, stride, 8);
     ctx.enableVertexAttribArray(loc("aColor"));
     ctx.vertexAttribPointer(loc("aColor"), 4, ctx.FLOAT, false, stride, 16);
+    ctx.enableVertexAttribArray(loc("aSlot"));
+    ctx.vertexAttribPointer(loc("aSlot"), 1, ctx.FLOAT, false, stride, 32);
   }
 
   resize() {
     const { w, h } = backingSize(this.canvas.clientWidth, this.canvas.clientHeight,
       window.devicePixelRatio || 1, this.lowDetail);
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
     this.ctx.viewport(0, 0, w, h);
   }
 
@@ -434,7 +446,7 @@ export class Renderer {
     ctx.bindVertexArray(this.vao);
     ctx.uniform2f(this.uResolution, this.canvas.width, this.canvas.height);
     this.quadCount = 0;
-    this.curTex = null;
+    this.textures.length = 0;
     this.batchStart = 0;
     this.batches.length = 0;
   }
@@ -464,13 +476,7 @@ export class Renderer {
      */
     vmod?: readonly [number, number],
   ) {
-    if (this.quadCount >= MAX_QUADS) this.flush();
-    // the blend mode rides on the vertices (see FRAG), so only a texture
-    // change starts a new batch
-    if (tex !== this.curTex) {
-      this.closeBatch();
-      this.curTex = tex;
-    }
+    const slot = this.textureSlot(tex);
     const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
@@ -507,16 +513,16 @@ export class Renderer {
     const aa = a + ab;
     // corners in the sprite's own frame: TL (-hw, hh), TR (hw, hh), BR (hw, -hh), BL (-hw, -hh)
     d[o] = cx + -hw * cos - hh * ysin; d[o + 1] = cy + -hw * sin + hh * ycos;
-    d[o + 2] = tlu; d[o + 3] = tlv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    d[o + 2] = tlu; d[o + 3] = tlv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = cx + hw * cos - hh * ysin; d[o + 1] = cy + hw * sin + hh * ycos;
-    d[o + 2] = tru; d[o + 3] = trv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    d[o + 2] = tru; d[o + 3] = trv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = cx + hw * cos - -hh * ysin; d[o + 1] = cy + hw * sin + -hh * ycos;
-    d[o + 2] = bru; d[o + 3] = brv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    d[o + 2] = bru; d[o + 3] = brv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = cx + -hw * cos - -hh * ysin; d[o + 1] = cy + -hw * sin + -hh * ycos;
-    d[o + 2] = blu; d[o + 3] = blv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa;
+    d[o + 2] = blu; d[o + 3] = blv; d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = aa; d[o + 8] = slot;
     if (vmod) {
       // vertices are TL TR BR BL; a flip moved the texture's corners, and the
       // cut belongs to the texture's (cocos flips the coordinates only, and
@@ -550,27 +556,21 @@ export class Renderer {
     x3: number, y3: number, u3: number, v3: number, a3: number,
     r: number, g: number, b: number,
   ) {
-    if (this.quadCount >= MAX_QUADS) this.flush();
-    // the blend mode rides on the vertices (see FRAG), so only a texture
-    // change starts a new batch
-    if (tex !== this.curTex) {
-      this.closeBatch();
-      this.curTex = tex;
-    }
+    const slot = this.textureSlot(tex);
     const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     d[o] = x0; d[o + 1] = y0; d[o + 2] = u0; d[o + 3] = v0;
-    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a0 + ab;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a0 + ab; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = x1; d[o + 1] = y1; d[o + 2] = u1; d[o + 3] = v1;
-    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a1 + ab;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a1 + ab; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = x2; d[o + 1] = y2; d[o + 2] = u2; d[o + 3] = v2;
-    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a2 + ab;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a2 + ab; d[o + 8] = slot;
     o += FLOATS_PER_VERTEX;
     d[o] = x3; d[o + 1] = y3; d[o + 2] = u3; d[o + 3] = v3;
-    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a3 + ab;
+    d[o + 4] = r; d[o + 5] = g; d[o + 6] = b; d[o + 7] = a3 + ab; d[o + 8] = slot;
     this.quadCount++;
   }
 
@@ -583,17 +583,13 @@ export class Renderer {
     tex: WebGLTexture, u: number, v: number, blend: BlendMode,
     corners: readonly { x: number; y: number; r: number; g: number; b: number; a: number }[],
   ) {
-    if (this.quadCount >= MAX_QUADS) this.flush();
-    if (tex !== this.curTex) {
-      this.closeBatch();
-      this.curTex = tex;
-    }
+    const slot = this.textureSlot(tex);
     const ab = blend === "additive" ? 2 : blend === "spriteAdd" ? 4 : blend === "particleAdd" ? 6 : 0;
     const d = this.data;
     let o = this.quadCount * 4 * FLOATS_PER_VERTEX;
     for (const c of corners) {
       d[o] = c.x; d[o + 1] = c.y; d[o + 2] = u; d[o + 3] = v;
-      d[o + 4] = c.r; d[o + 5] = c.g; d[o + 6] = c.b; d[o + 7] = c.a + ab;
+      d[o + 4] = c.r; d[o + 5] = c.g; d[o + 6] = c.b; d[o + 7] = c.a + ab; d[o + 8] = slot;
       o += FLOATS_PER_VERTEX;
     }
     this.quadCount++;
@@ -649,7 +645,6 @@ export class Renderer {
     ctx.useProgram(this.prog);
     ctx.bindVertexArray(this.vao);
     this.postActive = true;
-    this.curTex = null;
   }
 
   /**
@@ -727,20 +722,27 @@ export class Renderer {
     ctx.useProgram(this.prog);
     ctx.bindVertexArray(this.vao);
     ctx.uniform2f(this.uResolution, this.canvas.width, this.canvas.height);
-    this.curTex = null;
   }
 
-  /** end the current texture/blend/camera run as a recorded batch */
+  private textureSlot(tex: WebGLTexture): number {
+    if (this.quadCount >= MAX_QUADS) this.flush();
+    const slot = this.textures.indexOf(tex);
+    if (slot !== -1) return slot;
+    if (this.textures.length === SLOTS) this.closeBatch();
+    return this.textures.push(tex) - 1;
+  }
+
   private closeBatch() {
     const n = this.quadCount - this.batchStart;
-    if (n > 0 && this.curTex) {
-      this.batches.push({ tex: this.curTex, camera: this.currentCamera, start: this.batchStart, count: n });
+    if (n > 0) {
+      this.batches.push({ textures: this.textures, camera: this.currentCamera, start: this.batchStart, count: n });
+      this.textures = [];
     }
     this.batchStart = this.quadCount;
   }
 
   /**
-   * Draw everything queued. Batches (one per texture/blend/camera run) are
+   * Draw everything queued. Batches are
    * only *recorded* while a frame is built; here the whole frame's vertices go
    * up in **one** upload and each batch draws from its own offset. Uploading
    * per batch cost ~0.1 ms of driver time each on Metal — Theory of
@@ -751,10 +753,10 @@ export class Renderer {
     if (this.batches.length === 0) { this.quadCount = this.batchStart = 0; return; }
     const ctx = this.ctx;
     ctx.bindBuffer(ctx.ARRAY_BUFFER, this.vbo);
-    ctx.bufferData(ctx.ARRAY_BUFFER, this.data.subarray(0, this.quadCount * 4 * FLOATS_PER_VERTEX), ctx.DYNAMIC_DRAW);
+    ctx.bufferData(ctx.ARRAY_BUFFER, this.data, ctx.DYNAMIC_DRAW, 0, this.quadCount * 4 * FLOATS_PER_VERTEX);
     ctx.enable(ctx.BLEND);
     ctx.blendFunc(ctx.ONE, ctx.ONE_MINUS_SRC_ALPHA);
-    let cam: Readonly<Camera> | null = null, tex: WebGLTexture | null = null;
+    let cam: Readonly<Camera> | null = null;
     for (const b of this.batches) {
       if (b.camera !== cam) {
         cam = b.camera;
@@ -762,9 +764,13 @@ export class Renderer {
         const a = ((cam.rotation ?? 0) * Math.PI) / 180;
         ctx.uniform2f(this.uRot, Math.cos(a), Math.sin(a));
       }
-      if (b.tex !== tex) { tex = b.tex; ctx.bindTexture(ctx.TEXTURE_2D, tex); }
+      for (let i = 0; i < b.textures.length; i++) {
+        ctx.activeTexture(ctx.TEXTURE0 + i);
+        ctx.bindTexture(ctx.TEXTURE_2D, b.textures[i]);
+      }
       ctx.drawElements(ctx.TRIANGLES, b.count * 6, ctx.UNSIGNED_INT, b.start * 6 * 4);
     }
+    ctx.activeTexture(ctx.TEXTURE0);
     this.batches.length = 0;
     this.quadCount = this.batchStart = 0;
   }

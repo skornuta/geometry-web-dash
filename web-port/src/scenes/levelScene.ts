@@ -744,79 +744,56 @@ export class LevelScene {
     const groundId = s.level.groundStyle || 1;
     const pad2 = (n: number) => String(n).padStart(2, "0");
 
+    const loose = new Map<string, Promise<Tex>>();
+    const texture = (url: string) => {
+      let result = loose.get(url);
+      if (!result) loose.set(url, result = loadLooseTexture(renderer, url));
+      return result;
+    };
+    const pair = (kind: "groundSquare" | "fg", id: number) => {
+      const prefix = `${ASSET}${kind}_${pad2(id)}`;
+      return Promise.all([
+        texture(`${prefix}_001-hd.png`),
+        kind === "groundSquare" && id < 8 ? null : texture(`${prefix}_2_001-hd.png`).catch(() => null),
+      ]);
+    };
     const names = [...needed];
-    // The text object (914) draws with the game's own bigFont, the same one the
-    // HUD uses. Only loaded when the level actually has one — 18 of the 22 do
-    // not. `kA18` selects the font in 2.2, but every classic level leaves it 0.
-    const wantsFont = s.level.objects.some(
-      (o) => o.id === TEXT_OBJECT_ID || o.id === COUNTER_OBJECT_ID);
-    const [loaded, bgTex, groundTex, font] = await Promise.all([
-      Promise.all(names.map((n) =>
+    const plists = new Set<string>(), swaps = new Set<number>(), gSwaps = new Set<number>(), mSwaps = new Set<number>();
+    if (s.level.mgStyle > 0) mSwaps.add(s.level.mgStyle);
+    for (const o of s.level.objects) {
+      const sp = PLIST_PARTICLE_OBJECTS.get(o.id);
+      if (sp) plists.add(sp.plist);
+      if (o.id !== 3029 && o.id !== 3030 && o.id !== 3031) continue;
+      const n = propInt(o.props, 533, 0);
+      if (o.id === 3029 && n > 0 && n !== bgId) swaps.add(n);
+      if (o.id === 3030) gSwaps.add(Math.max(1, Math.min(22, n)));
+      if (o.id === 3031 && n !== 0) mSwaps.add(Math.max(1, Math.min(3, n)));
+    }
+    const wantsFont = s.level.objects.some(o => o.id === TEXT_OBJECT_ID || o.id === COUNTER_OBJECT_ID);
+    const [loaded, bgTex, ground, font] = await Promise.all([
+      Promise.all(names.map(n =>
         loadAtlas(renderer, `${ASSET}${SHEET_FILES[n]}.plist`, `${ASSET}${SHEET_FILES[n]}.png`))),
-      loadLooseTexture(renderer, `${ASSET}game_bg_${pad2(bgId)}_001-hd.png`),
-      loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(groundId)}_001-hd.png`),
-      wantsFont
-        ? LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`)
-            .catch(() => null)
-        : Promise.resolve(null),
+      texture(`${ASSET}game_bg_${pad2(bgId)}_001-hd.png`),
+      pair("groundSquare", groundId),
+      wantsFont ? LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`).catch(() => null) : null,
+      ...[...plists].map(async n => {
+        try {
+          const xml = await fetch(`${ASSET}${n}.plist`).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.text(); });
+          const cfg = particleConfigFromPlist(parsePlist(xml) as Record<string, unknown>);
+          s.plistParticles.set(n, cfg);
+          s.looseParticleTex.set(cfg.texture, await texture(`${ASSET}${cfg.texture}`));
+        } catch (e) { console.warn(`particle plist ${n} unavailable`, e); }
+      }),
+      ...[...swaps].map(n => texture(`${ASSET}game_bg_${pad2(n)}_001-hd.png`).then(tex => s.bgTexes.set(n, tex)).catch(() => null)),
+      ...[...gSwaps].map(n => pair("groundSquare", n).then(tex => s.groundTexes.set(n, tex)).catch(() => null)),
+      ...[...mSwaps].map(n => pair("fg", n).then(tex => s.mgTexes.set(n, tex)).catch(() => null)),
     ]);
     s.font = font;
     names.forEach((n, i) => s.sheets.set(n, loaded[i]));
-    // the plist particle objects' systems and their two loose textures
-    const plists = new Set<string>();
-    for (const o of s.level.objects) { const sp = PLIST_PARTICLE_OBJECTS.get(o.id); if (sp) plists.add(sp.plist); }
-    await Promise.all([...plists].map(async (n) => {
-      try {
-        const xml = await fetch(`${ASSET}${n}.plist`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.text(); });
-        const cfg = particleConfigFromPlist(parsePlist(xml) as Record<string, unknown>);
-        s.plistParticles.set(n, cfg);
-        if (!s.looseParticleTex.has(cfg.texture)) s.looseParticleTex.set(cfg.texture, await loadLooseTexture(renderer, `${ASSET}${cfg.texture}`));
-      } catch (e) { console.warn(`particle plist ${n} unavailable`, e); }
-    }));
     s.bgTex = bgTex;
     s.bgTexes.set(bgId, bgTex);
-    s.ground2Tex = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(groundId)}_2_001-hd.png`)
-      .catch(() => null);
-    if (s.level.mgStyle > 0) {
-      const n = pad2(s.level.mgStyle);
-      try {
-        const [a, b] = await Promise.all([
-          loadLooseTexture(renderer, `${ASSET}fg_${n}_001-hd.png`),
-          loadLooseTexture(renderer, `${ASSET}fg_${n}_2_001-hd.png`).catch(() => null),
-        ]);
-        s.mgTex = [a, b];
-      } catch { /* no art: no middle ground */ }
-    }
-    // the backgrounds a Change BG trigger (3029, key 533) swaps in, loaded now
-    // so the swap is not a frame of nothing
-    const swaps = new Set(s.level.objects.filter((o) => o.id === 3029)
-      .map((o) => propInt(o.props, 533, 0)).filter((n) => n > 0 && n !== bgId));
-    await Promise.all([...swaps].map(async (n) => {
-      try { s.bgTexes.set(n, await loadLooseTexture(renderer, `${ASSET}game_bg_${pad2(n)}_001-hd.png`)); }
-      catch { /* missing art: keep the level's own */ }
-    }));
-    s.groundTex = groundTex;
-    // likewise the grounds (3030) and middle grounds (3031), as the triggers clamp them
-    const gSwaps = new Set(s.level.objects.filter((o) => o.id === 3030)
-      .map((o) => Math.max(1, Math.min(22, propInt(o.props, 533, 0)))));
-    const mSwaps = new Set(s.level.objects.filter((o) => o.id === 3031)
-      .map((o) => propInt(o.props, 533, 0)).filter((n) => n !== 0).map((n) => Math.max(1, Math.min(3, n))));
-    await Promise.all([
-      ...[...gSwaps].map(async (n) => {
-        try {
-          const a = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(n)}_001-hd.png`);
-          const b = await loadLooseTexture(renderer, `${ASSET}groundSquare_${pad2(n)}_2_001-hd.png`).catch(() => null);
-          s.groundTexes.set(n, [a, b]);
-        } catch { /* missing art: keep the level's own */ }
-      }),
-      ...[...mSwaps].map(async (n) => {
-        try {
-          const a = await loadLooseTexture(renderer, `${ASSET}fg_${pad2(n)}_001-hd.png`);
-          const b = await loadLooseTexture(renderer, `${ASSET}fg_${pad2(n)}_2_001-hd.png`).catch(() => null);
-          s.mgTexes.set(n, [a, b]);
-        } catch { /* no art */ }
-      }),
-    ]);
+    [s.groundTex, s.ground2Tex] = ground;
+    s.mgTex = s.mgTexes.get(s.level.mgStyle) ?? null;
 
     s.bg = s.channelRgba(1000) ?? WHITE;
     s.ground = s.channelRgba(1001) ?? WHITE;
@@ -876,6 +853,7 @@ export class LevelScene {
    * their object is in view — see `gd/customParticles.ts` and `stepParticles`.
    */
   private particles: CustomParticle[] = [];
+  private particleSources = new Map<number, CustomParticle[]>();
   /** the plists of `PLIST_PARTICLE_OBJECTS` this level needs, and the loose textures they name */
   private readonly plistParticles = new Map<string, ParticleConfig>();
   private readonly looseParticleTex = new Map<string, Tex>();
@@ -1635,6 +1613,15 @@ export class LevelScene {
       });
     });
     this.particles.sort((a, b) => a.z - b.z);
+    this.particleSources.clear();
+    for (const src of this.particles) {
+      if (src.plist) continue;
+      for (const group of src.groups) {
+        const list = this.particleSources.get(group);
+        if (!list) this.particleSources.set(group, [src]);
+        else if (list[list.length - 1] !== src) list.push(src);
+      }
+    }
   }
 
   /** a new attempt: every custom particle system starts over */
@@ -1738,14 +1725,14 @@ export class LevelScene {
    * (`tryGetObject`, win 0x224590).
    */
   private groupMainObject(group: number, any = false): LevelObject | null {
-    let only: LevelObject | null = null, n = 0;
-    for (const o of this.level.objects) {
-      if (!parseGroups(o).includes(group)) continue;
-      if (any) return o;
+    const members = this.objectsOfGroup(group);
+    if (!members?.length) return null;
+    if (any || members.length === 1) return this.level.objects[members[0]];
+    for (const i of members) {
+      const o = this.level.objects[i];
       if (propBool(o.props, P.GROUP_PARENT)) return o;
-      only = o; n++;
     }
-    return n === 1 ? only : null;
+    return null;
   }
 
   stepParticles(dt: number, left: number, right: number) {
@@ -1755,6 +1742,8 @@ export class LevelScene {
     // source's z layer
     if (rt && rt.particleSpawns.length) {
       for (const req of rt.particleSpawns.splice(0)) {
+        const sources = this.particleSources.get(req.group);
+        if (!sources) continue;
         let at = { x: req.x, y: req.y }, rot = req.rot;
         if (req.posGroup > 0) {
           const g = groupAnchor(this.level, rt, req.posGroup);
@@ -1772,7 +1761,7 @@ export class LevelScene {
         // every copy sits on the spawn point. Each takes its source's
         // rotation + rot and scale × scale.
         const main = this.groupMainObject(req.group);
-        for (const src of this.particles.filter((q) => !q.oneShot && !q.plist && q.groups.includes(req.group))) {
+        for (const src of sources) {
           const so = this.level.objects[src.obj];
           let x = at.x, y = at.y;
           if (main) {
@@ -1780,7 +1769,7 @@ export class LevelScene {
             x += scale * (Math.cos(a) * ox - Math.sin(a) * oy);
             y += scale * (Math.sin(a) * ox + Math.cos(a) * oy);
           }
-          const e = new CCEmitter({ ...src.cfg });
+          const e = new CCEmitter(src.cfg);
           const r = propFloat(so.props, P.ROTATION, 0) + rot;
           e.scale = propFloat(so.props, P.SCALE, 1) * scale;
           if (src.grouped) { e.positionType = "grouped"; e.rotation = r; }
@@ -1788,8 +1777,12 @@ export class LevelScene {
           e.x = x; e.y = y;
           const copy: CustomParticle = { ...src, e, oneShot: { x, y }, animate: false, pending: false };
           // keep the list in z order for `drawParticlesUpTo`
-          let k = this.particles.findIndex((q) => q.z > copy.z);
-          if (k < 0) k = this.particles.length;
+          let k = 0, end = this.particles.length;
+          while (k < end) {
+            const mid = (k + end) >>> 1;
+            if (this.particles[mid].z > copy.z) end = mid;
+            else k = mid + 1;
+          }
           this.particles.splice(k, 0, copy);
         }
       }
@@ -2678,7 +2671,8 @@ export class LevelScene {
       this.level.objects.forEach((o, i) => {
         for (const g of parseGroups(o)) {
           const l = this.groupObjects!.get(g);
-          if (l) l.push(i); else this.groupObjects!.set(g, [i]);
+          if (!l) this.groupObjects!.set(g, [i]);
+          else if (l[l.length - 1] !== i) l.push(i);
         }
       });
     }
