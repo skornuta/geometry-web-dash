@@ -7,6 +7,7 @@ import { startMainMenu } from "./scenes/mainMenu.ts";
 import { startMenu } from "./scenes/menu.ts";
 import { startGarage } from "./scenes/garage.ts";
 import { startOnlineLevels } from "./scenes/onlineLevels.ts";
+import { ONLINE_LEVELS } from "./gd/online.ts";
 import { mountFullscreen } from "./fullscreen.ts";
 import { installGigaHack } from "./ui/gigaHackMenu.ts";
 import { openResetFromUrl } from "./ui/accountPanel.ts";
@@ -45,7 +46,7 @@ const params = new URLSearchParams(location.search);
 const custom = params.has("custom") ? loadCustomLevel() : null;
 const start = custom
   ? () => startPlayLevel(renderer, custom.songLevel ?? 1, custom)
-  : params.has("online")
+  : params.has("online") && ONLINE_LEVELS
   ? () => startOnlineLevels(renderer)
   : params.has("icons")
   ? () => startGarage(renderer)

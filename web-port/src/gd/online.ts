@@ -23,6 +23,8 @@
  */
 import type { CustomLevel } from "./gmd.ts";
 
+export const ONLINE_LEVELS = false;
+
 /** set at build time (`VITE_GD_PROXY=https://…`); the dev server serves `/gdproxy` itself */
 export const RELAY: string =
   ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_GD_PROXY

@@ -675,7 +675,7 @@ export class TogglePopup {
 }
 
 /** The existing standard alert's fonts and nine-slices, loaded only on demand. */
-async function loadInfoArt(renderer: Renderer) {
+export async function loadInfoArt(renderer: Renderer) {
   const texture = async (name: string): Promise<Loose> => {
     const img = await loadImage(`${ASSET}${name}-hd.png`);
     return {

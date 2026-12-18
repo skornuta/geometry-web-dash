@@ -19,6 +19,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-17a",
+    date: "17 Dec 2026",
+    title: "Online levels are taking a break",
+    items: [
+      "Online levels are off for now while the servers are sorted out. The main levels, accounts and the leaderboard still work.",
+      "The main menu has a Support server costs button, if you want to help keep the servers running.",
+    ],
+  },
+  {
     id: "2026-12-16h",
     date: "16 Dec 2026",
     title: "Cubes on the leaderboard, and a rank for the hardest",

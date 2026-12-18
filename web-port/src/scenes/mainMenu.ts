@@ -34,13 +34,16 @@ import { ICON_COUNTS, PLAYER_COLORS, iconFrames, playerColor } from "../gd/icons
 import { IconSheets } from "../gd/iconSheets.ts";
 import * as save from "../gd/save.ts";
 import { downloadSaveFile, openSaveFilePicker } from "../gd/progressFile.ts";
-import { UiSprites, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
+import { UiSprites, drawNineSlice, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
 import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
 import { onAccountChange } from "../ui/accountPanel.ts";
 import { session, uploadIcons } from "../gd/account.ts";
 import { AccountScreens, loadAccountArt, type AccountArt } from "../ui/accountScreens.ts";
 import { drawText, limitScale } from "../ui/accountWidgets.ts";
-import { OPTIONS_FRAMES, OptionsOverlay, type OptionsTextures } from "../ui/optionsOverlay.ts";
+import { OPTIONS_FRAMES, OptionsOverlay, loadInfoArt, type OptionsTextures } from "../ui/optionsOverlay.ts";
+import { AlertLayer } from "../ui/alertLayer.ts";
+import { wrapLines } from "../ui/endLevelMenu.ts";
+import { ONLINE_LEVELS } from "../gd/online.ts";
 import { StatsLayer } from "../ui/statsLayer.ts";
 import { SLIDER_BAR, SLIDER_GROOVE, SLIDER_THUMB, SLIDER_THUMB_SEL } from "../ui/optionsMenu.ts";
 import { ASSET } from "../assetBase.ts";
@@ -70,6 +73,13 @@ const SOCIAL_FIRST_Y = 55;
 const SOCIAL_STEP = 29;
 /** more-games menu — init +2528 `screenRight - 43`, y = `screenBottom + 45` */
 const MORE_GAMES_X_INSET = 43;
+const GITHUB_URL = "https://github.com/skornuta";
+const SUPPORT_URL = "https://ko-fi.com/skornuta";
+const SUPPORT_TEXT = "Support server costs";
+const SUPPORT_SCALE = 0.5;
+const SUPPORT_INSET = 10;
+const SUPPORT_Y = 97;
+const CREDIT_Y = 30;
 /** the "you have not opened the garage yet" flag offset — init +492/+636 */
 const NEW_FLAG_DX = -50;
 const NEW_FLAG_DY = -50;
@@ -139,12 +149,6 @@ const MENU_FRAMES = [
   "GJ_profileButton_001.png",
   "GJ_viewProfileTxt_001.png",
   "GJ_ngBtn_001.png",
-  "robtoplogo_small.png",
-  "gj_fbIcon_001.png",
-  "gj_twIcon_001.png",
-  "gj_ytIcon_001.png",
-  "gj_twitchIcon_001.png",
-  "gj_discordIcon_001.png",
   "GJ_moreGamesBtn_001.png",
   // GJGroundLayer::createLine formats `floorLine_%02d_001.png` with its lineType
   // argument, and MenuGameLayer passes 1 (init +376)
@@ -223,9 +227,10 @@ export async function startMainMenu(renderer: Renderer) {
     button: buttonTex, square01, square02, white,
     slider: { groove, bar, thumb, thumbSel },
   };
-  const [font, goldFont] = await Promise.all([
+  const [font, goldFont, chatFont] = await Promise.all([
     LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`),
     LoadedFont.load(renderer, `${ASSET}goldFont-hd.fnt`, `${ASSET}goldFont-hd.png`),
+    LoadedFont.load(renderer, `${ASSET}chatFont-hd.fnt`, `${ASSET}chatFont-hd.png`),
   ]);
   const audio = new AudioEngine(save.settings());
   const menuMusic = new MenuMusic(audio, () => save.settings().menuMusic);
@@ -237,10 +242,13 @@ export async function startMainMenu(renderer: Renderer) {
   const fade = new SceneFade(renderer);
   const navigate = (go: () => void) => fade.go(go);
   const goPlay = () => navigate(() => { audio.leaveMenuMusic(); location.search = "?levels=1"; });
-  const goOnline = () => navigate(() => {
-    audio.leaveMenuMusic();
-    location.search = "?online=1";
-  });
+  const goOnline = () => {
+    if (!ONLINE_LEVELS) { void showNotice("Online Levels", "sorry guys, no online levels until i figure servers out. i have no money :("); return; }
+    navigate(() => {
+      audio.leaveMenuMusic();
+      location.search = "?online=1";
+    });
+  };
   const goGarage = () => navigate(() => {
     // `onGarage` sets GameManager+0x377, which is what removes the GJ_chrSel flag
     save.setSettings({ seenGarage: true });
@@ -309,6 +317,26 @@ export async function startMainMenu(renderer: Renderer) {
     host = makeHost();
   };
 
+  let notice: AlertLayer | null = null;
+  let noticeArt: ReturnType<typeof loadInfoArt> | null = null;
+  const showNotice = async (title: string, text: string) => {
+    if (notice || overlay || stats || screens) return;
+    const art = await (noticeArt ??= loadInfoArt(renderer));
+    if (notice || overlay || stats || screens) return;
+    notice = new AlertLayer({
+      ...art, white, title, desc: wrapLines(art.chatFont, text, 240).join("\n"),
+      width: 300, button: "OK", onClose: closeNotice,
+    });
+    host.dispose();
+    host = new MenuHost(renderer.canvas, [notice.menu],
+      () => resolveView(renderer.canvas.width, renderer.canvas.height).scale);
+  };
+  const closeNotice = () => {
+    notice = null;
+    host.dispose();
+    host = makeHost();
+  };
+
   /* ---------------- menus ---------------- */
 
   const item = (
@@ -334,16 +362,28 @@ export async function startMainMenu(renderer: Renderer) {
   bottomMenu.add(item("newgrounds", "GJ_ngBtn_001.png"));
   bottomMenu.alignItemsHorizontallyWithPadding(BOTTOM_MENU_PADDING);
 
-  // 3. the RobTop logo and the social row hanging off it
+  const openLink = (url: string) => () => { window.open(url, "_blank", "noopener"); };
+  const textItem = (id: string, f: LoadedFont, text: string, scale: number, onActivate: () => void) =>
+    new MenuItem({
+      id, onActivate, sizeMult: 1.2,
+      content: { w: f.measure(text) * HD * scale, h: f.font.lineHeight * HD * scale },
+      render: (r, x, y, s) => drawText(r, f, text, x, y, scale * s),
+    });
   const socialMenu = new UiMenu("social");
-  socialMenu.add(item("robtop", "robtoplogo_small.png", { spriteScale: 0.8, sizeMult: 1.1 }));
-  const social = (id: string, name: string) =>
-    socialMenu.add(item(id, name, { spriteScale: 0.8, sizeMult: 1.5 }));
-  const fbBtn = social("facebook", "gj_fbIcon_001.png");
-  const twBtn = social("twitter", "gj_twIcon_001.png");
-  const ytBtn = social("youtube", "gj_ytIcon_001.png");
-  const twitchBtn = social("twitch", "gj_twitchIcon_001.png");
-  const discordBtn = social("discord", "gj_discordIcon_001.png");
+  const authorBtn = socialMenu.add(textItem("author", chatFont, "stas", 1, openLink(GITHUB_URL)));
+  const githubBtn = socialMenu.add(textItem("github", goldFont, "GitHub", 0.6, openLink(GITHUB_URL)));
+
+  const supportMenu = new UiMenu("support");
+  const supportW = goldFont.measure(SUPPORT_TEXT) * HD * SUPPORT_SCALE + 16;
+  const supportH = goldFont.font.lineHeight * HD * SUPPORT_SCALE + 10;
+  const supportBtn = supportMenu.add(new MenuItem({
+    id: "support", onActivate: openLink(SUPPORT_URL),
+    content: { w: supportW, h: supportH },
+    render: (r, x, y, s) => {
+      drawNineSlice(r, buttonTex, x, y, supportW * s, supportH * s);
+      drawText(r, goldFont, SUPPORT_TEXT, x, y + s, SUPPORT_SCALE * s);
+    },
+  }));
 
   // 4. more games, alone in its own menu exactly as the original has it
   const moreGamesMenu = new UiMenu("moreGames");
@@ -427,7 +467,7 @@ export async function startMainMenu(renderer: Renderer) {
     open(screens);
   };
 
-  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu];
+  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu, supportMenu];
 
   /* ---------------- background state ---------------- */
 
@@ -500,6 +540,10 @@ export async function startMainMenu(renderer: Renderer) {
     if (overlay && overlay.handleKey(e.code)) { e.preventDefault(); return; }
     if (overlay) return;
     if (stats) { if (stats.handleKey(e.code)) e.preventDefault(); return; }
+    if (notice) {
+      if (["Escape", "Enter", "Space"].includes(e.code)) { e.preventDefault(); closeNotice(); }
+      return;
+    }
     if (screens) { if (screens.key(e.code)) e.preventDefault(); return; }
     switch (e.code) {
       case "Enter": case "Space": e.preventDefault(); goPlay(); break;
@@ -536,15 +580,12 @@ export async function startMainMenu(renderer: Renderer) {
 
     const socialPos = gd(s.left + SOCIAL_MENU_X, s.bottom + SOCIAL_MENU_Y);
     socialMenu.setPosition(socialPos.x, socialPos.y);
-    // The social icons are positioned in world space and converted into the
-    // menu's node space, so they do not move with the RobTop logo.
     const first = gd(s.left + SOCIAL_FIRST_X, s.bottom + SOCIAL_FIRST_Y);
-    fbBtn.x = first.x - socialMenu.x; fbBtn.y = first.y - socialMenu.y;
-    twBtn.x = fbBtn.x + SOCIAL_STEP; twBtn.y = fbBtn.y;
-    ytBtn.x = twBtn.x + SOCIAL_STEP; ytBtn.y = twBtn.y;
-    twitchBtn.x = ytBtn.x + SOCIAL_STEP; twitchBtn.y = ytBtn.y;
-    // discord hangs off *youtube*, not twitch — init +2344 re-reads x27
-    discordBtn.x = ytBtn.x + SOCIAL_STEP; discordBtn.y = ytBtn.y - SOCIAL_STEP;
+    githubBtn.x = first.x - socialMenu.x + githubBtn.contentW / 2 - 10; githubBtn.y = first.y - socialMenu.y - 7;
+    authorBtn.x = githubBtn.x - githubBtn.contentW / 2 + authorBtn.contentW / 2; authorBtn.y = githubBtn.y + 19;
+
+    const support = gd(s.right - SUPPORT_INSET - supportBtn.contentW / 2, s.bottom + SUPPORT_Y);
+    supportMenu.setPosition(support.x, support.y);
 
     const more = gd(s.right - MORE_GAMES_X_INSET, s.bottom + BOTTOM_MENU_Y);
     moreGamesMenu.setPosition(more.x, more.y);
@@ -648,6 +689,8 @@ export async function startMainMenu(renderer: Renderer) {
       stats.layout(viewW, viewH);
     } else if (screens) {
       screens.update(dt);
+    } else if (notice) {
+      notice.update(dt);
     } else {
       host.update(dt);
     }
@@ -665,6 +708,8 @@ export async function startMainMenu(renderer: Renderer) {
     drawUiSprite(renderer, sprites.require("GJ_logo_001.png"), logo.x, logo.y);
 
     for (const menu of menus) menu.draw(renderer);
+    const credit = fromGdUi(screenBounds(viewW, viewH).left + SOCIAL_FIRST_X - 10, screenBounds(viewW, viewH).bottom + CREDIT_Y, viewW, viewH);
+    drawText(renderer, font, "Original game by RobTop Games", credit.x, credit.y, 0.3, 0, 0.5, [255, 255, 255], 0.6);
     // the account's name: goldFont at world (47, 141), limitLabelWidth(70, 0.7);
     // and "view profile" at (121, 104) until the button has been used once.
     // The game also requires GameManager+0x397, not decoded. APPROXIMATION: it
@@ -693,6 +738,7 @@ export async function startMainMenu(renderer: Renderer) {
     overlay?.draw(viewW, viewH);
     stats?.draw(viewW, viewH);
     screens?.draw(viewW, viewH);
+    notice?.draw(renderer, viewW, viewH);
 
     fade.draw(dt, scale, viewW, viewH);
     renderer.flush();
