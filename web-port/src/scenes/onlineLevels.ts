@@ -41,7 +41,7 @@ import { loadDemonTiers, tierLabel } from "../gd/demonTiers.ts";
 import { deleteSaved, getSaved, listSaved, saveLevel } from "../gd/savedLevels.ts";
 import { HD } from "../gd/sheets.ts";
 import {
-  LENGTH_NAMES, downloadLevel, emptySearch, searchLevels,
+  ONLINE_LEVELS, LENGTH_NAMES, downloadLevel, emptySearch, searchLevels,
   type Difficulty, type OnlineLevel, type SearchRequest,
 } from "../gd/online.ts";
 import { onlineProgress } from "../gd/onlineProgress.ts";
@@ -423,8 +423,9 @@ export async function startOnlineLevels(renderer: Renderer) {
       try {
         // The copy kept on this device is the level, as long as its creator has
         // not updated it since: no download at all then.
-        const have = level.version ? await getSaved(level.id).catch(() => undefined) : undefined;
-        custom = have && have.level.version === level.version ? have.custom : await downloadLevel(level.id, (got, total) => {
+        const have = savedMode || level.version ? await getSaved(level.id).catch(() => undefined) : undefined;
+        if (savedMode && !have) throw new Error("Saved level unavailable");
+        custom = have && (savedMode || have.level.version === level.version) ? have.custom : await downloadLevel(level.id, (got, total) => {
           const of = total || guess;
           ring?.set(of ? Math.min(0.97, got / of) : null);
         });
@@ -454,7 +455,7 @@ export async function startOnlineLevels(renderer: Renderer) {
     if (fade.leaving) return;
     if (view === "info" && popup) setPopup(false);
     else if (view === "info") { status = ""; busy = false; request++; ring?.remove(); ring = null; show("browse"); }
-    else if (view === "browse") { request++; busy = false; status = ""; show(savedMode ? "creator" : "search"); }
+    else if (view === "browse" && ONLINE_LEVELS) { request++; busy = false; status = ""; show(savedMode ? "creator" : "search"); }
     else if (view === "search") show("creator");
     else if (view === "scores") { request++; busy = false; status = ""; show("creator"); }
     else fade.go(() => { location.href = BASE; });
@@ -1024,7 +1025,8 @@ export async function startOnlineLevels(renderer: Renderer) {
   };
 
   // ---- come back where the player left (after playing a level, or a reload) ----
-  try {
+  if (!ONLINE_LEVELS) startSaved();
+  else try {
     const s = JSON.parse(sessionStorage.getItem(STATE_KEY) ?? "null") as Stored | null;
     if (s && s.req && typeof s.page === "number") {
       field.value = s.text ?? "";

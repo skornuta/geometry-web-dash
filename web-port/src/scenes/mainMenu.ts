@@ -245,11 +245,12 @@ export async function startMainMenu(renderer: Renderer) {
   const navigate = (go: () => void) => fade.go(go);
   const goPlay = () => navigate(() => { audio.leaveMenuMusic(); location.search = "?levels=1"; });
   const goOnline = () => {
-    if (!ONLINE_LEVELS) { void showNotice("Online Levels", "sorry guys, no online levels until i figure servers out. i have no money :(\n<cy>should prob be fixed tomorrow! any tips on ko-fi would be really appreciated</c>"); return; }
-    navigate(() => {
+    const open = () => navigate(() => {
       audio.leaveMenuMusic();
       location.search = "?online=1";
     });
+    if (ONLINE_LEVELS) open();
+    else void showNotice("Online Levels", "sorry guys, no online levels until i figure servers out. i have no money :(", open);
   };
   const goGarage = () => navigate(() => {
     // `onGarage` sets GameManager+0x377, which is what removes the GJ_chrSel flag
@@ -338,7 +339,7 @@ export async function startMainMenu(renderer: Renderer) {
     host = makeHost();
   };
 
-  const showNotice = async (title: string, text: string) => {
+  const showNotice = async (title: string, text: string, openSaved: () => void) => {
     if (notice || overlay || stats || screens || updates) return;
     const art = await (noticeArt ??= loadInfoArt(renderer));
     if (notice || overlay || stats || screens || updates) return;
@@ -347,7 +348,7 @@ export async function startMainMenu(renderer: Renderer) {
         const tag = /^<c(.)>(.*)<\/c>$/.exec(t);
         return tag ? wrapLines(art.chatFont, tag[2], 240).map((l) => `<c${tag[1]}>${l}</c>`) : wrapLines(art.chatFont, t, 240);
       }).join("\n"),
-      width: 300, button: "OK", onClose: closeNotice,
+      width: 300, button: "Saved Levels", onClose: openSaved,
     });
     host.dispose();
     host = new MenuHost(renderer.canvas, [notice.menu],
@@ -739,6 +740,8 @@ export async function startMainMenu(renderer: Renderer) {
     drawUiSprite(renderer, sprites.require("GJ_logo_001.png"), logo.x, logo.y);
 
     for (const menu of menus) menu.draw(renderer);
+    const support = fromGdUi(screenBounds(viewW, viewH).left + 8, screenBounds(viewW, viewH).bottom + CREDIT_Y, viewW, viewH);
+    drawText(renderer, font, "Ko-fi: support my server costs", support.x, support.y, 0.25, 0, 0.5, [255, 255, 255], 0.9);
     const credit = fromGdUi(screenBounds(viewW, viewH).right - 8, screenBounds(viewW, viewH).bottom + CREDIT_Y, viewW, viewH);
     drawText(renderer, font, "Original game by RobTop Games", credit.x, credit.y, 0.25, 1, 0.5, [255, 255, 255], 0.6);
     // the account's name: goldFont at world (47, 141), limitLabelWidth(70, 0.7);

@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-17b",
+    date: "17 Dec 2026",
+    title: "Play your saved levels",
+    items: [
+      "Open the Creator menu and tap Saved Levels to play levels stored on this device while online search is off.",
+      "Main levels still work. New scores will wait for verification before appearing on the leaderboard.",
+    ],
+  },
+  {
     id: "2026-12-17a",
     date: "17 Dec 2026",
     title: "Online levels are taking a break",

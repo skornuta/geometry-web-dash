@@ -12,6 +12,7 @@ import { handleAccounts } from "./accounts.js";
 import { makeGlue, resendMailer } from "./glue.ts";
 import { cors, handle } from "./relay.js";
 import { Bridge, bridgedUpstream, bridgeKeyOk } from "./bridge.js";
+import { ONLINE_LEVELS } from "../src/gd/online.ts";
 import sizes from "./frame-sizes.json";
 
 const frameSize = (id) => { const s = sizes[id]; return s ? { w: s[0], h: s[1] } : null; };
@@ -45,7 +46,7 @@ export default {
     }
     // with a helper on another host (proxy/helper/, scripts/deploy-helper.sh) the
     // questions go there; without one, to a machine connected over /bridge
-    const helper = env.HELPER_URL ? helperClient(env.HELPER_URL, env.HELPER_KEY) : null;
+    const helper = ONLINE_LEVELS && env.HELPER_URL ? helperClient(env.HELPER_URL, env.HELPER_KEY) : null;
     // level downloads are kept in Cloudflare's cache (edge.js), search answers and song lookups in the database
     const later = (p) => ctx.waitUntil(p);
     const upstream = edgeLevels(
