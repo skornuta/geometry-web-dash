@@ -839,7 +839,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     cheated = cheating(gigaHack());
     frameBack.length = 0;
     hitboxTrail.length = 0;
-    inputQueue.clear();
+    resetInputs();
     debugFlags.noclipSteps = 0; debugFlags.noclipDeaths = 0; debugFlags.lastHitStep = -2;
     if (macroMode === "record") macro.rewind(0);
     else { macro.seek(0); if (macroMode === "play") holding = false; }
@@ -895,6 +895,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     bankJumps();
     const cp = checkpoints.restore(sim);
     if (!cp) { reset(); return; }
+    resetInputs();
     // every reset is an attempt, a checkpoint respawn included: `resetLevel`
     // loads the checkpoint (win 0x3b94b1) and then calls `updateAttempts`
     // unconditionally (0x3b97f1 -> 0x3b9bad)
@@ -1287,6 +1288,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * (no step is split), so replays and checkpoints behave as before.
    */
   const inputQueue = new StepInputQueue();
+  const resetInputs = () => {
+    inputQueue.clear();
+    pressUnseen = releaseAfterStep = false;
+    acc = 0;
+    if (macroMode !== "play") holding = jumpHolds.size > 0 || pointer?.button === null;
+  };
   const cbfActive = () => gigaHack().clickBetweenFrames && !manual && !gigaHack().frameStepper && !sim.dead && !paused;
   const inputTime = () => (globalThis.event as Event | undefined)?.timeStamp ?? performance.now();
   /** the wall-clock time the next physics step ends at */
@@ -1336,7 +1343,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   const jumpHolds = new Set<string>();
   const dropHold = (id: string) => {
-    if (jumpHolds.delete(id) && jumpHolds.size === 0 && !pointer) release();
+    if (jumpHolds.delete(id) && jumpHolds.size === 0 && pointer?.button !== null) release();
   };
   /**
    * Pausing must freeze the music too, not just the sim — otherwise the track
@@ -1347,11 +1354,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // `PlayLayer::canPauseGame` refuses once the end animation has started
     // (`+0x3360`), until the results layer takes over
     if (v && sim.ended && !completed) return;
+    if (v && !paused && !completed) {
+      menuIndex = PAUSE_ROW.findIndex(r => r.id === "resume");
+      menuKeys = false;
+    }
     paused = v;
     showBugReport(v);
     showUpdates(v);
     cancelPointer();
-    if (v) { jumpHolds.clear(); release(); }
+    if (v) { jumpHolds.clear(); resetInputs(); }
     void audio.setSuspended(v);
   };
 
@@ -1438,9 +1449,6 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         return;
       }
       setPaused(!paused);
-      // the cursor starts on Resume, which is the middle of the sourced row
-      menuIndex = PAUSE_ROW.findIndex((r) => r.id === "resume");
-      menuKeys = false;
       return;
     }
     if (paused || completed) {
@@ -1507,7 +1515,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     }
     if (action !== "jump") return;
     e.preventDefault();
-    if (!e.repeat) { jumpHolds.add(`k:${e.code}`); press(); } else holding = true;
+    if (!e.repeat) { jumpHolds.add(`k:${e.code}`); press(); }
   });
   // by code, not by action: a key rebound while held must still let go
   addEventListener("keyup", (e) => dropHold(`k:${e.code}`));
@@ -1532,8 +1540,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const button = uiButtons.find(b => Math.abs(x - b.x) <= b.w / 2 && Math.abs(y - b.y) <= b.h / 2);
     pointer = { id: e.pointerId, button: button?.id ?? null, canceled: false, paused, completed, practice };
     canvas.setPointerCapture(e.pointerId);
-    if (button) release();
-    else if (!paused && !completed && !sim.ended) press();
+    if (!button && !paused && !completed && !sim.ended) press();
   });
   addEventListener("pointermove", (e) => {
     if (pointer?.id !== e.pointerId || !pointer.button) return;
@@ -1912,17 +1919,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         retryRequested = false;
         if (practice && checkpoints.length) respawnAtCheckpoint();
         else reset();
-        // the new attempt starts held only while a button is still down
-        holding = jumpHolds.size > 0 || (pointer !== null && pointer.button === null);
-        pressUnseen = false;
-        releaseAfterStep = false;
       }
     } else {
       // the steps of this frame cover the wall-clock time since the last one
-      stepClock = now - wallFrame * 1000;
       // a Time Warp above 1 runs more steps in the frame, each still 1/240
       const warp = timeWarpSteps(sim);
       const stepWall = STEP * 1000 / speedMul / warp;
+      stepClock = now - wallFrame * 1000 - acc / STEP * stepWall;
       acc = advanceFixedSteps(acc, frame * warp, () => {
         if (inputQueue.length) drainInputs(stepWall); else stepClock += stepWall;
         stepGame();
@@ -3064,12 +3067,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         }
         else box(c.x, c.y, c.hw, c.hh, SOLID[0], SOLID[1], SOLID[2]);
       }
-      for (const it of world.nearInteractives(view)) box(it.x, it.y, it.hw, it.hh, 0, 1, 0);
+      for (const it of world.nearInteractives(view, sim.triggers?.rt)) {
+        if (sim.destroyed.has(it.obj) || sim.collected.has(it.index)) continue;
+        if (it.obb) box(it.x, it.y, it.obb.hw, it.obb.hh, 0, 1, 0, Math.atan2(it.obb.sin, it.obb.cos));
+        else box(it.x, it.y, it.hw, it.hh, 0, 1, 0);
+      }
       // Both player boxes, because the whole two-hitbox rule is invisible
       // otherwise: the white one is what a hazard kills you with, the magenta
       // one is what a solid block kills you with (a block you only touch with
       // the white box pushes you up instead).
-      const ph = hitboxHalf(player);
       // Show Hitboxes Trail: the box as it stood on earlier steps, fading with age
       if (gigaHack().hitboxTrail) {
         // As the game's own hitbox trail (2.209, user capture): a thin yellow
@@ -3089,10 +3095,14 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           if (h.click) renderer.draw(white.tex, 2, 2, white.frame, h.x, h.y, 5, 5, 0, 1, 0.9, 0, 1);
         }
       }
-      const rot = hitboxSpin(player);
-      box(player.x, player.y, ph, ph, 1, 0, 0, rot);
-      const ih = PLAYER_INNER_HALF * (player.mini ? MINI_SCALE : 1);
-      box(player.x, player.y, ih, ih, 0, 0, 1, rot);
+      const playerBoxes = (p: PlayerState) => {
+        const rot = hitboxSpin(p), ph = hitboxHalf(p) * debugFlags.hazardScale;
+        const ih = PLAYER_INNER_HALF * (p.mini ? MINI_SCALE : 1);
+        box(p.x, p.y, ph, ph, 1, 0, 0, rot);
+        box(p.x, p.y, ih, ih, 0, 0, 1, rot);
+      };
+      playerBoxes(player);
+      if (sim.dual) playerBoxes(sim.dual.player);
     }
 
     // Giga-Hack Show Triggers: a marker on every trigger, with its object id
@@ -3195,11 +3205,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
           // Native `CCMenuItemSpriteExtra::setSizeMult(4)`, not the trimmed art.
           w: pauseFrame.frame.sourceW * HD * PAUSE_SIZE_MULT,
           h: pauseFrame.frame.sourceH * HD * PAUSE_SIZE_MULT,
-          action: () => {
-            setPaused(true);
-            menuIndex = PAUSE_ROW.findIndex(r => r.id === "resume");
-            menuKeys = false;
-          },
+          action: () => setPaused(true),
         });
       }
       // `Show Time` (0145): the attempt's clock under the bar. APPROXIMATION: the

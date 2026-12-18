@@ -55,3 +55,9 @@ test("orbs follow the same rule", () => {
   const ext = worldOf([{ 1: 36, 2: 1050, 3: 15, 128: 20, 129: 20, 511: 1 }]);
   assert.ok(ext.nearInteractives(at(1250), undefined, true).length > 0);
 });
+
+test("straddling grid cells visits each distinct block and orb once", () => {
+  const w = worldOf([1, 1, 36].map(id => ({ 1: id, 2: 60, 3: 15 })));
+  assert.deepEqual(w.near(at(60)).map(c => c.index), [0, 1]);
+  assert.equal(w.nearInteractives(at(60)).length, 1);
+});

@@ -105,6 +105,7 @@ export class CheckpointStack {
   /** place one at the player's current position (the `Z` key); nothing while dead */
   place(sim: SimState, camY: number, manual = false): Checkpoint | undefined {
     if (sim.dead) return undefined;
+    this.pending = undefined;
     const cp = this.make(sim, camY, manual);
     this.store(cp);
     return cp;
@@ -129,7 +130,7 @@ export class CheckpointStack {
   step(sim: SimState, camY: number) {
     const p = sim.player;
     this.tick++;
-    if (sim.dead || p.mode !== this.lastMode) this.pending = undefined;
+    if (!this.auto || sim.dead || p.mode !== this.lastMode) this.pending = undefined;
     this.lastMode = p.mode;
     if (!this.auto || sim.dead) {
       this.wasGround = p.onGround;

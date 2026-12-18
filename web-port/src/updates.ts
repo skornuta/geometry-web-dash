@@ -15,6 +15,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-18b",
+    date: "18 Dec 2026",
+    title: "Hitboxes, controls and practice",
+    items: [
+      "Scaled saws, spikes and orbs now follow their size changes. Rotating portals turn their touch area too.",
+      "Show Hitboxes tracks moving objects and both players in dual mode.",
+      "Retries clear old gravity and surface contacts. Practice keeps your manual checkpoint and restores slope movement consistently.",
+      "Pausing clears queued taps, and pressing a checkpoint button no longer interrupts a held jump.",
+    ],
+  },
+  {
     id: "2026-12-18a",
     date: "18 Dec 2026",
     title: "Rendering and level loading",

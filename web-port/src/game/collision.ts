@@ -530,19 +530,17 @@ export class CollisionWorld {
     const off = (sec: number | undefined) => ps >= 0 && sec !== undefined && (sec - ps > 1 || ps - sec > 1);
     for (let i = from; i <= to; i++) {
       const bucket = this.columns.get(i);
-      if (bucket) for (const b of bucket) if (!off(b.sec)) out.push(b);
+      if (bucket) for (const b of bucket) if ((i === from || b.x - b.hw >= i * COL) && !off(b.sec)) out.push(b);
     }
     this.dynClusters ??= buildClusters(this.dynamic, this.movable);
     for (const di of dynCandidates(this.dynClusters, box.x, box.hw + COL, rt, this.scratch)) {
       const c = this.dynamic[di];
       const t = placeInGroups(c.x, c.y, c.groups, rt);
       if (!t) continue;
-      if (Math.abs(t.x - box.x) > box.hw + c.hw + COL) continue;
-      // (a moved object is filed again where it now is, `updateObjectSection`)
+      if (Math.abs(t.x - box.x) > box.hw + COL + (c.hw + c.hh) * Math.max(Math.abs(t.sx), Math.abs(t.sy))) continue;
       if (c.sec !== undefined && off(objectSection(t.x - (c.ox ?? 0)))) continue;
-      const cs = t.sx !== 1 || t.sy !== 1 ? { ...c, hw: c.hw * Math.abs(t.sx), hh: c.hh * Math.abs(t.sy) } : c;
-      if (!t.rot && !t.face) { out.push(t.x !== c.x || t.y !== c.y || cs !== c ? { ...cs, x: t.x, y: t.y } : c); continue; }
-      out.push(rotated(cs, t.x, t.y, t.face));
+      const shape = transformed(c, t, c.kind === "hazard" && c.radius === undefined ? t.face : 0);
+      if (Math.abs(t.x - box.x) <= box.hw + shape.hw + COL) out.push(shape);
     }
     return out;
   }
@@ -588,16 +586,17 @@ export class CollisionWorld {
     const off = (sec: number | undefined) => ps >= 0 && sec !== undefined && (sec - ps > 1 || ps - sec > 1);
     for (let i = from; i <= to; i++) {
       const bucket = this.icolumns.get(i);
-      if (bucket) for (const b of bucket) if (!off(b.sec)) out.push(b);
+      if (bucket) for (const b of bucket) if ((i === from || b.x - b.hw >= i * COL) && !off(b.sec)) out.push(b);
     }
     this.idynClusters ??= buildClusters(this.idynamic, this.movable);
     for (const di of dynCandidates(this.idynClusters, box.x, box.hw + COL, rt, this.scratch)) {
       const it = this.idynamic[di];
       const t = placeInGroups(it.x, it.y, it.groups!, rt);
       if (!t) continue;
-      if (Math.abs(t.x - box.x) > box.hw + it.hw + COL) continue;
+      if (Math.abs(t.x - box.x) > box.hw + COL + (it.hw + it.hh) * Math.max(Math.abs(t.sx), Math.abs(t.sy))) continue;
       if (it.sec !== undefined && off(objectSection(t.x - (it.sox ?? 0)))) continue;
-      out.push(t.x !== it.x || t.y !== it.y ? { ...it, x: t.x, y: t.y } : it);
+      const shape = transformed(it, t, t.face);
+      if (Math.abs(t.x - box.x) <= box.hw + shape.hw + COL) out.push(shape);
     }
     return out;
   }
@@ -1020,16 +1019,22 @@ export function overlaps(a: Box, b: Box): boolean {
  * breakables or slopes (`turnsWithGroup` in gd/triggers.ts). APPROXIMATION: a
  * level with `kA41` does turn them, and `resolveSolid` has no oriented form.
  */
-function rotated(c: Collider, x: number, y: number, rot: number): Collider {
-  const out: Collider = { ...c, x, y };
-  if (c.radius !== undefined || !rot || c.kind !== "hazard") return out;
+function transformed<T extends Collider | Interactive>(
+  c: T, t: NonNullable<ReturnType<typeof placeInGroups>>, rot: number,
+): T {
+  const sx = Math.abs(t.sx), sy = Math.abs(t.sy);
+  if (!rot && sx === 1 && sy === 1) return t.x === c.x && t.y === c.y ? c : { ...c, x: t.x, y: t.y };
+  const out = { ...c, x: t.x, y: t.y, hw: c.hw * sx, hh: c.hh * sy };
+  if ("radius" in out && out.radius !== undefined) out.radius *= Math.min(sx, sy);
+  if (!rot && !c.obb) return out;
   const ca = Math.cos(rot), sa = Math.sin(rot);
   const base = c.obb ?? { hw: c.hw, hh: c.hh, cos: 1, sin: 0 };
+  const hw = base.hw * sx, hh = base.hh * sy;
   const cos = base.cos * ca - base.sin * sa;
   const sin = base.sin * ca + base.cos * sa;
-  out.obb = { hw: base.hw, hh: base.hh, cos, sin };
-  out.hw = Math.abs(cos) * base.hw + Math.abs(sin) * base.hh;
-  out.hh = Math.abs(sin) * base.hw + Math.abs(cos) * base.hh;
+  out.obb = { hw, hh, cos, sin };
+  out.hw = Math.abs(cos) * hw + Math.abs(sin) * hh;
+  out.hh = Math.abs(sin) * hw + Math.abs(cos) * hh;
   return out;
 }
 

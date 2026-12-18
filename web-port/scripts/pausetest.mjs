@@ -6,7 +6,9 @@ const url = process.argv[2] ?? "http://localhost:3222/?level=1";
 const browser = await chromium.launch();
 const page = await browser.newPage();
 page.on("console", (m) => { if (m.type() === "error") console.log("console error:", m.text()); });
-await page.goto(url, { waitUntil: "networkidle" });
+await page.addInitScript(() => sessionStorage.setItem("gw-up", "1"));
+await page.goto(url, { waitUntil: "domcontentloaded" });
+await page.waitForFunction(() => window.__play);
 
 const info = () => page.evaluate(() => window.__play.info);
 
@@ -30,10 +32,10 @@ const afterPointer = await info();
 const queuedAfter = await page.evaluate(() => window.__play.state.queuedHold);
 console.log(`after paused click/touch: audioState=${afterPointer.audioState}  paused=${afterPointer.paused}`);
 
-await page.keyboard.press("Escape");
+await page.keyboard.press("Enter");
 await page.waitForTimeout(600);
 const resumed = await info();
-console.log(`after Escape again: audioState=${resumed.audioState}  paused=${resumed.paused}`);
+console.log(`after Resume: audioState=${resumed.audioState}  paused=${resumed.paused}`);
 
 await page.keyboard.down("Space");
 await page.evaluate(() => window.dispatchEvent(new Event("blur")));
@@ -49,7 +51,7 @@ console.log(`after blur/repeated Escape: audioState=${repeated.audioState}  paus
 // Resume, then switch tabs: `document.hidden` + visibilitychange, not blur,
 // is what a browser actually fires when you leave the tab (blur alone also
 // fires for e.g. opening devtools without leaving the tab).
-await page.keyboard.press("Escape");
+await page.keyboard.press("Enter");
 await page.waitForTimeout(600);
 const beforeHidden = await info();
 await page.evaluate(() => {

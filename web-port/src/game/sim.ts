@@ -707,9 +707,23 @@ function loadStartPos(s: SimState, sp: StartPos, startSpeed: number) {
   if (s.dual) s.dual.player.x = sp.x;
 }
 
+function replacePlayer(player: PlayerState, next: PlayerState) {
+  for (const key of Object.keys(player)) {
+    if (!Object.hasOwn(next, key)) Reflect.set(player, key, undefined);
+  }
+  Object.assign(player, next);
+  if (next.ns) player.ns = cloneNativeSlope(next.ns);
+}
+
 /** reset in place, so the scene can keep its object identities */
 export function resetSim(s: SimState, startX: number, startSpeed: number, start?: StartPos) {
-  Object.assign(s.player, freshPlayer(start ? start.x : startX, HALF0), { kA32: s.player.kA32, fixRobotJump: s.player.fixRobotJump, squeeze: s.player.squeeze });
+  const { kA32, fixRobotJump, squeeze } = s.player;
+  replacePlayer(s.player, { ...freshPlayer(start ? start.x : startX, HALF0), kA32, fixRobotJump, squeeze });
+  s.stick = undefined;
+  s.ceiling = undefined;
+  s.endByTrigger = undefined;
+  s.endAt = undefined;
+  s.teleportedStep = s.camSnap = false;
   s.run.speed = startSpeed;
   s.run.mirrored = false;
   s.run.coins = 0;
@@ -751,6 +765,8 @@ export function cloneSim(s: SimState): SimState {
     ended: s.ended,
     endByTrigger: s.endByTrigger,
     endAt: s.endAt,
+    teleportedStep: s.teleportedStep,
+    camSnap: s.camSnap,
     jumps: s.jumps,
     steps: s.steps,
     player: s.player.ns ? { ...s.player, ns: cloneNativeSlope(s.player.ns) } : { ...s.player },
@@ -804,12 +820,14 @@ export function cloneSim(s: SimState): SimState {
  * state twice.
  */
 export function restoreSim(s: SimState, snap: SimState) {
-  Object.assign(s.player, snap.player);
+  replacePlayer(s.player, snap.player);
   Object.assign(s.run, snap.run);
   s.dead = snap.dead;
   s.ended = snap.ended;
   s.endByTrigger = snap.endByTrigger;
-  if (!snap.endByTrigger) s.endAt = undefined;
+  s.endAt = snap.endAt;
+  s.teleportedStep = snap.teleportedStep;
+  s.camSnap = snap.camSnap;
   // `jumps` is deliberately not restored — see its field note
   s.steps = snap.steps;
   s.deathCause = snap.deathCause;

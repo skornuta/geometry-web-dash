@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CheckpointStack } from "../src/gd/checkpoints.ts";
-import { createSim, restoreSim, cloneSim } from "../src/game/sim.ts";
+import { createSim, resetSim, restoreSim, cloneSim } from "../src/game/sim.ts";
 import { SPEEDS } from "../src/gd/physics.ts";
 import type { Gamemode } from "../src/gd/gamemodes.ts";
 
@@ -226,4 +226,68 @@ test("restoreSim is the exact inverse of cloneSim for the sets it carries", () =
   assert.deepEqual([...s.usedPortals], [5]);
   assert.equal(s.onOrb, true);
   assert.equal(s.onPad, true);
+});
+
+test("a delayed flying checkpoint cannot replace a newer manual checkpoint", () => {
+  const cps = new CheckpointStack();
+  const s = simAt(0, 200, "ship", false);
+  steps(cps, s, 20);
+  s.player.x = 100;
+  const manual = cps.place(s, 0, true);
+  steps(cps, s, 520);
+  assert.equal(cps.last, manual);
+});
+
+test("disabling auto checkpoints discards a pending capture", () => {
+  const cps = new CheckpointStack();
+  const s = simAt(0, 200, "wave", false);
+  steps(cps, s, 20);
+  cps.auto = false;
+  steps(cps, s, 520);
+  cps.auto = true;
+  steps(cps, s, 20);
+  assert.equal(cps.length, 0);
+});
+
+test("restoring twice keeps slope state independent and clears later forces", async () => {
+  const { newNativeSlopeState } = await import("../src/game/nativeSlope.ts");
+  const cps = new CheckpointStack();
+  const s = simAt(30, 45);
+  s.player.ns = newNativeSlopeState();
+  s.player.ns.time = 5;
+  cps.place(s, 0, true);
+  cps.restore(s);
+  s.player.ns.time = 100;
+  s.player.pendingForce = 1000;
+  cps.restore(s);
+  assert.equal(s.player.ns.time, 5);
+  assert.equal(s.player.pendingForce, undefined);
+});
+
+test("a fresh attempt clears old contacts, gravity changes and dual bounds", () => {
+  const s = simAt(30, 45);
+  const player = s.player;
+  Object.assign(player, { gravityMod: 0.2, dualEdge: 150, holdSpent: true, kA32: true });
+  s.stick = { index: 3, moving: true };
+  s.ceiling = { index: 2, y: 50, py: 40, hw: 15 };
+  resetSim(s, 0, SPEEDS[1]);
+  assert.equal(s.player, player);
+  assert.equal(player.kA32, true);
+  assert.equal(player.gravityMod, undefined);
+  assert.equal(player.dualEdge, undefined);
+  assert.equal(player.holdSpent, undefined);
+  assert.equal(s.stick, undefined);
+  assert.equal(s.ceiling, undefined);
+});
+
+test("restoring a teleport restores its one-step movement and camera flags", () => {
+  const s = simAt(200, 100);
+  s.teleportedStep = s.camSnap = true;
+  const snap = cloneSim(s);
+  s.teleportedStep = s.camSnap = false;
+  restoreSim(s, snap);
+  assert.equal(s.teleportedStep, true);
+  assert.equal(s.camSnap, true);
+  resetSim(s, 0, SPEEDS[1]);
+  assert.ok(!s.teleportedStep && !s.camSnap);
 });
