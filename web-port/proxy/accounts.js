@@ -86,6 +86,68 @@ const BOARD_MS = 60 * 1000;
 /** each database's last reading of the board */
 const boards = new WeakMap();
 
+async function cachedBoard(db, key, now, load) {
+  let entries = boards.get(db);
+  if (!entries) boards.set(db, entries = new Map());
+  const hit = entries.get(key);
+  if (hit && now - hit.at < BOARD_MS) return hit.out;
+  entries.delete(key);
+  if (entries.size >= 64) entries.delete(entries.keys().next().value);
+  const entry = { at: now, out: loadBoard(key, load) };
+  entries.set(key, entry);
+  try {
+    entry.out = await entry.out;
+    return entry.out;
+  } catch (e) {
+    if (entries.get(key) === entry) entries.delete(key);
+    throw e;
+  }
+}
+
+async function loadBoard(key, load) {
+  const cache = globalThis.caches?.default;
+  const url = "https://leaderboard.cache/" + key;
+  const hit = cache ? await cache.match(url).catch(() => null) : null;
+  if (hit) return hit.json();
+  const out = await load();
+  if (cache) await cache.put(url, new Response(JSON.stringify(out), { headers: { "Cache-Control": "max-age=60" } })).catch(() => {});
+  return out;
+}
+
+async function readBoard(db) {
+  const { results } = await db.prepare(
+    `WITH leaders AS (
+       SELECT u.id, u.name, SUM(s.stars) AS stars, MAX(s.rank) AS rank, COUNT(*) AS completed,
+              SUM(CASE WHEN s.rank >= 10 THEN 1 ELSE 0 END) AS demons
+       FROM scores s JOIN users u ON u.id = s.user_id
+       WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0
+       GROUP BY u.id ORDER BY stars DESC, rank DESC, completed DESC, u.id ASC LIMIT 100
+     )
+     SELECT l.*, p.icons,
+       (SELECT level_name FROM scores WHERE user_id = l.id AND verified = 1 AND percent = 100
+        ORDER BY rank DESC, stars DESC, updated ASC LIMIT 1) AS hardest,
+       CASE WHEN l.rank >= 10 THEN (
+         SELECT json_group_array(json_object('key', level_key, 'name', level_name)) FROM (
+           SELECT level_key, level_name FROM scores
+           WHERE user_id = l.id AND verified = 1 AND percent = 100 AND rank = l.rank
+           ORDER BY updated ASC LIMIT 40
+         )
+       ) END AS tops
+     FROM leaders l LEFT JOIN profiles p ON p.user_id = l.id
+     ORDER BY l.stars DESC, l.rank DESC, l.completed DESC, l.id ASC`,
+  ).bind().all();
+  const players = results.map(r => {
+    let icon = null;
+    try {
+      const k = r.icons ? JSON.parse(r.icons) : null;
+      if (k) icon = { cube: k.cube, col1: k.col1, col2: k.col2, glow: k.glow === true };
+    } catch {}
+    return { name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: r.hardest ?? "",
+      hardestRank: RANK_NAMES[r.rank] ?? "", topDemons: r.tops ? JSON.parse(r.tops) : [], icon };
+  });
+  return { players };
+}
+
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -189,7 +251,7 @@ const levelKey = (kind, id) => `${kind === "main" ? "m" : "o"}${id}`;
 
 /** keep the better of the stored score and this one */
 async function storeScore(db, userId, key, s, now) {
-  boards.delete(db);
+  if (s.verified) boards.delete(db);
   const old = await db.prepare("SELECT percent, verified, coins FROM scores WHERE user_id = ? AND level_key = ?").bind(userId, key).first();
   // a later verified completion can add coins without beating the percentage
   if (old && old.verified && s.verified && (s.coins ?? 0) > old.coins) {
@@ -334,54 +396,21 @@ const routes = {
 
   "GET /leaderboard": async ({ db, now }) => {
     // the board is the same for everyone: one reading serves a minute of visitors
-    const board = boards.get(db);
-    if (board && now - board.at < BOARD_MS) return board.out;
-    const cache = globalThis.caches?.default;
-    const cacheKey = "https://leaderboard.cache/v1";
-    const hit = cache ? await cache.match(cacheKey).catch(() => null) : null;
-    if (hit) { const out = await hit.json(); boards.set(db, { at: now, out }); return out; }
-    // only completed, verified levels count; a banned account is not listed
-    const { results } = await db.prepare(
-      `SELECT u.id AS id, u.name AS name, SUM(s.stars) AS stars, MAX(s.rank) AS rank, COUNT(*) AS completed,
-              SUM(CASE WHEN s.rank >= 10 THEN 1 ELSE 0 END) AS demons
-       FROM scores s JOIN users u ON u.id = s.user_id
-       WHERE s.verified = 1 AND s.percent = 100 AND u.banned = 0
-       GROUP BY u.id ORDER BY stars DESC, rank DESC, completed DESC, u.id ASC LIMIT 100`,
-    ).bind().all();
-    const players = [];
-    for (const r of results) {
-      const top = await db.prepare(
-        `SELECT level_name AS name FROM scores
-         WHERE user_id = ? AND verified = 1 AND percent = 100 ORDER BY rank DESC, stars DESC, updated ASC LIMIT 1`,
-      ).bind(r.id).first();
-      // the demons beaten at the player's highest difficulty, so the page can
-      // tell two of the same difficulty apart by their ladder tier
-      const { results: tops } = r.rank >= 10 ? await db.prepare(
-        `SELECT level_key AS key, level_name AS name FROM scores
-         WHERE user_id = ? AND verified = 1 AND percent = 100 AND rank = ? ORDER BY updated ASC LIMIT 40`,
-      ).bind(r.id, r.rank).all() : { results: [] };
-      // the cube and colours the row wears
-      const kit = await db.prepare("SELECT icons FROM profiles WHERE user_id = ?").bind(r.id).first();
-      let icon = null;
-      try { const k = kit ? JSON.parse(kit.icons) : null; if (k) icon = { cube: k.cube, col1: k.col1, col2: k.col2, glow: k.glow === true }; } catch { icon = null; }
-      players.push({ name: r.name, stars: r.stars, completed: r.completed, demons: r.demons, hardest: top?.name ?? "", hardestRank: RANK_NAMES[r.rank] ?? "",
-        topDemons: tops.map((t) => ({ key: t.key, name: t.name })), icon });
-    }
-    const out = { players };
-    boards.set(db, { at: now, out });
-    if (cache) await cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Cache-Control": "max-age=60" } })).catch(() => {});
-    return out;
+    return cachedBoard(db, "v1", now, () => readBoard(db));
   },
 
-  "GET /leaderboard/level": async ({ db, url }) => {
+  "GET /leaderboard/level": async ({ db, url, now }) => {
     const kind = url.searchParams.get("kind") === "main" ? "main" : "online";
     const id = Number(url.searchParams.get("id"));
     if (!Number.isInteger(id) || id < 1) refuse(400, "Which level?");
-    const { results } = await db.prepare(
-      `SELECT u.name AS name, s.percent AS percent FROM scores s JOIN users u ON u.id = s.user_id
-       WHERE s.level_key = ? AND s.verified = 1 AND u.banned = 0 ORDER BY s.percent DESC, s.updated ASC LIMIT 100`,
-    ).bind(levelKey(kind, id)).all();
-    return { scores: results };
+    const key = levelKey(kind, id);
+    return cachedBoard(db, "level/" + key, now, async () => {
+      const { results } = await db.prepare(
+        `SELECT u.name AS name, s.percent AS percent FROM scores s JOIN users u ON u.id = s.user_id
+         WHERE s.level_key = ? AND s.verified = 1 AND u.banned = 0 ORDER BY s.percent DESC, s.updated ASC LIMIT 100`,
+      ).bind(key).all();
+      return { scores: results };
+    });
   },
 
   // ---- for the site's owner and the outside verifier ----
@@ -445,7 +474,6 @@ const routes = {
     return { names: results.map((r) => r.name) };
   },
   "POST /profile/icons": async ({ db, request, now }) => {
-    boards.delete(db);
     const user = await currentUser(db, request, now);
     const body = await readJson(request);
     // only small whole numbers and a flag: what the garage can choose
@@ -458,12 +486,12 @@ const routes = {
     out.glow = body.glow === true;
     await db.prepare("INSERT INTO profiles (user_id, icons, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET icons = excluded.icons, updated = excluded.updated")
       .bind(user.id, JSON.stringify(out), now).run();
+    boards.get(db)?.delete("v1");
     return { ok: true };
   },
 
   "GET /admin/pending": async ({ db, env, request }) => {
     requireAdmin(request, env);
-    boards.delete(db);
     const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE verified = 0 AND run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
     return { runs: results.map((r) => ({ user: r.user_id, level: r.level_key, claimed: r.percent, run: JSON.parse(r.run) })) };
   },

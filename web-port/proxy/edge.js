@@ -52,7 +52,7 @@ export async function edgeAudio(request, o) {
  * @param {{ cache: any, later: (p: Promise<any>) => void }} o
  */
 export function edgeLevels(ask, o) {
-  return async (endpoint, fields) => {
+  const load = async (endpoint, fields) => {
     if (endpoint !== "downloadGJLevel22.php" || !/^\d{1,12}$/.test(fields.levelID ?? "")) return ask(endpoint, fields);
     const key = keyFor("/level", fields.levelID);
     try { const hit = await o.cache.match(key); if (hit) return await hit.text(); } catch { /* ask */ }
@@ -62,5 +62,15 @@ export function edgeLevels(ask, o) {
       o.later(o.cache.put(key, new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${EDGE_TTL.level}` } })).catch(() => {}));
     }
     return body;
+  };
+  return (endpoint, fields) => {
+    if (!o.pending) return load(endpoint, fields);
+    const key = JSON.stringify([endpoint, fields]);
+    const active = o.pending.get(key);
+    if (active) return active;
+    const result = load(endpoint, fields).finally(() => o.pending.delete(key));
+    o.pending.set(key, result);
+    o.later(result.catch(() => {}));
+    return result;
   };
 }

@@ -20,6 +20,8 @@ const frameSize = (id) => { const s = sizes[id]; return s ? { w: s[0], h: s[1] }
 
 export { Bridge };
 
+const pending = new Map();
+
 export default {
   async fetch(request, env, ctx) {
     // the level server refuses Cloudflare, so questions for it go through a connected host (bridge.js)
@@ -35,7 +37,7 @@ export default {
     const later = (p) => ctx.waitUntil(p);
     const upstream = edgeLevels(
       bridgedUpstream({ db: env.DB, bridge: helper ?? bridge, skip: new Set(["downloadGJLevel22.php"]) }),
-      { cache: caches.default, later },
+      { cache: caches.default, later, pending },
     );
     const fetchLevelText = (id) => upstream("downloadGJLevel22.php", { levelID: String(id) });
     const inline = env.VERIFY_INLINE === "1";
