@@ -207,15 +207,16 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     const sp = gigaHack().smartStartPos ? smartStart(startPos) : startPos;
     return gigaHack().startPosResetCamera ? { ...sp, settings: { ...sp.settings, resetCamera: true } } : sp;
   };
-  const sim: SimState = createSim(startX0, startSpeed0, scene.level, simStart());
+  const initialStart = simStart();
+  const sim: SimState = createSim(startX0, startSpeed0, scene.level, initialStart);
   const world = new CollisionWorld(
     scene.level, (id) => scene.frameSize(id),
     movableGroups(sim.triggers?.list ?? []));
   scene.setTriggerRuntime(sim.triggers?.rt);
   // `?x=` skips every portal behind it, so fast-forward them or the player
   // arrives as a cube in (say) a wave corridor and dies for no visible reason
-  if (!startPos) applyPortalsBefore(sim, world, startX0);
-  else if (gigaHack().smartStartPos) applySmartStart(sim, world, startPos);
+  if (!initialStart) applyPortalsBefore(sim, world, startX0);
+  else if (gigaHack().smartStartPos) applySmartStart(sim, world, initialStart);
   // debug: `?noclip=1` and `?y=<units>` (with `?x=`) put the player anywhere without dying
   debugFlags.noclip = params.get("noclip") === "1";
   if (params.has("y")) { sim.player.y = parseFloat(params.get("y")!); sim.player.onGround = false; }
@@ -544,8 +545,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * on the player that then drifts there.
    */
   const settleStartCam = (force = false) => {
-    if ((!startPos && !force) || sim.dual || yStaticLive()) return;
+    if ((!startPos && !force) || yStaticLive()) return;
     const { viewH: vh } = resolveView(renderer.canvas.width, renderer.canvas.height);
+    if (sim.dual) {
+      camY = dualCameraBottom(player.dualCamCentre ?? (player.cameraYCenter + sim.dual.player.cameraYCenter) / 2, vh);
+      return;
+    }
     // the target can depend on where the camera already is, so let it come to rest
     for (let i = 0; i < 8; i++) {
       const target = cameraBottomTarget(player.mode, player.y,
@@ -834,7 +839,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const reset = () => {
     bankProgress();
     bankJumps();
-    resetSim(sim, startX, startSpeed, simStart());
+    const sp = simStart();
+    resetSim(sim, startX, startSpeed, sp);
     lockView = null;
     cheated = cheating(gigaHack());
     frameBack.length = 0;
@@ -846,8 +852,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     jumpsSeen = 0;
     endSeq = null;
     portalY = null;
-    if (!startPos) applyPortalsBefore(sim, world, startX);
-    else if (gigaHack().smartStartPos) applySmartStart(sim, world, startPos);
+    if (!sp) applyPortalsBefore(sim, world, startX);
+    else if (gigaHack().smartStartPos) applySmartStart(sim, world, sp);
     checkpoints.clear();
     runLog.reset();
     refreshCoinArt();

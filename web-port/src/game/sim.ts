@@ -640,13 +640,12 @@ export function applySmartStart(s: SimState, world: CollisionWorld, sp: StartPos
   s.player.y = sp.y;
   s.player.yVel = 0;
   s.player.onGround = false;
-  // The flying band, and with it the camera, is anchored on the StartPos, not
-  // on the portal the mode came from: the game switches mode in
-  // `setupLevelStart` (win 0x212365-0x2123ba) with no portal object, so the
-  // frame is taken from where the player stands — as a StartPos with the mode
-  // stored in its own settings does.
-  const centre = cameraCenterForPortal(s.player.mode, sp.y);
-  if (centre !== null) s.player.cameraYCenter = centre;
+  const p = s.player;
+  const band = bandFor(p.mode, p.mini, s.triggers?.rt.zoom ?? 1);
+  if (sp.settings.resetCamera || !band || p.freeMode ||
+      sp.y < p.cameraYCenter - band.below || sp.y > p.cameraYCenter + band.above) {
+    p.cameraYCenter = cameraCenterForPortal(p.mode, sp.y) ?? p.cameraYCenter;
+  }
   if (s.dual) {
     s.dual.player.yVel = 0;
     s.dual.player.onGround = false;
@@ -695,7 +694,7 @@ function loadStartPos(s: SimState, sp: StartPos, startSpeed: number) {
     tr.rt.endHit = false;
     if (sp.settings.resetCamera) {
       // Reset Camera (kA35): the static camera is dropped (0x235838-0x2358cc)
-      tr.rt.cameraStatic = null;
+      tr.rt.cameraStatic = tr.rt.viewStatic = tr.rt.viewStaticOther = null;
     }
   }
   p.x = sp.x;

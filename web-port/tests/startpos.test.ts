@@ -82,3 +82,14 @@ test("the switcher's list also holds disabled start positions; the level's own s
   assert.deepEqual(startPositions(level, true).map((p) => p.x), [600, 1500]);
   assert.equal(chosenStartPos(level), undefined);
 });
+
+test("Reset Camera clears the visible camera locks as well as the flight band lock", async () => {
+  const body = "1,1,2,150,3,600,57,304;1,1914,2,100,3,0,71,304,101,1;1,1914,2,200,3,0,71,304,101,2;";
+  for (const reset of [0, 1]) {
+    const level = lvl(body + `1,31,2,600,3,165,kA35,${reset};`);
+    const rt = createSim(0, SPEEDS[1], level, chosenStartPos(level)).triggers!.rt;
+    assert.equal(!!rt.viewStatic, !reset);
+    assert.equal(!!rt.viewStaticOther, !reset);
+    if (reset) assert.equal(rt.cameraStatic, null);
+  }
+});

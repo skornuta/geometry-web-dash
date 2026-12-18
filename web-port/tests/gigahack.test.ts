@@ -157,3 +157,17 @@ test("Smart StartPos anchors the flying band on the start position, not on the o
   const own = await start("1,31,2,1500,3,765,kA2,1,kA4,0;", false);
   assert.equal(own.s.player.cameraYCenter, s.player.cameraYCenter);
 });
+
+test("Smart StartPos preserves a wave corridor when the marker sits below its centre", async () => {
+  const { s, world, sp } = await start("1,660,2,300,3,195;1,31,2,1500,3,165,kA2,4;", true);
+  assert.equal(s.player.cameraYCenter, 180);
+  assert.equal(s.player.y, 165);
+  resetSim(s, 0, SPEEDS[1], smartStart(sp));
+  applySmartStart(s, world, sp);
+  assert.equal(s.player.cameraYCenter, 180);
+});
+
+test("an explicit camera reset anchors the wave at its start marker", async () => {
+  const { s } = await start("1,660,2,300,3,195;1,31,2,1500,3,165,kA2,4,kA35,1;", true);
+  assert.equal(s.player.cameraYCenter, 150);
+});

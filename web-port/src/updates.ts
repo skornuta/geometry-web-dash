@@ -15,6 +15,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-18c",
+    date: "18 Dec 2026",
+    title: "Start position camera",
+    items: [
+      "Smart StartPos keeps the wave corridor in view when you switch starts or retry. Reset Camera also clears camera locks.",
+    ],
+  },
+  {
     id: "2026-12-18b",
     date: "18 Dec 2026",
     title: "Hitboxes, controls and practice",
