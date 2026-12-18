@@ -24,7 +24,7 @@ export const CHANGELOG: readonly UpdateEntry[] = [
     title: "Online levels are taking a break",
     items: [
       "Online levels are off for now while the servers are sorted out. The main levels, accounts and the leaderboard still work.",
-      "The main menu has a Support server costs button, if you want to help keep the servers running.",
+      "The corner of the main menu now has GitHub and Ko-fi buttons. The Ko-fi one helps pay for the servers, if you want to keep them running.",
     ],
   },
   {

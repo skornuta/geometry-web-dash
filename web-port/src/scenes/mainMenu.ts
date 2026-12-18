@@ -23,10 +23,11 @@
 
 import { SceneFade } from "../engine/transition.ts";
 import { Renderer } from "../engine/renderer.ts";
-import { createTexture, loadAtlas, loadImage, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
+import { createTexture, loadAtlas, loadImage, loadImageRaw, imgW, imgH, setRepeatWrap, type SpriteFrame } from "../engine/atlas.ts";
 import { AudioEngine } from "../engine/audio.ts";
 import { MenuMusic } from "../engine/menuMusic.ts";
-import { LoadedFont } from "../engine/bmfont.ts";
+import { LoadedFont, parseBMFont } from "../engine/bmfont.ts";
+import { iconFace, nameLogo } from "../ui/creditArt.ts";
 import { resolveView } from "../gd/camera.ts";
 import { HD } from "../gd/sheets.ts";
 import { GRAVITY, JUMP_VELOCITY, SPEEDS, integrate, snapRotation, type CubeState } from "../gd/physics.ts";
@@ -34,7 +35,7 @@ import { ICON_COUNTS, PLAYER_COLORS, iconFrames, playerColor } from "../gd/icons
 import { IconSheets } from "../gd/iconSheets.ts";
 import * as save from "../gd/save.ts";
 import { downloadSaveFile, openSaveFilePicker } from "../gd/progressFile.ts";
-import { UiSprites, drawNineSlice, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
+import { UiSprites, drawUiSprite, fromGdUi, screenBounds, type UiFrame } from "../ui/sprites.ts";
 import { MenuHost, MenuItem, UiMenu } from "../ui/controls.ts";
 import { onAccountChange } from "../ui/accountPanel.ts";
 import { session, uploadIcons } from "../gd/account.ts";
@@ -75,11 +76,8 @@ const SOCIAL_STEP = 29;
 const MORE_GAMES_X_INSET = 43;
 const GITHUB_URL = "https://github.com/skornuta";
 const SUPPORT_URL = "https://ko-fi.com/skornuta";
-const SUPPORT_TEXT = "Support server costs";
-const SUPPORT_SCALE = 0.5;
-const SUPPORT_INSET = 10;
-const SUPPORT_Y = 97;
-const CREDIT_Y = 30;
+const NAME_LOGO_H = 1;
+const CREDIT_Y = 9;
 /** the "you have not opened the garage yet" flag offset — init +492/+636 */
 const NEW_FLAG_DX = -50;
 const NEW_FLAG_DY = -50;
@@ -149,6 +147,7 @@ const MENU_FRAMES = [
   "GJ_profileButton_001.png",
   "GJ_viewProfileTxt_001.png",
   "GJ_ngBtn_001.png",
+  "gj_ytIcon_001.png",
   "GJ_moreGamesBtn_001.png",
   // GJGroundLayer::createLine formats `floorLine_%02d_001.png` with its lineType
   // argument, and MenuGameLayer passes 1 (init +376)
@@ -227,10 +226,11 @@ export async function startMainMenu(renderer: Renderer) {
     button: buttonTex, square01, square02, white,
     slider: { groove, bar, thumb, thumbSel },
   };
-  const [font, goldFont, chatFont] = await Promise.all([
+  const [font, goldFont, bigFnt, bigPng] = await Promise.all([
     LoadedFont.load(renderer, `${ASSET}bigFont-hd.fnt`, `${ASSET}bigFont-hd.png`),
     LoadedFont.load(renderer, `${ASSET}goldFont-hd.fnt`, `${ASSET}goldFont-hd.png`),
-    LoadedFont.load(renderer, `${ASSET}chatFont-hd.fnt`, `${ASSET}chatFont-hd.png`),
+    fetch(`${ASSET}bigFont-hd.fnt`).then((r) => r.text()),
+    loadImageRaw(`${ASSET}bigFont-hd.png`),
   ]);
   const audio = new AudioEngine(save.settings());
   const menuMusic = new MenuMusic(audio, () => save.settings().menuMusic);
@@ -363,27 +363,26 @@ export async function startMainMenu(renderer: Renderer) {
   bottomMenu.alignItemsHorizontallyWithPadding(BOTTOM_MENU_PADDING);
 
   const openLink = (url: string) => () => { window.open(url, "_blank", "noopener"); };
-  const textItem = (id: string, f: LoadedFont, text: string, scale: number, onActivate: () => void) =>
-    new MenuItem({
-      id, onActivate, sizeMult: 1.2,
-      content: { w: f.measure(text) * HD * scale, h: f.font.lineHeight * HD * scale },
-      render: (r, x, y, s) => drawText(r, f, text, x, y, scale * s),
+  const looseItem = (id: string, c: HTMLCanvasElement, h: number, opts: { spriteScale: number; sizeMult: number; under?: UiFrame }, url: string) => {
+    const tex = createTexture(renderer.ctx, c), w = (h * c.width) / c.height;
+    const frame: SpriteFrame = { x: 0, y: 0, w: c.width, h: c.height, rotated: false, offsetX: 0, offsetY: 0, sourceW: c.width, sourceH: c.height };
+    return new MenuItem({
+      id, ...opts, onActivate: openLink(url), content: { w, h },
+      render: (r, x, y, s) => {
+        if (opts.under) drawUiSprite(r, opts.under, x, y, { scale: s });
+        r.draw(tex, c.width, c.height, frame, x, y, w * s, h * s, 0, 1, 1, 1, 1);
+      },
     });
+  };
+  const ytIcon = sprites.require("gj_ytIcon_001.png");
+  const iconH = ytIcon.frame.sourceH * HD;
   const socialMenu = new UiMenu("social");
-  const authorBtn = socialMenu.add(textItem("author", chatFont, "stas", 1, openLink(GITHUB_URL)));
-  const githubBtn = socialMenu.add(textItem("github", goldFont, "GitHub", 0.6, openLink(GITHUB_URL)));
-
-  const supportMenu = new UiMenu("support");
-  const supportW = goldFont.measure(SUPPORT_TEXT) * HD * SUPPORT_SCALE + 16;
-  const supportH = goldFont.font.lineHeight * HD * SUPPORT_SCALE + 10;
-  const supportBtn = supportMenu.add(new MenuItem({
-    id: "support", onActivate: openLink(SUPPORT_URL),
-    content: { w: supportW, h: supportH },
-    render: (r, x, y, s) => {
-      drawNineSlice(r, buttonTex, x, y, supportW * s, supportH * s);
-      drawText(r, goldFont, SUPPORT_TEXT, x, y + s, SUPPORT_SCALE * s);
-    },
-  }));
+  const authorBtn = socialMenu.add(looseItem("author", nameLogo(parseBMFont(bigFnt), bigPng, "stas"), iconH * NAME_LOGO_H,
+    { spriteScale: 0.8, sizeMult: 1.1 }, GITHUB_URL));
+  const social = (id: string, kind: "github" | "kofi", url: string) =>
+    socialMenu.add(looseItem(id, iconFace(kind, 126), iconH, { spriteScale: 0.8, sizeMult: 1.5, under: ytIcon }, url));
+  const githubBtn = social("github", "github", GITHUB_URL);
+  const kofiBtn = social("kofi", "kofi", SUPPORT_URL);
 
   // 4. more games, alone in its own menu exactly as the original has it
   const moreGamesMenu = new UiMenu("moreGames");
@@ -467,7 +466,7 @@ export async function startMainMenu(renderer: Renderer) {
     open(screens);
   };
 
-  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu, supportMenu];
+  const menus = [mainMenu, bottomMenu, socialMenu, moreGamesMenu, profileMenu];
 
   /* ---------------- background state ---------------- */
 
@@ -581,11 +580,9 @@ export async function startMainMenu(renderer: Renderer) {
     const socialPos = gd(s.left + SOCIAL_MENU_X, s.bottom + SOCIAL_MENU_Y);
     socialMenu.setPosition(socialPos.x, socialPos.y);
     const first = gd(s.left + SOCIAL_FIRST_X, s.bottom + SOCIAL_FIRST_Y);
-    githubBtn.x = first.x - socialMenu.x + githubBtn.contentW / 2 - 10; githubBtn.y = first.y - socialMenu.y - 7;
-    authorBtn.x = githubBtn.x - githubBtn.contentW / 2 + authorBtn.contentW / 2; authorBtn.y = githubBtn.y + 19;
-
-    const support = gd(s.right - SUPPORT_INSET - supportBtn.contentW / 2, s.bottom + SUPPORT_Y);
-    supportMenu.setPosition(support.x, support.y);
+    githubBtn.x = first.x - socialMenu.x; githubBtn.y = first.y - socialMenu.y;
+    kofiBtn.x = githubBtn.x + SOCIAL_STEP; kofiBtn.y = githubBtn.y;
+    authorBtn.x = githubBtn.x - githubBtn.contentW / 2 + authorBtn.contentW / 2;
 
     const more = gd(s.right - MORE_GAMES_X_INSET, s.bottom + BOTTOM_MENU_Y);
     moreGamesMenu.setPosition(more.x, more.y);
@@ -708,8 +705,8 @@ export async function startMainMenu(renderer: Renderer) {
     drawUiSprite(renderer, sprites.require("GJ_logo_001.png"), logo.x, logo.y);
 
     for (const menu of menus) menu.draw(renderer);
-    const credit = fromGdUi(screenBounds(viewW, viewH).left + SOCIAL_FIRST_X - 10, screenBounds(viewW, viewH).bottom + CREDIT_Y, viewW, viewH);
-    drawText(renderer, font, "Original game by RobTop Games", credit.x, credit.y, 0.3, 0, 0.5, [255, 255, 255], 0.6);
+    const credit = fromGdUi(screenBounds(viewW, viewH).right - 8, screenBounds(viewW, viewH).bottom + CREDIT_Y, viewW, viewH);
+    drawText(renderer, font, "Original game by RobTop Games", credit.x, credit.y, 0.25, 1, 0.5, [255, 255, 255], 0.6);
     // the account's name: goldFont at world (47, 141), limitLabelWidth(70, 0.7);
     // and "view profile" at (121, 104) until the button has been used once.
     // The game also requires GameManager+0x397, not decoded. APPROXIMATION: it
