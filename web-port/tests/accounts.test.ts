@@ -178,7 +178,8 @@ test("a relay that cannot reach the level server still keeps an online run, and 
     all: async () => ({ results: sql.prepare(q).all(...a as never[]) }),
   }) }) };
   const env = { DB: db, PEPPER: "p", ADMIN_KEY: "k", SITE_URL: "https://x.test", ALLOWED_ORIGINS: "*" };
-  const deps = { levelMeta: async () => { throw new Error("403"); } };
+  let lookups = 0;
+  const deps = { levelMeta: async () => { lookups++; throw new Error("403"); } };
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await handleAccounts(new Request(`https://r.test${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }), env, deps);
     return { status: res!.status, data: await res!.json() };
@@ -187,6 +188,7 @@ test("a relay that cannot reach the level server still keeps an online run, and 
   const auth = { Authorization: `Bearer ${reg.data.token}` };
   const sent = await call("POST", "/score", { kind: "online", id: 77, steps: 100, percent: 100, events: [] }, auth);
   assert.deepEqual(sent.data, { percent: 100, verified: false });
+  assert.equal(lookups, 0);
   const pending = await call("GET", "/admin/pending", undefined, { "X-Admin-Key": "k" });
   assert.equal(pending.data.runs.length, 1);
   const r = pending.data.runs[0];
@@ -243,4 +245,13 @@ test("a profile shows verified stars, demons, coins split into secret and user c
   assert.equal((await call("POST", "/profile/icons", { ...kit, cube: "x" }, A)).status, 400);
   assert.equal((await call("POST", "/profile/icons", kit)).status, 401);
   assert.equal((await call("GET", "/profile?name=nobody")).status, 404);
+});
+
+test("only successful public board reads are cached by the browser", async () => {
+  const { env } = server();
+  const cache = async (path: string) => (await handleAccounts(new Request("https://relay.test" + path), env))!.headers.get("Cache-Control");
+  assert.equal(await cache("/leaderboard"), "private, max-age=60");
+  assert.equal(await cache("/leaderboard/level?kind=main&id=1"), "private, max-age=60");
+  assert.equal(await cache("/leaderboard/level?kind=main&id=bad"), "no-store");
+  assert.equal(await cache("/account/me"), "no-store");
 });

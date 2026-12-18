@@ -3,6 +3,7 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 
 [vars]
+LEVEL_URL = "https://geometryweb-levels.onrender.com/levels"
 # the sites allowed to call the relay, comma-separated
 ALLOWED_ORIGINS = "https://geometryweb.me,https://www.geometryweb.me"
 # where the game is served: main levels are read from it, reset links point at it

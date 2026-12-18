@@ -38,10 +38,14 @@ export default {
       { cache: caches.default, later },
     );
     const fetchLevelText = (id) => upstream("downloadGJLevel22.php", { levelID: String(id) });
-    const glue = makeGlue({ siteUrl: env.SITE_URL ?? "https://geometryweb.me", fetchLevelText, frameSize });
+    const inline = env.VERIFY_INLINE === "1";
+    const glue = makeGlue({
+      siteUrl: env.SITE_URL ?? "https://geometryweb.me", fetchLevelText, frameSize,
+      readMainLevel: inline ? undefined : async () => "",
+    });
     const answer = await handleAccounts(request, env, {
       levelMeta: glue.levelMeta,
-      verify: env.VERIFY_INLINE === "1" ? glue.verify : undefined,
+      verify: inline ? glue.verify : undefined,
       sendEmail: resendMailer(env.RESEND_API_KEY, env.MAIL_FROM),
     });
     if (answer) return answer;

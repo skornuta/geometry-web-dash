@@ -6,7 +6,7 @@ import { handle } from "../proxy/relay.js";
 test("a paused level host falls back once without sharing its key or running verification", async () => {
   const calls: string[] = [];
   const host = levelHosts({
-    LEVEL_URL: "https://primary/levels", LEVEL_KEY: "first",
+    LEVEL_URL: "https://primary/levels", RENDER_KEY: "first",
     HELPER_URL: "https://backup/", HELPER_KEY: "second",
   }, async (url: string, init: RequestInit) => {
     calls.push(url);
@@ -22,7 +22,7 @@ test("a paused level host falls back once without sharing its key or running ver
 });
 
 test("a host's HTML error page is never stored as level data", async () => {
-  const host = levelHosts({ LEVEL_URL: "https://other/levels", LEVEL_KEY: "test" }, async () => new Response("<html>"));
+  const host = levelHosts({ LEVEL_URL: "https://other/levels", RENDER_KEY: "test" }, async () => new Response("<html>"));
   assert.equal((await host!.fetch(new Request("https://bridge"))).status, 503);
 });
 

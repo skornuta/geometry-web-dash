@@ -314,7 +314,7 @@ const routes = {
     // at all; the outside verifier then supplies them with its verdict)
     let meta = null;
     if (deps.verify || kind === "main") meta = await deps.levelMeta(kind, id);
-    else meta = await deps.levelMeta(kind, id).catch(() => null) ?? { stars: 0, rank: 0, name: "" };
+    else meta = { stars: 0, rank: 0, name: "" };
     if (!meta) refuse(404, "That level could not be found");
     const key = levelKey(kind, id);
     // a checker that cannot be reached leaves the run waiting, not lost
@@ -521,6 +521,7 @@ export async function handleAccounts(request, env, deps = {}) {
   if (!env.DB) return new Response(JSON.stringify({ error: "Accounts are not set up on this server" }), { status: 503, headers });
   try {
     const body = await route({ db: env.DB, env, deps, request, url, now: deps.now?.() ?? Date.now() });
+    if (url.pathname === "/leaderboard" || url.pathname === "/leaderboard/level") headers["Cache-Control"] = "private, max-age=60";
     return new Response(JSON.stringify(body), { status: 200, headers });
   } catch (e) {
     if (e instanceof Refusal) return new Response(JSON.stringify(e.code === undefined ? { error: e.message } : { error: e.message, code: e.code }), { status: e.status, headers });

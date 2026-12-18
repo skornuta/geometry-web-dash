@@ -129,7 +129,8 @@ test("the ship flames, and thrusts only while held", () => {
   assert.equal(fx.flame.active, false, "a cube has no flame");
 });
 
-test("a landing fires one of the two landing bursts, flipped with gravity", () => {
+test("a landing fires one of the two landing bursts, flipped with gravity", t => {
+  t.mock.method(Math, "random", () => 0.75);
   const fx = new PlayerEffects(lib);
   fx.update(0.1, view("cube", false), false, false, 311);
   fx.update(1 / 60, view("cube", true), false, false, 311);

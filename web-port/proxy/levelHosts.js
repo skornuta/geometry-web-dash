@@ -2,7 +2,7 @@ const retryAt = new Map();
 
 export function levelHosts(env, send = fetch) {
   const hosts = [
-    [env.LEVEL_URL, env.LEVEL_KEY],
+    [env.LEVEL_URL, env.RENDER_KEY],
     [env.HELPER_URL && `${env.HELPER_URL.replace(/\/+$/, "")}/api/gd.mjs`, env.HELPER_KEY],
   ].filter(([url, key]) => url && key);
   if (!hosts.length) return null;
