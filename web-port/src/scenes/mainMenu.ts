@@ -245,7 +245,7 @@ export async function startMainMenu(renderer: Renderer) {
   const navigate = (go: () => void) => fade.go(go);
   const goPlay = () => navigate(() => { audio.leaveMenuMusic(); location.search = "?levels=1"; });
   const goOnline = () => {
-    if (!ONLINE_LEVELS) { void showNotice("Online Levels", "sorry guys, no online levels until i figure servers out. i have no money :("); return; }
+    if (!ONLINE_LEVELS) { void showNotice("Online Levels", "sorry guys, no online levels until i figure servers out. i have no money :(\n<cy>should prob be fixed tomorrow! any tips on ko-fi would be really appreciated</c>"); return; }
     navigate(() => {
       audio.leaveMenuMusic();
       location.search = "?online=1";
@@ -343,7 +343,10 @@ export async function startMainMenu(renderer: Renderer) {
     const art = await (noticeArt ??= loadInfoArt(renderer));
     if (notice || overlay || stats || screens || updates) return;
     notice = new AlertLayer({
-      ...art, white, title, desc: wrapLines(art.chatFont, text, 240).join("\n"),
+      ...art, white, title, desc: text.split("\n").flatMap((t) => {
+        const tag = /^<c(.)>(.*)<\/c>$/.exec(t);
+        return tag ? wrapLines(art.chatFont, tag[2], 240).map((l) => `<c${tag[1]}>${l}</c>`) : wrapLines(art.chatFont, t, 240);
+      }).join("\n"),
       width: 300, button: "OK", onClose: closeNotice,
     });
     host.dispose();
