@@ -112,6 +112,19 @@ export async function deleteSaved(id: number): Promise<void> {
 /** the biggest song kept: a few are over 20 MB, and a browser's storage is not endless */
 export const MAX_SONG_BYTES = 40 * 1024 * 1024;
 
+const activeSongs = new Map<string, Promise<Blob>>();
+
+async function downloadSong(url: string) {
+  const active = activeSongs.get(url);
+  if (active) return active;
+  const song = fetch(url).then(res => {
+    if (!res.ok) throw new Error(`song ${res.status}`);
+    return res.blob();
+  }).finally(() => activeSongs.delete(url));
+  activeSongs.set(url, song);
+  return song;
+}
+
 /**
  * A saved level's custom song, as something `<audio>` or `fetch` can read.
  * The kept copy is used when there is one; otherwise the song is downloaded
@@ -120,11 +133,7 @@ export const MAX_SONG_BYTES = 40 * 1024 * 1024;
  */
 export async function savedSongUrl(
   songId: number, remote: string, levelId: number | undefined,
-  fetchSong: (url: string) => Promise<Blob> = async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`song ${res.status}`);
-    return res.blob();
-  },
+  fetchSong: (url: string) => Promise<Blob> = downloadSong,
 ): Promise<string | undefined> {
   const kept = await store().getSong(songId).catch(() => undefined);
   if (kept) return URL.createObjectURL(kept);

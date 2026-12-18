@@ -65,3 +65,12 @@ test("a song is not kept for a level that is not saved, and a failed download gi
   assert.equal(await backend.getSong(9), undefined);
   assert.equal(await savedSongUrl(9, "u", 77, async () => { throw new Error("offline"); }), undefined);
 });
+
+test("two requests for the same song share one download", async t => {
+  setSavedBackend(memoryBackend());
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("audio"));
+  const urls = await Promise.all([savedSongUrl(12, "song", undefined), savedSongUrl(12, "song", undefined)]);
+  assert.ok(urls.every(Boolean));
+  assert.equal(fetch.mock.callCount(), 1);
+  for (const url of urls) URL.revokeObjectURL(url!);
+});

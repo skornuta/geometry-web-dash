@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-17c",
+    date: "17 Dec 2026",
+    title: "Online levels are back",
+    items: [
+      "Search, browse Featured and play new levels again. Saved Levels still works when the server is down.",
+      "Repeat searches and song downloads use less data. New scores still wait for verification.",
+    ],
+  },
+  {
     id: "2026-12-17b",
     date: "17 Dec 2026",
     title: "Play your saved levels",

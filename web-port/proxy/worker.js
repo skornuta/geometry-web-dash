@@ -13,28 +13,12 @@ import { makeGlue, resendMailer } from "./glue.ts";
 import { cors, handle } from "./relay.js";
 import { Bridge, bridgedUpstream, bridgeKeyOk } from "./bridge.js";
 import { ONLINE_LEVELS } from "../src/gd/online.ts";
+import { levelHosts } from "./levelHosts.js";
 import sizes from "./frame-sizes.json";
 
 const frameSize = (id) => { const s = sizes[id]; return s ? { w: s[0], h: s[1] } : null; };
 
 export { Bridge };
-
-/** the helper's two functions, as the relay calls them */
-function helperClient(url, key) {
-  const base = url.replace(/\/+$/, "");
-  const call = (path, body) => fetch(`${base}/api/${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Relay-Key": key ?? "" }, body,
-  });
-  return {
-    // shaped like the bridge object, so the kept-answer store works the same
-    bridge: { fetch: async (request) => call("gd.mjs", await request.text()) },
-    verify: async (meta, events, steps) => {
-      const res = await call("verify.mjs", JSON.stringify({ meta, events, steps }));
-      if (!res.ok) throw new Error(`the checker answered ${res.status}`);
-      return res.json();
-    },
-  };
-}
 
 export default {
   async fetch(request, env, ctx) {
@@ -46,18 +30,18 @@ export default {
     }
     // with a helper on another host (proxy/helper/, scripts/deploy-helper.sh) the
     // questions go there; without one, to a machine connected over /bridge
-    const helper = ONLINE_LEVELS && env.HELPER_URL ? helperClient(env.HELPER_URL, env.HELPER_KEY) : null;
+    const helper = ONLINE_LEVELS ? levelHosts(env) : null;
     // level downloads are kept in Cloudflare's cache (edge.js), search answers and song lookups in the database
     const later = (p) => ctx.waitUntil(p);
     const upstream = edgeLevels(
-      bridgedUpstream({ db: env.DB, bridge: helper?.bridge ?? bridge, skip: new Set(["downloadGJLevel22.php"]) }),
+      bridgedUpstream({ db: env.DB, bridge: helper ?? bridge, skip: new Set(["downloadGJLevel22.php"]) }),
       { cache: caches.default, later },
     );
     const fetchLevelText = (id) => upstream("downloadGJLevel22.php", { levelID: String(id) });
     const glue = makeGlue({ siteUrl: env.SITE_URL ?? "https://geometryweb.me", fetchLevelText, frameSize });
     const answer = await handleAccounts(request, env, {
       levelMeta: glue.levelMeta,
-      verify: helper ? helper.verify : env.VERIFY_INLINE === "1" ? glue.verify : undefined,
+      verify: env.VERIFY_INLINE === "1" ? glue.verify : undefined,
       sendEmail: resendMailer(env.RESEND_API_KEY, env.MAIL_FROM),
     });
     if (answer) return answer;

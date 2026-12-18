@@ -23,7 +23,7 @@
  */
 import type { CustomLevel } from "./gmd.ts";
 
-export const ONLINE_LEVELS = false;
+export const ONLINE_LEVELS = true;
 
 /** set at build time (`VITE_GD_PROXY=https://…`); the dev server serves `/gdproxy` itself */
 export const RELAY: string =
@@ -227,10 +227,11 @@ export function setRelayRetryMs(ms: number) { relayRetryMs = ms; }
 async function relayText(path: string, onBytes?: (got: number, total: number) => void): Promise<string> {
   // one more try after a pause: a single dropped or refused request should not
   // be what the player sees
-  const ask = () => fetch(`${RELAY}${path}`);
+  const signal = AbortSignal.timeout(18000);
+  const ask = () => fetch(`${RELAY}${path}`, { signal });
   let res: Response;
   try { res = await ask(); if (res.status >= 500) throw new Error(String(res.status)); }
-  catch { await new Promise((r) => setTimeout(r, relayRetryMs)); res = await ask(); }
+  catch (e) { if (signal.aborted) throw e; await new Promise((r) => setTimeout(r, relayRetryMs)); res = await ask(); }
   if (!res.ok) throw new Error(`the level server relay answered ${res.status}`);
   if (!onBytes || !res.body) return res.text();
   // read in pieces, reporting how much has arrived. `total` is the size the

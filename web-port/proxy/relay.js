@@ -102,7 +102,7 @@ export async function handle(request, opts = {}) {
       };
       if (star === "1") form.star = "1";
       const body = await ask("getGJLevels21.php", form);
-      return text(body, 200, headers, 60);
+      return text(body, 200, headers, 300);
     }
     if (path === "/level") {
       const id = q.get("id");
@@ -114,7 +114,7 @@ export async function handle(request, opts = {}) {
       const id = q.get("id");
       if (!digits(id)) return text("bad request", 400, headers);
       // a failed lookup still leaves the library CDN to try
-      const info = await ask("getGJSongInfo.php", { songID: id }).catch(() => "");
+      const info = Number(id) > 10000000 ? "" : await ask("getGJSongInfo.php", { songID: id }).catch(() => "");
       const parts = info.split("~|~");
       const at = parts.indexOf("10");
       let link = at >= 0 && at % 2 === 0 ? decodeURIComponent(parts[at + 1] ?? "") : "";
