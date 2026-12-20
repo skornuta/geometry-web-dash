@@ -254,7 +254,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    * native captures (ToE 2 25%, a ball flipping gravity) are these.
    */
   interface GravLine { x: number; y: number; sx: number; sy: number; a: number }
-  const gravFx: { t: number; flip: boolean; lines: GravLine[] }[] = [];
+  let gravFx: { t: number; flip: boolean; lines: GravLine[] } | null = null;
   let lastFlipped: boolean | null = null;
   // UI objects (trigger 3613), placed for the current screen size
   const hasUiTrigger = scene.level.objects.some((o) => o.id === 3613);
@@ -654,6 +654,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let explode: { t: number; first: number; delay: number; scale: number; rot: number } | null = null;
   const resetFx = () => {
     endPortalFx = null;
+    gravFx = null;
+    lastFlipped = null;
     ghostTrail.clear();
     pfx1?.reset();
     pfx2?.reset();
@@ -3157,13 +3159,13 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     {
       const flipped = player.gravityFlipped;
       if (lastFlipped !== null && flipped !== lastFlipped && !sim.dead && (player.flipAge ?? 1) < 0.05 && gravLine) {
-        gravFx.push({ t: 0, flip: flipped, lines: newGravLines(viewW) });
+        gravFx = { t: 0, flip: flipped, lines: newGravLines(viewW) };
       }
       lastFlipped = flipped;
-      for (let k = gravFx.length - 1; k >= 0; k--) {
-        const fx = gravFx[k];
-        if (!paused) fx.t += frame;
-        if (fx.t >= 0.4 || !gravLine) { gravFx.splice(k, 1); continue; }
+      if (gravFx && !paused) gravFx.t += sim.dead || sim.ended ? frame : camFrame;
+      if (gravFx && gravFx.t >= 0.4) gravFx = null;
+      if (gravFx && gravLine) {
+        const fx = gravFx;
         const u = fx.t / 0.4;
         const from = -viewH / 2 - 95, to = viewH / 2 + 95;
         const cy = camCentreY + (fx.flip ? from + (to - from) * u : to + (from - to) * u);

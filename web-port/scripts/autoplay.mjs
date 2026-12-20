@@ -15,6 +15,7 @@
 import { writeFileSync } from "node:fs";
 import { loadWorld } from "./headless.mjs";
 import { createSim, cloneSim, simPress, simStep, STEP } from "../src/game/sim.ts";
+import { P, propBool } from "../src/gd/props.ts";
 import { SPEEDS } from "../src/gd/physics.ts";
 import { levelLength } from "../src/gd/levelEnd.ts";
 import { prune } from "./beam.mjs";
@@ -98,6 +99,9 @@ function tick(s, world, holding, wasHolding) {
 }
 
 const { level, world, maxX } = await loadWorld(levelNum);
+if (level.objects.some(o => o.id === 901 && (propBool(o.props, P.LOCK_TO_CAMERA_X) || propBool(o.props, P.LOCK_TO_CAMERA_Y)))) {
+  console.warn("This level has camera-locked moves. The headless search omits camera motion. Verify the replay in a browser.");
+}
 // `m_levelLength`, the game's own percentage denominator — the level ends 340
 // past its last object, and the search is done when the sim says the ending
 // has triggered (src/gd/levelEnd.ts)

@@ -15,6 +15,14 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-19a",
+    date: "19 Dec 2026",
+    title: "Clearer gravity flips",
+    items: [
+      "Rapid gravity flips no longer stack bright lines over the course. Retrying or restoring a checkpoint clears the effect.",
+    ],
+  },
+  {
     id: "2026-12-18e",
     date: "18 Dec 2026",
     title: "Opening camera",
