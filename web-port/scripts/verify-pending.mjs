@@ -7,6 +7,7 @@
 //
 // RELAY and ADMIN_KEY may also sit in web-port/.relay.env (not committed), one NAME=value a line.
 //
+// Where the level server refuses this machine, levels come through the relay.
 // A run whose level cannot be fetched is left waiting, and so is a completion
 // on a level this check cannot replay (camera-locked moves, or random triggers
 // in a run sent without its seed); a run that cannot be replayed at all is
@@ -27,8 +28,15 @@ try {
 const relay = (process.env.RELAY ?? "").replace(/\/+$/, ""), key = process.env.ADMIN_KEY ?? "";
 if (!relay || !key) { console.error("set RELAY and ADMIN_KEY"); process.exit(1); }
 const admin = { "X-Admin-Key": key, "Content-Type": "application/json" };
+let direct = true;
+async function levelText(id) {
+  if (direct) try { return await fetchLevelText(id); } catch { direct = false; }
+  const res = await fetch(`${relay}/level?id=${id}`);
+  if (!res.ok) throw new Error(`the relay answered ${res.status}`);
+  return res.text();
+}
 const glue = makeGlue({
-  siteUrl: process.env.SITE_URL ?? "https://geometryweb.me", fetchLevelText, frameSize,
+  siteUrl: process.env.SITE_URL ?? "https://geometryweb.me", fetchLevelText: levelText, frameSize,
   readMainLevel: (id) => readFile(new URL(`../public/assets/levels/${id}.txt`, import.meta.url), "utf8"),
 });
 
