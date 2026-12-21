@@ -70,7 +70,7 @@ export const RAW_DT = 0.225;
 export interface SpeedPhysics {
   /** `m_playerSpeed`, the multiplier the branch tests */
   mult: number;
-  /** `m_xVelocity` (+0x780), raw units per 60 Hz frame */
+  /** `m_xVelocity` (+0x780; win +0x7b8), raw units per 60 Hz frame — the doubles `updateTimeMod` stores (win 0x3a0fb1-0x3a104a) */
   xVel: number;
   /** `m_gravity` (+0x790), raw */
   gravity: number;
@@ -80,7 +80,7 @@ export interface SpeedPhysics {
 
 export const SPEED_PHYSICS: readonly SpeedPhysics[] = [
   { mult: 0.7, xVel: 5.980002, gravity: 0.940199, jump: 10.620032 },
-  { mult: 0.9, xVel: 5.770002, gravity: 0.958199, jump: 11.180032 },
+  { mult: 0.9, xVel: 5.7700018882751465, gravity: 0.958199, jump: 11.180032 },
   { mult: 1.1, xVel: 5.870002, gravity: 0.957199, jump: 11.420032 },
   { mult: 1.3, xVel: 6.000002, gravity: 0.961199, jump: 11.230032 },
   { mult: 1.6, xVel: 6.000002, gravity: 0.961199, jump: 11.230032 },
@@ -181,6 +181,16 @@ export const TERMINAL_VELOCITY = 810;
  * only reproduce the normal speed exactly, so prefer these.
  */
 export const SPEEDS = [251.16, 311.58, 387.42, 468.0, 576.0] as const;
+
+/**
+ * The step along the travel axis for `dt` seconds at one of `SPEEDS`:
+ * `double(float(m_playerSpeed)) * m_xVelocity * dt`, `dt` in 60 Hz frames
+ * (win 0x3894e0-0x3894f5) — a little more than `speed * dt`.
+ */
+export function xStep(speed: number, dt: number): number {
+  const r = SPEED_PHYSICS[(SPEEDS as readonly number[]).indexOf(speed)];
+  return r ? Math.fround(r.mult) * r.xVel * (dt * 60) : speed * dt;
+}
 
 /**
  * Hard kill height. `PlayLayer::checkCollisions` destroys the player above
@@ -319,7 +329,7 @@ export function integrate(s: CubeState, dt: number, speed: number, holding: bool
     s.yVel = JUMP_VELOCITY * g;
     s.onGround = false;
   }
-  s.x = advanceX(s.x, speed * dt);
+  s.x = advanceX(s.x, xStep(speed, dt));
   s.yVel = quantizeVelocity(s.yVel - GRAVITY * dt * g);
   // clamp fall speed (in the direction gravity pulls)
   if (g > 0) s.yVel = Math.max(s.yVel, -TERMINAL_VELOCITY);

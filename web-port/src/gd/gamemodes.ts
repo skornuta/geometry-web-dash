@@ -10,7 +10,7 @@
 // the player is not mini (physics.test.ts pins that behaviour).
 import {
   TERMINAL_VELOCITY, RAW_VELOCITY, speedConstants, SPEEDS,
-  quantizeVelocity, advanceX, advanceY, gravitySign, flipGravity,
+  quantizeVelocity, advanceX, advanceY, xStep, gravitySign, flipGravity,
   type CubeState,
 } from "./physics.ts";
 import { DEFAULT_CAMERA_Y_CENTER } from "./camera.ts";
@@ -451,14 +451,14 @@ export function stepPlayer(p: PlayerState, dt: number, speed: number, input: Ste
   else if (p.holdSpent) input = { ...input, holding: false };
   if (p.dash !== 0 && !input.holding) stopDash(p);
   if (p.dash !== 0) {
-    p.x = advanceX(p.x, speed * dt);
+    p.x = advanceX(p.x, xStep(speed, dt));
     p.yVel = speed * (p.dashSlope ?? 0);
     // a force block's push is lost on a dashing player: `PlayerObject::update`
     // adds it and then zeroes `m_yVelocity` for a dash (win 0x389485-0x389491),
     // and the force vector is cleared at the end of every update (0x389f6f).
     // Dash f2110-2152: the ball dashes level through the Force Circle.
     p.pendingForce = 0;
-    p.y += p.yVel * dt;
+    p.y = advanceY(p.y, p.yVel * dt);
     if (p.dashEnding) stopDash(p);
     return false;
   }
@@ -559,7 +559,7 @@ function stepCube(
     // win 0x38beca-0x38bee9
     spinPlayer(p);
   }
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * gMod(p) * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
@@ -638,7 +638,7 @@ function stepRobot(
     input.jumped = true;
     if (!input.onOrb) { p.queuedHold = false; consumed = true; }
   }
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   // `[0x9cc]` is set only by the jump above, so an orb, a pad or walking off a
   // ledge does not start a charge — only the robot's own jump does.
   //
@@ -707,7 +707,7 @@ function stepShip(p: PlayerState, dt: number, speed: number, input: StepInput): 
   if (!input.holding && !slow) pull = 1.2;
   const extraBoost = input.holding && slow ? 0.5 : 0.4;
   const accel = (sc.gravity * gMod(p) * pull * extraBoost) / size;
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   p.yVel = quantizeVelocity(p.yVel - g * accel * dt);
   clampShip(p, g, size);
   addForce(p);
@@ -766,7 +766,7 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   settleLaunch(p, pre0, p.mini ? 0.85 : 1);
   const g = gravitySign(p);
   const mult = p.mini ? SWING_GRAVITY_MULT_MINI : SWING_GRAVITY_MULT;
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * mult * dt * g);
   // **The swing is clamped at 8.0 raw both ways**, mini or not (`updateJump`
   // resets both size factors to 1.0 for the swing, win 0x38c959): Dash f4375, the real swing rises at exactly 432
@@ -809,7 +809,7 @@ function stepUfo(p: PlayerState, dt: number, speed: number, input: StepInput): b
   const riseRowU = speedConstants(speed); // the speed row, as for the ship
   const gravMult = (p.kA32 ? p.yVel * g < riseRowU.rise : dualSlow(p, g, riseRowU.rise)) ? 0.8 : 1.2;
   settleLaunch(p, g, size);
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   p.yVel = quantizeVelocity(p.yVel - ((sc.gravity * gMod(p) * gravMult * 0.5) / size) * dt * g);
   clampShip(p, g, size);
   addForce(p);
@@ -846,7 +846,7 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
     afterGravity = !input.pressed;
   }
   const g = gravitySign(p);
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   // ball gravity multiplier 0.6
   if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * 0.6 * dt * g);
   clampTerminal(p, g);
@@ -859,7 +859,7 @@ function stepWave(p: PlayerState, dt: number, speed: number, input: StepInput) {
   // 45° diagonals: |yVel| equals the horizontal speed; mini is twice as steep
   // (the real mini wave: 623.16 = 2 x 311.58, Deadlocked frame 654 on)
   const w = speed * (p.mini ? 2 : 1);
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   p.yVel = (input.holding ? w : -w) * g;
   // a force block does not move the wave: its step is rebuilt from the x step
   // every update (`PlayerObject::update`, win 0x389514-0x38955d)
@@ -872,7 +872,7 @@ const SPIDER_GRAVITY_MULT = 0.6;
 
 function stepSpiderFall(p: PlayerState, dt: number, speed: number) {
   const g = gravitySign(p);
-  p.x = advanceX(p.x, speed * dt);
+  p.x = advanceX(p.x, xStep(speed, dt));
   // `updateJump` +2236: `s9 = m_isSpider ? 0.6 : (m_isRobot ? 0.9 : 1.0)`, and
   // s9 multiplies the gravity step at +3016 — the same 0.6 the ball gets.
   // the spider is on the base gravity, not the speed row's (win 0x38ba7e)
