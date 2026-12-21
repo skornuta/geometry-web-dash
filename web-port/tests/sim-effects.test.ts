@@ -45,9 +45,9 @@ test("dual orb events identify player2, including the synchronous simPress spide
   s.dual.collected = s.collected;
   s.dual.destroyed = s.destroyed;
   simPress(s, world);
+  // the buffered press takes the ring in the step that touches it (win 0x217f2d)
   simStep(s, world, STEP, true);
-  simStep(s, world, STEP, true);
-  assert.equal(s.effects.find(e => e.id === 1704)?.player, 1);
+  assert.equal(s.effects.find(e => e.kind === "orb" && e.id === 1704)?.player, 1);
   assert.equal(s.player.dash, 0);
   assert.equal(s.dual.player.dash, 1);
   const snap = cloneSim(s);

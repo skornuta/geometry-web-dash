@@ -374,6 +374,31 @@ test("a gravity portal turns the player over before that step's blocks are resol
   assert.equal(s.player.onGround, true);
 });
 
+test("a ring touched with a press still buffered fires in that step, the lowest object first", () => {
+  // `playerTouchedRing` (win 0x140217e40) calls `ringJump` from inside the
+  // collision walk for a cube, ball, robot or spider (0x140217ef7-0x140217f2d):
+  // the velocity changes in the step whose move brought the cube onto the
+  // ring, not at the top of the next one.
+  const fall = (objs: { id: number; x: number; y: number }[]) => {
+    const world = worldOf(objs);
+    const s = createSim(300, 0);
+    s.player.y = 200;
+    s.player.onGround = false;
+    simPress(s);
+    let before = s.player.y;
+    for (let i = 0; i < 120 && s.usedOrbs.size === 0; i++) { before = s.player.y; simStep(s, world, STEP, true); }
+    return { s, before };
+  };
+  const one = fall([{ id: 36, x: 300, y: 150 }]);
+  assert.equal(one.s.usedOrbs.size, 1);
+  assert.ok(one.s.player.y < one.before, "still the falling step");
+  assert.ok(one.s.player.yVel > 0, "and already on the ring's velocity");
+  // two rings on one spot: the blue one is listed first and takes the press
+  const two = fall([{ id: 84, x: 300, y: 150 }, { id: 36, x: 300, y: 150 }]);
+  assert.deepEqual([...two.s.usedOrbs], [0]);
+  assert.equal(two.s.player.gravityFlipped, true);
+});
+
 test("a pad releases the ground, so a held jump cannot weaken its launch", () => {
   // `propellPlayer` does `setIsOnGround(false)`. Without it the player counts as
   // grounded the next step, and the ordinary jump (603) overwrites the yellow

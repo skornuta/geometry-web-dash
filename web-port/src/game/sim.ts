@@ -1147,20 +1147,15 @@ function spawnDual(s: SimState, portalY: number): SimState {
  * the original: triggers fire off player 1's x.
  */
 /**
- * `ringJump`, run from `updateJump` at the top of the step — **not** from the
- * collision pass that touched the ring.
+ * `ringJump` (win 0x398c00) on the ring in `touchedOrb`. Two callers, as in
+ * the game: `pushButton` runs it on the rings already touched when the button
+ * goes down (0x398067-0x398193) — the top of the step here — and the
+ * collision walk runs it on a ring it meets with a press still buffered
+ * (`playerTouchedRing`, 0x217f2d; see `stepCore`).
  *
- * It needs `_touchedRingObject && _queuedHold && m_bIsHolding`, and consumes the
- * queued hold. So: one orb per press, holding through a chain fires only the
- * first — but a press made *before* reaching the orb still works however early
- * it was, because the buffer never times out. That is the buffered-orb click.
- *
- * **The step it runs in is the whole point.** Firing it from the collision pass
- * instead — at the *end* of the step that touched the ring — costs a frame,
- * because the press that arrives for frame F is not visible until the top of
- * F + 1: the ring then fired at the end of F + 1 and the velocity only reached
- * a position on F + 2. One frame of a 600 u/s flip is 2.5 units, and it was
- * enough to clip a solid the real run passes.
+ * It consumes the queued hold. So: one orb per press, holding through a chain
+ * fires only the first — but a press made *before* reaching the orb still
+ * works however early it was, because the buffer never times out.
  */
 /**
  * `GJBaseGameLayer::flipGravity` (win 0x212b00): when a flip changes the
@@ -1683,9 +1678,8 @@ function stepCore(
   const rt = s.triggers?.rt;
   /** the world is turned: the ground plane and the free-fly band do not apply */
   const turned = player.sideways;
-  // A ring touched last step jumps at the top of this one (`updateJump`)
-  // **before** this step's release is applied: Hexagon Force frame 2002, the
-  // real run's blue orb fires on the very frame the button comes up.
+  // A ring touched last step takes the press that has just arrived
+  // (`pushButton`), **before** this step's release is applied.
   let consumedByOrb = fireTouchedOrb(s, holding || player.queuedHold, root, world);
   // releasing the button drops the buffered press (GD `releaseButton`)
   if (!holding) { player.queuedHold = false; player.justHeld = false; }
@@ -2014,6 +2008,29 @@ function stepCore(
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
     }
     padsFired.add(it.index);
+  }
+
+  // **A ring fires in the step that touches it** for a cube, ball, robot or
+  // spider with a press still buffered: `playerTouchedRing` (win 0x217e40)
+  // calls `ringJump` inside the walk unless the player is a ship, UFO, wave
+  // or swing (0x217ef7-0x217f2d), lowest object first, before the solids.
+  if (player.queuedHold && !s.dead && (player.mode === "cube" || player.mode === "ball"
+    || player.mode === "robot" || player.mode === "spider")) {
+    const sh = 15 * SPIDER_SIZE * sizeScale;
+    const ob: Box = player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : b;
+    const rings = world.nearInteractives(ob, s.triggers?.rt, true)
+      .filter((it) => it.kind === "orb" && !s.usedOrbs.has(it.index) && touchesRect(ob, it))
+      .sort((p, q) => p.index - q.index);
+    for (const it of rings) {
+      if (!player.queuedHold) break;
+      s.touchedOrb = it;
+      fireTouchedOrb(s, true, root, world);
+    }
+    if (rings.length) {
+      s.touchedOrb = null;
+      g = gravitySign(player);
+      b.x = ib.x = player.x; b.y = ib.y = player.y;
+    }
   }
 
   // Two passes: **slopes first**, then flat solids.
@@ -2658,9 +2675,8 @@ function stepCore(
         if (!was && !propBool(it.props, 116) && it.id !== 3643) {
           root.effects.push({ kind: "orbTouch", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
         }
-        // `m_touchedRingObject`: the collision pass only **records** the ring.
-        // `ringJump` runs from `updateJump`, so the jump itself happens at the
-        // top of the next step, *before* the player moves — see `fireTouchedOrb`.
+        // the touched ring, for the press that arrives before the next step
+        // (`pushButton`) — see `fireTouchedOrb`.
         // A press takes one ring of each kind (`PlayerObject::ringJump`, win
         // 0x398c00: flags [0x98b] jump rings, [0x98c] toggle orbs — type 36 —
         // and [0x98d] teleport orbs), and the first `ringJump` reached takes
