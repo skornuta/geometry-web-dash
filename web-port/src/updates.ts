@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21h",
+    date: "21 Dec 2026",
+    title: "Moving slopes",
+    items: [
+      "Slopes moved by a move trigger now behave as in the game: a slope sinking under you keeps you on it, a rising one throws you when it stops, and one moving faster than you is climbed instead of throwing you down.",
+      "The cube and ball rotation is back in line after the last update: 97.7% and 94.1% of recorded frames within half a degree.",
+    ],
+  },
+  {
     id: "2026-12-21g",
     date: "21 Dec 2026",
     title: "Speed constants and reversed slopes",
