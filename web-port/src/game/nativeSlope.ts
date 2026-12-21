@@ -15,7 +15,7 @@ import type { PlayerState } from "../gd/gamemodes.ts";
 import { RAW_VELOCITY, SPEED_PHYSICS, SPEEDS } from "../gd/physics.ts";
 import { boostRotation, runBallRotation, spinPlayer, stopRotation, turnToSlope } from "../gd/playerRotation.ts";
 import {
-  round3, type Rect, type SlopeHost, type SlopeObject, type SlopePlayer,
+  collidedWithSlopeInternal, round3, type Rect, type SlopeHost, type SlopeObject, type SlopePlayer,
 } from "../gd/slopeCollision.ts";
 
 const f = Math.fround;
@@ -52,6 +52,8 @@ export interface NativeSlopeState {
   lastGroundObject: SlopeObject | null; lastGroundSlopeAngle: number; lastGroundSlopeTop: boolean;
   groundYVelocity: number; yVelocityBeforeSlope: number; slopeStartTime: number;
   gameModeChangedTime: number; lastFlipTime: number;
+  /** the trigger-moved slopes in reach, by object index: where each is, and its `m_lastPosition` (+0x4d0) */
+  slopePos: Map<number, { x: number; y: number; lastX: number; lastY: number }>;
   /** the mode last step, to date a change */
   lastMode?: string;
 }
@@ -68,12 +70,12 @@ export function newNativeSlopeState(): NativeSlopeState {
     isBallRotating: false, rotationSpeed: 0, rotateSpeed: 0, isRotating: false,
     lastCollisionBottom: 0, lastCollisionTop: 0, lastGroundObject: null, lastGroundSlopeAngle: 0,
     lastGroundSlopeTop: false, groundYVelocity: 0, yVelocityBeforeSlope: 0, slopeStartTime: 0,
-    gameModeChangedTime: 0, lastFlipTime: 0,
+    gameModeChangedTime: 0, lastFlipTime: 0, slopePos: new Map(),
   };
 }
 
 export function cloneNativeSlope(ns: NativeSlopeState): NativeSlopeState {
-  return { ...ns, potentialSlopes: new Map(ns.potentialSlopes) };
+  return { ...ns, potentialSlopes: new Map(ns.potentialSlopes), slopePos: new Map(ns.slopePos) };
 }
 
 /** `preCollision` (m1 0x37c100), the slope part */
@@ -113,6 +115,23 @@ export function slopeObjectFor(c: Collider, cache: Map<number, SlopeObject>, pre
   o.lastX = prev ? prev.x : c.x; o.lastY = prev ? prev.y : c.y;
   o.x = c.x; o.y = c.y; o.rect = rect; o.slopeType = type; o.slopeTop = top;
   return o;
+}
+
+/**
+ * A trigger-moved slope's `m_lastPosition` (+0x4d0): where it was before the
+ * last step that moved it. The game writes it on an object's first move of a
+ * step (win 0x227ecb, 0x22bdab, ...; once a step by +0x4dc) and nowhere else
+ * during play, so it stays behind once the move has ended. `was` is last
+ * step's `slopePos`; a slope first seen counts as at rest.
+ */
+export function slopeLastPosition(
+  ns: NativeSlopeState, was: NativeSlopeState["slopePos"], c: Collider,
+): { x: number; y: number } {
+  let e = was.get(c.index);
+  if (!e) e = { x: c.x, y: c.y, lastX: c.x, lastY: c.y };
+  else if (e.x !== c.x || e.y !== c.y) e = { x: c.x, y: c.y, lastX: e.x, lastY: e.y };
+  ns.slopePos.set(c.index, e);
+  return { x: e.lastX, y: e.lastY };
 }
 
 /** slopes whose surface `slopeYPos` shifts by 4 (`[0x440]`, set in `customSetup`) */
@@ -241,4 +260,22 @@ export function nativePostCollision(p: PlayerState, ns: NativeSlopeState, view: 
   }
   if (!ns.isOnSlope && !ns.wasOnSlope) ns.collidingWithSlopeId = 0;
   return launched;
+}
+
+/**
+ * `postCollision` (win 0x38ea58-0x38eb57): the slope landed on
+ * (`m_lastGroundObject`, +0x5e8) is let go unless a material is in touch
+ * (+0x5b8), and when it moved away along gravity this step and is not
+ * Non Stick Y (+0x518, key 289) the routine runs on it once more, forced.
+ */
+export function nativeSlopeFollow(
+  h: SlopeHost, ns: NativeSlopeState, view: SlopePlayer, nonStickY: boolean, material: boolean,
+): void {
+  const o = ns.lastGroundObject;
+  const y = o ? f(o.y) : 0, lastY = o ? f(o.lastY) : 0;
+  const away = !!o && !nonStickY && (f(o.x) !== f(o.lastX) || y !== lastY)
+    && (view.isUpsideDown ? y > lastY : lastY > y);
+  if (material && !away) return;
+  ns.lastGroundObject = null;
+  if (away && !view.isSideways) collidedWithSlopeInternal(h, view, o!, NATIVE_DT, true);
 }

@@ -13,7 +13,7 @@
 // place they can disagree about.
 import {
   NATIVE_SLOPES, NATIVE_DT, DIED, newNativeSlopeState, cloneNativeSlope, nativePreCollision,
-  nativePostCollision, slopeHost, slopeObjectFor, slopePlayerView, type SlopeOutcome,
+  nativePostCollision, nativeSlopeFollow, slopeHost, slopeLastPosition, slopeObjectFor, slopePlayerView, type SlopeOutcome,
 } from "./nativeSlope.ts";
 import { collidedWithSlopeInternal, slopeCoveredFaces, type SlopePlayer } from "../gd/slopeCollision.ts";
 import type { SlopeObject } from "../gd/slopeCollision.ts";
@@ -2067,10 +2067,13 @@ function stepCore(
     slopeView = slopePlayerView(player, ns, { dartSlide, hitHead, size: box * sizeScale, speed: run.speed, held: holding && !player.holdSpent });
     const host = slopeHost(nativeOut, player);
     const cache = slopeCache(world);
+    const was = ns.slopePos;
+    if (was.size) ns.slopePos = new Map();
     for (const c of near) {
       if (!c.slope || c.kind === "hazard") continue;
+      const prev = world.isDynamic(c.index) ? slopeLastPosition(ns, was, c) : undefined;
       try {
-        collidedWithSlopeInternal(host, slopeView, slopeObjectFor(c, cache), NATIVE_DT, false);
+        collidedWithSlopeInternal(host, slopeView, slopeObjectFor(c, cache, prev), NATIVE_DT, false);
       } catch (e) { if (e !== DIED) throw e; }
       if (nativeOut.died) { die(s, "slope", c.id); return; }
     }
@@ -2501,8 +2504,12 @@ function stepCore(
   // this step's, from the solid's own movement over dt — 0x391db5, 0x39269a;
   // capped at 20, and only when it beats the velocity they already have).
   // Dont Boost Y (key 496, +0x51d -> +0xae4, 0x392672) switches it off.
-  const lift = grounded && s.ground
-    && s.triggers?.level.objects[s.ground.index]?.props.get(496) !== "1" ? carried * g / (dt * 60) : 0;
+  // a slope's rise comes from the routine (win 0x390912-0x390927), read and
+  // cleared as the game does once a step (0x38ef0a)
+  const slopeRise = nativeOn && ns ? ns.groundYVelocity : 0;
+  if (nativeOn && ns) ns.groundYVelocity = 0;
+  const lift = (grounded && s.ground
+    && s.triggers?.level.objects[s.ground.index]?.props.get(496) !== "1" ? carried * g / (dt * 60) : 0) || slopeRise;
   const lifted = s.rise ?? 0;
   s.rise = lift;
   if (lifted > 5 && lifted - lift > 0.5 && Math.min(lifted, 20) * RAW_VELOCITY >= player.yVel * g) {
@@ -2557,6 +2564,14 @@ function stepCore(
   // clamped reading; revisit if a cleaner decompilation turns up.
   if (nativeOn && ns && slopeView) {
     if (nativePostCollision(player, ns, slopeView)) player.noClamp = player.boosted = true;
+    const lgo = ns.lastGroundObject;
+    if (lgo) {
+      const obj = s.triggers?.level.objects[lgo.id - 1];
+      try {
+        nativeSlopeFollow(slopeHost(nativeOut), ns, slopeView, obj?.props.get(289) === "1", !!s.stick?.material);
+      } catch (e) { if (e !== DIED) throw e; }
+      if (nativeOut.died) { die(s, "slope", obj?.id ?? 0); return; }
+    }
     // what `updateJump`'s slope boost reads next step (see applySlopeBoost)
     player.slopeVelocity = ns.slopeVelocity * RAW_VELOCITY;
     player.slopeTime = ns.isOnSlope || ns.wasOnSlope ? ns.time - ns.slopeStartTime : 0;
