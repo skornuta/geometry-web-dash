@@ -494,6 +494,30 @@ test("a spike met in the same step as a teleport portal is tested at the exit", 
   assert.ok(s.player.y > 400, "came out at the exit");
 });
 
+test("a teleport step resolves the solids around the entry against the player at the exit", () => {
+  // the walk collects the solids of the nine 100-unit sections around the
+  // place it began (win 0x1402141fc-0x1402142a0, 0x140215f33) and the pass
+  // after it tests them against the rect read again at the exit
+  // (0x140214494, 0x14021460c)
+  const through = (offset: number, block: { id: number; x: number; y: number }) => {
+    const world = worldOf([{ id: 747, x: 330, y: 150, props: new Map([[P.TELEPORT_Y_OFFSET, String(offset)]]) }, block]);
+    const s = createSim(330, 0);
+    s.player.y = 150;
+    s.player.onGround = false;
+    simStep(s, world, STEP, false);
+    return s;
+  };
+  // out 1 inside a block in the section below the portal's: placed on it at once
+  const near = through(-106, { id: 1, x: 330, y: 15 });
+  assert.equal(near.dead, false);
+  assert.equal(near.player.y, 45);
+  assert.equal(near.player.onGround, true);
+  // the same landing five sections up: that block was never collected
+  const far = through(394, { id: 1, x: 330, y: 515 });
+  assert.ok(far.player.y > 540 && far.player.y < 545, "left inside it for the next step");
+  assert.equal(far.player.onGround, false);
+});
+
 test("a pad releases the ground, so a held jump cannot weaken its launch", () => {
   // `propellPlayer` does `setIsOnGround(false)`. Without it the player counts as
   // grounded the next step, and the ordinary jump (603) overwrites the yellow

@@ -1933,7 +1933,7 @@ function stepCore(
   /** colliders the player landed on this pass, for the cube's landing snap */
   const landed: Collider[] = [];
   /** the solid the landing branch placed the player on this step */
-  let landedOn: Collider | null = null;
+  let landedOn = null as Collider | null;
   /** the floor and ceiling surfaces touched this step, for the squeeze test */
   let floorAt: number | undefined, ceilAt: number | undefined;
   const b: Box = { x: player.x, y: player.y, hw: half, hh: half };
@@ -2331,133 +2331,138 @@ function stepCore(
     (r, i): Collider => ({ kind: "solid", x: r.x + r.w / 2, y: r.y + r.h / 2, hw: r.w / 2, hh: r.h / 2, id: 0, index: -1 - i, groups: [] }))];
   // (the solids are resolved last collected first, win 0x2144f0-0x2144fd,
   // each against the rect read again after the one before, 0x21468c)
-  const resolveOrder = !staleBox ? solids : [...solids].sort((p, q) =>
+  const lastCollectedFirst = (list: readonly Collider[]) => [...list].sort((p, q) =>
     p.index < 0 || q.index < 0 ? (p.index < 0 ? 1 : 0) - (q.index < 0 ? 1 : 0) : testedBefore(s, q.index, p.index) ? -1 : 1);
-  for (const c of teleporting ? [] : resolveOrder) {
-    if (c.kind === "hazard" || c.slope) continue;
-    // With noclip on, the wave's death on a solid is skipped but the solid is
-    // still resolved, so it slides as it does in a D block: the game snaps
-    // the player in `collidedWithObjectInternal` and only then calls
-    // `destroyPlayer`, which is the one thing a noclip turns off.
-    const noclipSlide = debugFlags.noclip && player.mode === "wave" && !dartSlide;
-    if (!overlaps(boxMode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
-    // A D block lets the wave slide along solids like a ship instead of dying
-    if (player.mode === "wave" && !dartSlide) {
-      if (c.passable) continue;
-      // the death test is the 0.3 inner rect of the wave's own 10 x 10 box,
-      // as for every mode (`getObjectRect(0.3, 0.3)`, win 0x393646)
-      const wb: Box = { x: player.x, y: player.y, hw: modeHalf * 0.3, hh: modeHalf * 0.3 };
-      if (!overlaps(wb, c)) continue;
-      die(s, "wave-solid", c.id);
-      if (s.dead || !noclipSlide) return;
-    }
-    // ...clamped like the ship, whose tighter inset puts the bump ahead of the
-    // inner box; and an H block turns a head hit into a bump for every mode
-    const wave = player.mode === "wave";
-    let { result, landY } = resolveSolid(
-      player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (boxMode === "spider" ? SPIDER_SIZE : boxMode === "wave" ? 1 / 3 : 1),
-      bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY);
-    if (c.passable && result !== "land") continue;
-    // **A sliding wave's edge has 6 units of give**, now or one step back.
-    // `collidedWithObjectInternal` measures the edge that meets the block
-    // pushed 6 into it for a ship, UFO, wave or swing (10 for the others; win
-    // 0x391bc1, 0x391c48), and the same edge less this step's dy (0x391ef4 /
-    // 0x391f44); either one clearing the face is a landing or a head hit
-    // (0x3923df-0x3923e6, 0x392a35-0x392a45), and the snap that follows moves
-    // the player out before anything can kill it. A fast mini wave moves 4.8
-    // a step against a 6-unit box (Dash); and a wave handed from a ceiling
-    // ramp to the flat block after it arrives 3.9 into that block, because
-    // the block's face is hidden under the ramp for the step before.
-    if (wave && result === "death") {
-      const wh = 5 * sizeScale, GIVE = 6;
-      const floor = g > 0 ? c.y + c.hh : c.y - c.hh, ceil = g > 0 ? c.y - c.hh : c.y + c.hh;
-      const lands = (y: number) => (y - g * wh + g * GIVE - floor) * g >= -1e-6;
-      const bumps = (y: number) => (ceil - (y + g * wh - g * GIVE)) * g >= -1e-6;
-      if (player.yVel * g <= 0 && (lands(player.y) || lands(preY))) { result = "land"; landY = floor + g * wh; }
-      else if (player.yVel * g > 0 && (bumps(player.y) || bumps(preY))) { result = "bump"; landY = ceil - g * wh; }
-    }
-    // a slope the player may be riding onto hides the block face tucked
-    // under it (`collidedWithObjectInternal`'s potential-slope scan): ToE 2
-    // f21032, the real cube falls past the block beneath a ramp's tall end
-    // and lands on the ramp beyond a frame later
-    if (slopeView && c.index >= 0 && (result === "land" || result === "bump")) {
-      const faces = slopeCoveredFaces(slopeView,
-        { x: Math.fround(c.x - c.hw), y: Math.fround(c.y - c.hh), w: Math.fround(2 * c.hw), h: Math.fround(2 * c.hh) }, Math.fround(c.x));
-      const topFace = (result === "land") === (g > 0);
-      if (topFace ? faces.top : faces.bottom) continue;
-    }
-    // a ramp already has hold of the player — let it carry them onto the ledge
-    if (result === "death" && !onSlope) {
-      // A **breakable** block (type 21) takes the death in the player's place:
-      // `if (type == Breakable) { destroyObject(object); return 1; }` sits
-      // exactly where `destroyPlayer` does for an ordinary solid. It is solid in
-      // every other respect, so it still carries you when you land on top —
-      // which is why making breakables simply non-solid is wrong.
-      if (c.breakable) {
-        s.destroyed.add(c.index);
-        note(s, `broke id${c.id}`);
-        continue;
+  /** resolve these solids in turn; true when one of them ended the step */
+  const resolveSolids = (list: readonly Collider[]): boolean => {
+    for (const c of list) {
+      if (c.kind === "hazard" || c.slope) continue;
+      // With noclip on, the wave's death on a solid is skipped but the solid is
+      // still resolved, so it slides as it does in a D block: the game snaps
+      // the player in `collidedWithObjectInternal` and only then calls
+      // `destroyPlayer`, which is the one thing a noclip turns off.
+      const noclipSlide = debugFlags.noclip && player.mode === "wave" && !dartSlide;
+      if (!overlaps(boxMode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
+      // A D block lets the wave slide along solids like a ship instead of dying
+      if (player.mode === "wave" && !dartSlide) {
+        if (c.passable) continue;
+        // the death test is the 0.3 inner rect of the wave's own 10 x 10 box,
+        // as for every mode (`getObjectRect(0.3, 0.3)`, win 0x393646)
+        const wb: Box = { x: player.x, y: player.y, hw: modeHalf * 0.3, hh: modeHalf * 0.3 };
+        if (!overlaps(wb, c)) continue;
+        die(s, "wave-solid", c.id);
+        if (s.dead || !noclipSlide) return true;
       }
-      // **Safe flip**: within 0.1 s of a gravity flip, a block met head-first
-      // stops the player under it instead of killing it (win 0x393675-
-      // 0x39372a: `now - m_lastFlipTime < 0.1`, snap to the face, `hitGround`)
-      if (player.flipAge !== undefined && player.flipAge < 0.1 && (c.y - player.y) * g > 0) {
-        player.y = (g > 0 ? c.y - c.hh : c.y + c.hh) - g * half;
+      // ...clamped like the ship, whose tighter inset puts the bump ahead of the
+      // inner box; and an H block turns a head hit into a bump for every mode
+      const wave = player.mode === "wave";
+      let { result, landY } = resolveSolid(
+        player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (boxMode === "spider" ? SPIDER_SIZE : boxMode === "wave" ? 1 / 3 : 1),
+        bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY);
+      if (c.passable && result !== "land") continue;
+      // **A sliding wave's edge has 6 units of give**, now or one step back.
+      // `collidedWithObjectInternal` measures the edge that meets the block
+      // pushed 6 into it for a ship, UFO, wave or swing (10 for the others; win
+      // 0x391bc1, 0x391c48), and the same edge less this step's dy (0x391ef4 /
+      // 0x391f44); either one clearing the face is a landing or a head hit
+      // (0x3923df-0x3923e6, 0x392a35-0x392a45), and the snap that follows moves
+      // the player out before anything can kill it. A fast mini wave moves 4.8
+      // a step against a 6-unit box (Dash); and a wave handed from a ceiling
+      // ramp to the flat block after it arrives 3.9 into that block, because
+      // the block's face is hidden under the ramp for the step before.
+      if (wave && result === "death") {
+        const wh = 5 * sizeScale, GIVE = 6;
+        const floor = g > 0 ? c.y + c.hh : c.y - c.hh, ceil = g > 0 ? c.y - c.hh : c.y + c.hh;
+        const lands = (y: number) => (y - g * wh + g * GIVE - floor) * g >= -1e-6;
+        const bumps = (y: number) => (ceil - (y + g * wh - g * GIVE)) * g >= -1e-6;
+        if (player.yVel * g <= 0 && (lands(player.y) || lands(preY))) { result = "land"; landY = floor + g * wh; }
+        else if (player.yVel * g > 0 && (bumps(player.y) || bumps(preY))) { result = "bump"; landY = ceil - g * wh; }
+      }
+      // a slope the player may be riding onto hides the block face tucked
+      // under it (`collidedWithObjectInternal`'s potential-slope scan): ToE 2
+      // f21032, the real cube falls past the block beneath a ramp's tall end
+      // and lands on the ramp beyond a frame later
+      if (slopeView && c.index >= 0 && (result === "land" || result === "bump")) {
+        const faces = slopeCoveredFaces(slopeView,
+          { x: Math.fround(c.x - c.hw), y: Math.fround(c.y - c.hh), w: Math.fround(2 * c.hw), h: Math.fround(2 * c.hh) }, Math.fround(c.x));
+        const topFace = (result === "land") === (g > 0);
+        if (topFace ? faces.top : faces.bottom) continue;
+      }
+      // a ramp already has hold of the player — let it carry them onto the ledge
+      if (result === "death" && !onSlope) {
+        // A **breakable** block (type 21) takes the death in the player's place:
+        // `if (type == Breakable) { destroyObject(object); return 1; }` sits
+        // exactly where `destroyPlayer` does for an ordinary solid. It is solid in
+        // every other respect, so it still carries you when you land on top —
+        // which is why making breakables simply non-solid is wrong.
+        if (c.breakable) {
+          s.destroyed.add(c.index);
+          note(s, `broke id${c.id}`);
+          continue;
+        }
+        // **Safe flip**: within 0.1 s of a gravity flip, a block met head-first
+        // stops the player under it instead of killing it (win 0x393675-
+        // 0x39372a: `now - m_lastFlipTime < 0.1`, snap to the face, `hitGround`)
+        if (player.flipAge !== undefined && player.flipAge < 0.1 && (c.y - player.y) * g > 0) {
+          player.y = (g > 0 ? c.y - c.hh : c.y + c.hh) - g * half;
+          player.yVel = 0;
+          b.y = player.y;
+          if (staleBox) refreshBox();
+          continue;
+        }
+        die(s, "solid", c.id);
+        return true;
+      }
+      // The frame after a ramp let go of the rider, a flat solid does not
+      // catch it before the ramp's launch fires (`m_wasOnSlope`): Geometrical
+      // Dominator frame 505, the cube dips 0.05 into the ledge at y=90 and
+      // launches on the next frame instead of landing on it.
+      if (result === "land" && !onSlope && player.slopeTime > 0) continue;
+      // A ramp that has just taken the player wins over a flat block that only
+      // reaches under the player's box, not its centre: Hexagon Force f5887, a
+      // cube lands 4.16 past a thin ledge's end onto the downhill ramp that starts
+      // there and rides the ramp's line (224.69), not the ledge's top (224.95).
+      if (result === "land" && onSlope && Math.abs(player.x - c.x) > c.hw) continue;
+      if (result === "land") {
+        player.y = landY;
+        if (player.yVel !== 0) zeroedBy = c;
         player.yVel = 0;
+        grounded = true;
         b.y = player.y;
+        floorAt = landY - g * half;
+        s.ground = world.isDynamic(c.index) ? { index: c.index, y: c.y } : null;
+        landedOn = c;
+        // the cube's landing snap: keeps a chain of identical jumps aligned.
+        // Cube only, exactly as the original guards the call.
+        if (player.mode === "cube") landed.push(c);
         if (staleBox) refreshBox();
-        continue;
+      } else if (result === "bump") {
+        player.y = landY;
+        ceilAt = landY + g * half;
+        // a push from a block that caught a falling player up leaves its fall
+        // speed alone (Deadlocked f21527: freed, it is at the cap at once)
+        if (player.yVel * g > 0) { player.yVel = 0; zeroedBy = c; }
+        b.y = player.y;
+        // remember a trigger-moved ceiling a flier is pressed against
+        if ((player.mode === "ship" || player.mode === "ufo") && world.isDynamic(c.index)) {
+          s.ceiling = { index: c.index, y: c.y, py: player.y, hw: b.hw };
+        }
+        // **F block: a head hit flips gravity** (`didHitHead`, m1 0x3834bc: with
+        // `m_stateFlipGravity` set it calls `flipGravity(!m_isUpsideDown)` and
+        // sets the velocity to 2.0 raw toward the new ground, marking a jump).
+        // Dash f3012: the cube jumps into a rising ceiling inside an F block and
+        // then rides that ceiling upside down instead of dying against it.
+        if (flipOnHit) {
+          flipGravity(player, !player.gravityFlipped);
+          player.yVel = -2 * 54 * gravitySign(player);
+          player.jumping = true;
+        }
+        if (staleBox) refreshBox();
       }
-      die(s, "solid", c.id);
-      return;
     }
-    // The frame after a ramp let go of the rider, a flat solid does not
-    // catch it before the ramp's launch fires (`m_wasOnSlope`): Geometrical
-    // Dominator frame 505, the cube dips 0.05 into the ledge at y=90 and
-    // launches on the next frame instead of landing on it.
-    if (result === "land" && !onSlope && player.slopeTime > 0) continue;
-    // A ramp that has just taken the player wins over a flat block that only
-    // reaches under the player's box, not its centre: Hexagon Force f5887, a
-    // cube lands 4.16 past a thin ledge's end onto the downhill ramp that starts
-    // there and rides the ramp's line (224.69), not the ledge's top (224.95).
-    if (result === "land" && onSlope && Math.abs(player.x - c.x) > c.hw) continue;
-    if (result === "land") {
-      player.y = landY;
-      if (player.yVel !== 0) zeroedBy = c;
-      player.yVel = 0;
-      grounded = true;
-      b.y = player.y;
-      floorAt = landY - g * half;
-      s.ground = world.isDynamic(c.index) ? { index: c.index, y: c.y } : null;
-      landedOn = c;
-      // the cube's landing snap: keeps a chain of identical jumps aligned.
-      // Cube only, exactly as the original guards the call.
-      if (player.mode === "cube") landed.push(c);
-      if (staleBox) refreshBox();
-    } else if (result === "bump") {
-      player.y = landY;
-      ceilAt = landY + g * half;
-      // a push from a block that caught a falling player up leaves its fall
-      // speed alone (Deadlocked f21527: freed, it is at the cap at once)
-      if (player.yVel * g > 0) { player.yVel = 0; zeroedBy = c; }
-      b.y = player.y;
-      // remember a trigger-moved ceiling a flier is pressed against
-      if ((player.mode === "ship" || player.mode === "ufo") && world.isDynamic(c.index)) {
-        s.ceiling = { index: c.index, y: c.y, py: player.y, hw: b.hw };
-      }
-      // **F block: a head hit flips gravity** (`didHitHead`, m1 0x3834bc: with
-      // `m_stateFlipGravity` set it calls `flipGravity(!m_isUpsideDown)` and
-      // sets the velocity to 2.0 raw toward the new ground, marking a jump).
-      // Dash f3012: the cube jumps into a rising ceiling inside an F block and
-      // then rides that ceiling upside down instead of dying against it.
-      if (flipOnHit) {
-        flipGravity(player, !player.gravityFlipped);
-        player.yVel = -2 * 54 * gravitySign(player);
-        player.jumping = true;
-      }
-      if (staleBox) refreshBox();
-    }
-  }
+    return false;
+  };
+  if (!teleporting && resolveSolids(staleBox ? lastCollectedFirst(solids) : solids)) return;
 
   // The cube's landing snap. The original runs it once per colliding object,
   // from inside `collidedWithObjectInternal`, and the last call is the one that
@@ -2872,8 +2877,19 @@ function stepCore(
     }
   }
 
-  // (the solids collected at the entry are left out: APPROXIMATION)
+  // **The solids of a teleport step are those around the entry, tested at
+  // the exit.** The walk collects every solid of the nine 100-unit sections
+  // around the place the player stood when it began (win 0x2141fc-0x2142a0,
+  // +0x36a0 = 0.01; 0x215f33), on either side of the teleport, and the pass
+  // after it tests each against the rect read again where the teleport left
+  // the player (0x214494, 0x21460c-0x214661), last collected first.
   if (teleporting && teleportedNow) {
+    const ex = Math.floor(b.x / 100), ey = Math.floor(b.y / 100);
+    b.x = player.x; b.y = player.y;
+    grounded = false;
+    if (resolveSolids(lastCollectedFirst(world.near(b, rt, true).filter((c) => !s.destroyed.has(c.index)
+      && Math.abs(Math.floor(c.x / 100) - ex) <= 1 && Math.abs(Math.floor(c.y / 100) - ey) <= 1)))) return;
+    if (grounded) { player.onGround = true; player.groundGrace = 0; }
     const xb: Box = { x: player.x, y: player.y, hw: modeHalf * debugFlags.hazardScale, hh: modeHalf * debugFlags.hazardScale };
     for (const c of near) if (c.kind === "hazard" && hitsHazard(xb, c)) { die(s, "hazard", c.id); break; }
   }
