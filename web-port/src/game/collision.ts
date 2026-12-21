@@ -1080,7 +1080,7 @@ export function hitsHazard(player: Box, hazard: Collider): boolean {
   if (hazard.radius !== undefined) {
     return cornersHitCircle(player, hazard.x, hazard.y, hazard.radius);
   }
-  return touchesRect(player, hazard, false);
+  return touchesRect(player, hazard, true);
 }
 
 /**

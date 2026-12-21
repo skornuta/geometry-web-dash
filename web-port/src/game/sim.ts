@@ -2149,6 +2149,15 @@ function stepCore(
         note(s, `broke id${c.id}`);
         continue;
       }
+      // **Safe flip**: within 0.1 s of a gravity flip, a block met head-first
+      // stops the player under it instead of killing it (win 0x393675-
+      // 0x39372a: `now - m_lastFlipTime < 0.1`, snap to the face, `hitGround`)
+      if (player.flipAge !== undefined && player.flipAge < 0.1 && (c.y - player.y) * g > 0) {
+        player.y = (g > 0 ? c.y - c.hh : c.y + c.hh) - g * half;
+        player.yVel = 0;
+        b.y = player.y;
+        continue;
+      }
       die(s, "solid", c.id);
       return;
     }
