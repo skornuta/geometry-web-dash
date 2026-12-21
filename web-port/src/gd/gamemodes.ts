@@ -96,6 +96,10 @@ export interface PlayerState extends CubeState {
   rotMult?: number;
   /** `m_isOnGround2` (+0xa0c), as the rotation reads it */
   rotGround?: boolean;
+  /** a jump, ring or pad launched the player this step: a landing in the same step does not stop its spin */
+  rotLaunched?: boolean;
+  /** `flipGravity` turned the ball's spin this step */
+  rotFlip?: boolean;
   /** `hitGround` ran this step */
   rotLanded?: boolean;
   /** `m_playerSpeed` (+0x9f4): 0.7, 0.9, 1.1, 1.3 or 1.6 */
@@ -836,6 +840,7 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
     p.boosted = true;
     applySlopeBoost(p, gravitySign(p));
     flipGravity(p, !p.gravityFlipped);
+    p.rotFlip = false;
     p.yVel *= 0.6;
     p.onGround = false;
     p.queuedHold = false;

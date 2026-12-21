@@ -1218,7 +1218,7 @@ function fireTouchedOrb(
     spiderOrbJump(player, world, s.triggers?.rt, it.props);
     pushSpiderDash(root, slot, player, player.x, fromY);
     player.holdSpent = true;
-  } else if (!activateOrb(it.id, player, s.run.speed, it.props, !player.freshPress)) return false;
+  } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
   linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
   // the click went to the ring: a UFO does not flap on it as well. Under a
@@ -1623,7 +1623,10 @@ function stepOneCore(
     if (player.mode === "ball" && !player.dash) { stopRotation(player); runBallRotation(player, 1); }
   }
   const w = { x: player.x, y: player.y };
+  const rested = player.rotLanded;
+  player.rotFlip = false;
   player.rotLanded = false;
+  player.rotLaunched = false;
   paySyncOffset(player, s.run.speed, dt);
   if (isIdentity(player)) {
     stepCore(s, world, dt, holding, onDual, skipTriggers, root);
@@ -1643,8 +1646,9 @@ function stepOneCore(
   // 60 Hz frames
   if (!s.dead) {
     // a portal met while the ball rests on a block comes before that block in
-    // the game's pass, so `hitGround` has the last word on the roll
-    if (player.rotLanded && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
+    // the game's pass, so `hitGround` has the last word on the roll; a gravity
+    // portal turns the resting ball before the block it rested on is met
+    if ((player.rotLanded || (rested && player.rotFlip && !player.rotLaunched)) && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
     updateRotation(player, dt * 60, {
       dx: player.x - w.x, dy: player.y - w.y,
       onSlope: !!player.ns?.isOnSlope, wasOnSlope: !!player.ns?.wasOnSlope,
@@ -2509,7 +2513,7 @@ function stepCore(
   }
   if (grounded) {
     // (a pad that fired after this step's landing has already started its spin)
-    if (!(player.yVel * g > 0)) {
+    if (!player.rotLaunched) {
       landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
       player.rotLanded = !onPlane;
     }

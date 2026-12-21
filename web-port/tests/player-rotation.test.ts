@@ -11,6 +11,7 @@ import { type Level } from "../src/gd/level.ts";
 import { CollisionWorld } from "../src/game/collision.ts";
 import { createSim, simPress, simStep, STEP } from "../src/game/sim.ts";
 import { setGamemode } from "../src/gd/gamemodes.ts";
+import { activateOrb } from "../src/gd/interactives.ts";
 
 const obj = (id: number, x: number, y: number, props: [number, string][] = []) => ({ id, x, y, props: new Map<number, string>(props) });
 const worldOf = (objects: ReturnType<typeof obj>[]) => new CollisionWorld({
@@ -64,4 +65,14 @@ test("a tilted hazard meets the cube's box at the cube's own rotation", () => {
   // corner to face, the upright box reaches further along the diagonal than
   // the one turned to lie flat against the hazard
   assert.ok(upright > turned + 2, `upright reaches ${upright}, turned ${turned}`);
+});
+
+test("a ring sets the cube's spin and leaves the angle to the tick's own turn", () => {
+  // `ringJump` runs inside the collision pass (win 0x399520-0x399566), before
+  // that tick's `updateRotation`
+  const p = createSim(0, 311.58).player;
+  p.onGround = false; p.rotation = 10;
+  assert.ok(activateOrb(36, p, 311.58, new Map()));
+  assert.equal(p.rotation, 10);
+  near(p.rotRate!, 180 / 0.4333333373069763, 1e-2);
 });

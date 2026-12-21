@@ -7,7 +7,7 @@ import { P, propBool, propFloat, propInt } from "./props.ts";
 import { SPEEDS, MINI_SCALE, gravitySign, flipGravity, speedConstants, quantizeVelocity } from "./physics.ts";
 import { setGamemode, type Gamemode, type PlayerState } from "./gamemodes.ts";
 import { bandFor, cameraCenterForPortal } from "./camera.ts";
-import { rotationPerTick, runBallRotation2, spinPlayer, stopRotation } from "./playerRotation.ts";
+import { runBallRotation2, spinPlayer, stopRotation } from "./playerRotation.ts";
 import type { TriggerRuntime } from "./triggers.ts";
 import type { WorldView } from "../game/frame.ts";
 import { PLAYER_HALF, type Box } from "../game/collision.ts";
@@ -263,26 +263,14 @@ function sizeRoll(p: PlayerState) {
 /** `ringJump` win 0x399520-0x399566 and 0x399920-0x39996b: the cube spins afresh, the ball takes its switch spin */
 function ringSpin(p: PlayerState) {
   p.rotGround = false;
+  p.rotLaunched = true;
   if (p.mode === "ball") runBallRotation2(p);
   else spinPlayer(p);
 }
 
 export function activateOrb(
   id: number, p: PlayerState, speed: number = SPEEDS[1], props?: Map<number, string>,
-  /** the button was already down when the ring was met */
-  late = false,
 ): boolean {
-  // a ring met with the button already down fires inside the game's collision
-  // pass, before that tick's `updateRotation`; here it fires at the top of the
-  // next step, so the tick already turned at the old rate is turned again at
-  // the new one
-  const before = rotationPerTick(p);
-  const fired = ringJump(id, p, speed, props);
-  if (fired && late && !p.dash) p.rotation = Math.fround(p.rotation + rotationPerTick(p) - before);
-  return fired;
-}
-
-function ringJump(id: number, p: PlayerState, speed: number, props?: Map<number, string>): boolean {
   // The drop orb returns early in the original, *before* the mini and
   // ball/spider scaling, so it alone is an absolute speed.
   // `ringJump` also does `setIsOnGround(false)` for every ring

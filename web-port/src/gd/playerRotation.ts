@@ -65,7 +65,7 @@ export function runBallRotation2(p: PlayerState) {
  * ground (`m_isOnGround2` +0xa0c: win 0x38bbe1, 0x399205, 0x39f875).
  */
 export function spinPlayer(p: PlayerState, mult = 1, launch = true) {
-  if (launch) p.rotGround = false;
+  if (launch) { p.rotGround = false; p.rotLaunched = true; }
   if (p.dash) return;
   stopRotation(p);
   if (p.mode === "ball") runBallRotation(p, mult);
