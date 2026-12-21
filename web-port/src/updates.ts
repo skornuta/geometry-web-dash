@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21d",
+    date: "21 Dec 2026",
+    title: "Moving platforms and Rotate Gameplay",
+    items: [
+      "A platform that lifts you faster than 5 units a frame and then slows or ends now throws you upward at its speed (up to 20), as in the game. Dont Boost Y on the platform turns this off.",
+      "A Rotate Gameplay trigger that turns you sideways now marks you as launched, so your speed is not capped straight after, unless the trigger says otherwise.",
+      "Its Override Velocity option now only applies together with Edit Velocity.",
+    ],
+  },
+  {
     id: "2026-12-21c",
     date: "21 Dec 2026",
     title: "Reverse and the spider",
