@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21c",
+    date: "21 Dec 2026",
+    title: "Reverse and the spider",
+    items: [
+      "Levels with Reverse Sync on now mirror your way back about the reverse orb or pad, as in the game.",
+      "A reverse orb or pad no longer throws you to the wrong place when you were already running backwards or sideways.",
+      "The spider's jump now follows the game's own routine: it lands on slopes, looks ahead of itself when running in reverse, skips a block it could not fit beside, and looks for a block around a spike before landing in the spike.",
+    ],
+  },
+  {
     id: "2026-12-21b",
     date: "21 Dec 2026",
     title: "More small rules from the game",
