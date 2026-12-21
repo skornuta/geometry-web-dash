@@ -345,10 +345,10 @@ export const GD_Y_OFFSET = 90;
  * exactly representable.
  */
 export function advanceX(x: number, dx: number): number {
-  return Math.fround(x + dx);
+  return Math.fround(x + Math.fround(dx));
 }
 export function advanceY(y: number, dy: number): number {
-  return Math.fround(y + GD_Y_OFFSET + dy) - GD_Y_OFFSET;
+  return Math.fround(y + GD_Y_OFFSET + Math.fround(dy)) - GD_Y_OFFSET;
 }
 
 /** Snap to the nearest quarter turn, which the game does on landing. */

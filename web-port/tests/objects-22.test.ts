@@ -10,8 +10,8 @@ import { frameSize } from "../scripts/headless.mjs";
 
 type Sim = ReturnType<typeof createSim>;
 
-async function run(objects: string, steps: number, each?: (s: Sim, i: number) => void, holdFrom = Infinity) {
-  const level = await parseLevelString(`kS38,|;${objects}`);
+async function run(objects: string, steps: number, each?: (s: Sim, i: number) => void, holdFrom = Infinity, header = "") {
+  const level = await parseLevelString(`${header}kS38,|;${objects}`);
   const world = new CollisionWorld(level, frameSize, movableGroups(buildTriggers(level)));
   const s = createSim(0, SPEEDS[1], level);
   for (let i = 0; i < steps && !s.dead; i++) { each?.(s, i); simStep(s, world, STEP, i >= holdFrom); }
@@ -42,4 +42,13 @@ test("an orb with Reverse set turns the player round as it fires", async () => {
   assert.equal(s.dead, false);
   assert.equal(s.player.reversed, true);
   assert.ok(s.player.yVel > 0);
+  assert.ok(s.player.x > 150 && s.player.x < 230, `x ${s.player.x}`);
+  assert.equal(s.player.syncOffset ?? 0, 0);
+});
+
+test("with Reverse Sync the way back mirrors the way in about the orb", async () => {
+  let at = 0;
+  const s = await run("1,36,2,200,3,15,117,1;", 139, (st, i) => { if (i === 138) { simPress(st); at = st.player.x; } }, 138, "kA42,1,");
+  assert.equal(s.player.reversed, true);
+  assert.ok(Math.abs((s.player.syncOffset ?? 0) - 2 * (200 - s.player.x)) < 0.01, `owed ${s.player.syncOffset} x ${s.player.x} at ${at}`);
 });

@@ -26,7 +26,7 @@ import {
   PLAYER_SIZE, MINI_SCALE, KILL_HEIGHT, snapRotation, gravitySign, flipGravity,
 } from "../gd/physics.ts";
 import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor } from "../gd/camera.ts";
-import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY } from "../gd/physics.ts";
+import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
   applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
@@ -427,6 +427,7 @@ function newSim(startX: number, startSpeed: number, level?: Level): SimState {
     player: {
       ...freshPlayer(startX, HALF0),
       kA32: !!level && /(?:^|,)kA32,1(?:,|$)/.test(level.rawHeader),
+      reverseSync: !!level && /(?:^|,)kA42,1(?:,|$)/.test(level.rawHeader),
       fixRobotJump: !!level && /(?:^|,)kA34,1(?:,|$)/.test(level.rawHeader),
       squeeze: !!level && /(?:^|,)kA31,1(?:,|$)/.test(level.rawHeader),
     },
@@ -703,8 +704,8 @@ function replacePlayer(player: PlayerState, next: PlayerState) {
 
 /** reset in place, so the scene can keep its object identities */
 export function resetSim(s: SimState, startX: number, startSpeed: number, start?: StartPos) {
-  const { kA32, fixRobotJump, squeeze } = s.player;
-  replacePlayer(s.player, { ...freshPlayer(start ? start.x : startX, HALF0), kA32, fixRobotJump, squeeze });
+  const { kA32, fixRobotJump, squeeze, reverseSync } = s.player;
+  replacePlayer(s.player, { ...freshPlayer(start ? start.x : startX, HALF0), kA32, fixRobotJump, squeeze, reverseSync });
   s.stick = undefined;
   s.ceiling = undefined;
   s.endByTrigger = undefined;
@@ -1369,8 +1370,34 @@ const ORB_IDS_FIRING = new Set([36, 84, 141, 1022, 1330, 1333, 1704, 1751, 3004]
  */
 function reverseBy(s: SimState, it: Interactive, player: PlayerState) {
   if (!propBool(it.props, 117)) return;
-  player.reversed = !player.reversed;
+  player.reverseQueued = toWorld(player, it.x, it.y);
   s.ground = null;
+}
+
+/**
+ * `reversePlayer` (win 0x398430): with Reverse Sync the offset owed grows by
+ * twice the object's lead over the player on the travel axis (0x398453-
+ * 0x3984ee), so the way back mirrors the way in.
+ */
+function applyQueuedReverse(p: PlayerState) {
+  const at = p.reverseQueued;
+  if (!at) return;
+  p.reverseQueued = undefined;
+  if (p.reverseSync) {
+    const owed = p.syncOffset ?? 0;
+    p.syncOffset = owed + 2 * Math.fround((p.sideways ? at.y - p.y : at.x - p.x) - Math.fround(owed));
+  }
+  p.reversed = !p.reversed;
+}
+
+/** the owed offset is paid at up to 2% of the step (win 0x3894fe, 0x389624-0x389667) */
+function paySyncOffset(p: PlayerState, speed: number, dt: number) {
+  const owed = p.syncOffset;
+  if (!owed) return;
+  const slice = Math.sign(owed) * Math.min(Math.abs(owed), speed * dt * 0.019999999552965164);
+  p.syncOffset = owed - slice;
+  if (p.sideways) p.y = advanceY(p.y, slice);
+  else p.x = advanceX(p.x, slice);
 }
 
 const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
@@ -1610,8 +1637,10 @@ function stepOneCore(
   // min(1, warp)/240 (win 0x2377db: 1.0 @622c24, 1/240 @622be8). A warp above
   // 1 keeps the 1/240 step and the frame runs more of them (`timeWarpSteps`).
   if (rt) dt *= Math.min(1, rt.timeWarp);
+  paySyncOffset(player, s.run.speed, dt);
   if (isIdentity(player)) {
     stepCore(s, world, dt, holding, onDual, skipTriggers, root);
+    applyQueuedReverse(player);
     return;
   }
   const view = viewFor(world, player);
@@ -1623,6 +1652,7 @@ function stepOneCore(
   } finally {
     const back = toWorld(player, player.x, player.y);
     player.x = back.x; player.y = back.y;
+    applyQueuedReverse(player);
   }
 }
 

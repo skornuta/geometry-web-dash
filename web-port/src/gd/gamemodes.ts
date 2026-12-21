@@ -132,6 +132,12 @@ export interface PlayerState extends CubeState {
    * arms another one.
    */
   usedCustomRing: boolean;
+  /** level option kA42 (win player +0x562): a reverse ring or pad mirrors the player about itself */
+  reverseSync?: boolean;
+  /** travel-axis distance still owed after a synced reverse (win +0x9d0) */
+  syncOffset?: number;
+  /** a ring or pad asked for a reverse this step; applied once the step is back in the world frame */
+  reverseQueued?: { x: number; y: number };
   /** seconds since the last gamemode change (win +0x7d8, stamped by every mode toggle) */
   modeAge?: number;
   /** the teleport orb's own once-per-press latch (win +0x98d) */
