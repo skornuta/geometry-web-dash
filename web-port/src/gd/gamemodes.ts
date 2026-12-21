@@ -576,8 +576,9 @@ function stepRobot(
 ): boolean {
   const g = gravitySign(p);
   let consumed = false;
-  const tookOff = input.holding && p.queuedHold && p.onGround;
+  const tookOff = input.holding && p.queuedHold && (p.onGround || p.groundGrace > 0);
   if (tookOff) {
+    p.groundGrace = 0;
     p.yVel = speedConstants(speed).jump * ROBOT_JUMP_MULT * (p.mini ? MINI_VEL : 1) * g;
     p.boosted = true;
     applySlopeBoost(p, g);
@@ -611,7 +612,9 @@ function stepRobot(
   // gravity from 434.70; the port used to hold that velocity as a new float).
   // Across the native runs this took resync faults 135 -> 122.
   if (!input.holding && !p.onGround) p.holdTime = ROBOT_HOLD_MAX;
-  const charging = !tookOff && p.jumping && !p.onGround && input.holding &&
+  // the charge needs the boosted latch (win 0x38c002): a gravity flip that
+  // turns the rise into a fall ends it
+  const charging = !tookOff && p.jumping && p.boosted === true && !p.onGround && input.holding &&
     p.holdTime < ROBOT_HOLD_MAX;
   if (charging) p.holdTime += dt;
   const rg = speedConstants(speed).gravity * gMod(p) * ROBOT_GRAVITY_MULT;
@@ -708,7 +711,8 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   if (input.holding && p.queuedHold) {
     const pre = p.yVel;
     flipGravity(p, !p.gravityFlipped);
-    p.yVel = pre * SWING_FLIP_KEEP;
+    // rounded here too (win 0x38c935)
+    p.yVel = quantizeVelocity(pre * SWING_FLIP_KEEP);
     p.queuedHold = false;
     consumed = true;
   }
@@ -719,13 +723,13 @@ function stepSwing(p: PlayerState, dt: number, speed: number, input: StepInput):
   const mult = p.mini ? SWING_GRAVITY_MULT_MINI : SWING_GRAVITY_MULT;
   p.x = advanceX(p.x, speed * dt);
   p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * mult * dt * g);
-  // **The swing is clamped at 8.0 raw both ways** (size-scaled like the ship,
-  // on the velocity grid): Dash f4375, the real swing rises at exactly 432
+  // **The swing is clamped at 8.0 raw both ways**, mini or not (`updateJump`
+  // resets both size factors to 1.0 for the swing, win 0x38c959): Dash f4375, the real swing rises at exactly 432
   // and holds it. The ship's asymmetric 8.0/6.4 breaks the run at f3995; the
   // symmetric clamp keeps it frame-exact to f5190.
   // A launch (red ring, ramp, force: +0x952) lifts the clamp until the
   // velocity is back inside it (0x38ca9f).
-  const lim = quantizeVelocity(8 * 54 / (p.mini ? 0.85 : 1));
+  const lim = 8 * 54;
   if (!p.noClamp) p.yVel = Math.max(-lim, Math.min(lim, p.yVel));
   addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
@@ -740,18 +744,17 @@ function stepUfo(p: PlayerState, dt: number, speed: number, input: StepInput): b
   if (input.holding && p.justHeld) {
     const newVel = (p.mini ? 8 : 7) * size * 54 * g;
     // original only applies the impulse if it increases upward velocity
-    if ((newVel - p.yVel) * g > 0) {
-      p.justHeld = false;
-      p.yVel = newVel;
-      consumed = true;
-    }
+    if ((newVel - p.yVel) * g > 0) p.yVel = newVel;
+    // the press is spent whether or not the flap raised it (win 0x38c728)
+    p.justHeld = false;
+    consumed = true;
   }
   // same `m_yVelocity < 2 * m_gravity` branch as the ship — and, like the
   // ship's, on the world velocity, not mirrored upside down (the mirrored
   // test cost 7 resync faults across the native runs)
   const sc = BASE_PHYSICS;
   const riseRowU = speedConstants(speed); // the speed row, as for the ship
-  const gravMult = dualSlow(p, g, riseRowU.rise) ? 0.8 : 1.2;
+  const gravMult = (p.kA32 ? p.yVel * g < riseRowU.rise : dualSlow(p, g, riseRowU.rise)) ? 0.8 : 1.2;
   settleLaunch(p, g, size);
   p.x = advanceX(p.x, speed * dt);
   p.yVel = quantizeVelocity(p.yVel - ((sc.gravity * gMod(p) * gravMult * 0.5) / size) * dt * g);
@@ -771,8 +774,11 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
   // until the button is released and pressed again
   /** a buffered press jumps after the frame's gravity — as the cube's does */
   let afterGravity = false;
-  if (input.holding && p.queuedHold && (p.onGround || p.groundGrace > 0)) {
+  // the ball goes on the held button alone (win 0x38ba2e: only the robot also
+  // asks for the buffered press), and its jump drops the button (0x38be9d)
+  if (input.holding && (p.onGround || p.groundGrace > 0)) {
     p.groundGrace = 0;
+    p.holdSpent = true;
     p.yVel = speedConstants(speed).jump * (p.mini ? MINI_VEL : 1) * gravitySign(p);
     p.boosted = true;
     applySlopeBoost(p, gravitySign(p));
@@ -802,7 +808,8 @@ function stepWave(p: PlayerState, dt: number, speed: number, input: StepInput) {
   const w = speed * (p.mini ? 2 : 1);
   p.x = advanceX(p.x, speed * dt);
   p.yVel = (input.holding ? w : -w) * g;
-  addForce(p);
+  // a force block does not move the wave: its step is rebuilt from the x step
+  // every update (`PlayerObject::update`, win 0x389514-0x38955d)
   p.y = advanceY(p.y, p.yVel * dt);
 }
 
@@ -815,7 +822,8 @@ function stepSpiderFall(p: PlayerState, dt: number, speed: number) {
   p.x = advanceX(p.x, speed * dt);
   // `updateJump` +2236: `s9 = m_isSpider ? 0.6 : (m_isRobot ? 0.9 : 1.0)`, and
   // s9 multiplies the gravity step at +3016 — the same 0.6 the ball gets.
-  p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * gMod(p) * SPIDER_GRAVITY_MULT * dt * g);
+  // the spider is on the base gravity, not the speed row's (win 0x38ba7e)
+  p.yVel = quantizeVelocity(p.yVel - BASE_PHYSICS.gravity * gMod(p) * SPIDER_GRAVITY_MULT * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
 }

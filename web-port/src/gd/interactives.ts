@@ -394,6 +394,8 @@ export function activatePad(id: number, p: PlayerState) {
   // The gravity pad goes straight to `propellPlayer` (0x2159e0) and leaves it
   if (id !== 67) p.noClamp = id === 1332;
   p.boosted = true;
+  // `propellPlayer` win 0x39f875-0x39f88a: off any slope it was on
+  if (p.ns) p.ns.isOnSlope = p.ns.wasOnSlope = p.ns.isOnGround2 = false;
   // `propellPlayer` +136..+208 sends ball, spider AND swing to +304, which
   // multiplies the launch by the double 0x3fe3333340000000 = 0.6 before the
   // animation hook. Removing this costs the sweep 8 levels — measured.

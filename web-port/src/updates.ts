@@ -15,6 +15,21 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20d",
+    date: "20 Dec 2026",
+    title: "More fixes checked against the game",
+    items: [
+      "The mini swing no longer goes faster than the normal one.",
+      "Force blocks no longer push the wave.",
+      "A ball flips on landing if you are still holding from another gamemode, and needs a new click after each flip.",
+      "Ball, swing and spider need a new click after using an orb.",
+      "The robot can jump just after running off an upside-down ledge, and its long jump ends when gravity flips.",
+      "In dual mode the normal-gravity player gets the same short ledge jump as the upside-down one.",
+      "A UFO click made while already rising fast is used up instead of saved for later.",
+      "The spider falls at the same gravity at every speed.",
+    ],
+  },
+  {
     id: "2026-12-20c",
     date: "20 Dec 2026",
     title: "Gravity dash orbs, red pads and launched ships",

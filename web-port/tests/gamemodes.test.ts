@@ -62,7 +62,8 @@ test("ufo: fresh press applies the raw-7 impulse, only upward", () => {
   // a second press while already faster than the impulse does nothing
   const s2 = playerAt("ufo", { yVel: 500 });
   const consumed2 = stepPlayer(s2, DT, SPEED, TAP);
-  assert.ok(!consumed2, "impulse must not slow the player down");
+  assert.ok(consumed2, "the press is spent all the same");
+  assert.equal(s2.justHeld, false);
   assert.ok(s2.yVel <= 500);
   // a stale hold (press already spent) never impulses again
   const s3 = playerAt("ufo", { justHeld: false });
@@ -88,10 +89,15 @@ test("ball: tap on ground flips gravity and hops at 0.6x jump", () => {
   const want = quantizeVelocity(JUMP_VELOCITY * 0.5 * 0.6 + GRAVITY * 0.6 * DT);
   assert.ok(Math.abs(s.yVel - want) < 1e-6, `yVel ${s.yVel} vs ${want}`);
   assert.ok(!s.onGround);
-  // a stale hold is not enough, and mid-air taps do nothing
-  const s2 = playerAt("ball", { queuedHold: false });
+  // the jump drops the button: holding on does not jump again on landing
+  assert.equal(s.holdSpent, true);
+  const s2 = playerAt("ball", { queuedHold: false, holdSpent: true });
   assert.ok(!stepPlayer(s2, DT, SPEED, HOLD));
   assert.equal(s2.gravityFlipped, false);
+  // a button still down from another mode is enough (no buffered press needed)
+  const s4 = playerAt("ball", { queuedHold: false });
+  assert.ok(stepPlayer(s4, DT, SPEED, HOLD));
+  assert.equal(s4.gravityFlipped, true);
   const s3 = playerAt("ball", { onGround: false, yVel: 100 });
   assert.ok(!stepPlayer(s3, DT, SPEED, TAP));
   assert.equal(s3.gravityFlipped, false);

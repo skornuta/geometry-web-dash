@@ -87,7 +87,7 @@ test("every gamemode takes the push with its own multiplier", () => {
   near(of("swing", true), 0.61538, "mini swing");
   near(of("ball"), 0.6, "ball");
   near(of("robot"), 0.9, "robot");
-  near(of("wave"), 1, "wave");
+  near(of("wave"), 0, "wave");
 });
 
 test("a dashing player takes no push, however long it stays inside", () => {

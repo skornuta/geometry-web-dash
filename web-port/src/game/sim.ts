@@ -1248,6 +1248,7 @@ function fireTouchedOrb(
   // which clears it for the ball and the swing only (0x399989-0x39999b): a
   // spider still holding teleports when it lands.
   if (player.mode === "spider" && it.id === 1330) player.spiderHold = true;
+  else if (JUMP_RINGS.has(it.id) && (player.mode === "ball" || player.mode === "swing" || (player.mode === "spider" && it.id !== 1330))) player.holdSpent = true;
   root.jumps++;
   // the scene's activation wave — pushed here rather than diffed out of
   // `usedOrbs`, which a key-99 orb never enters
@@ -1320,6 +1321,8 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
   if (ay !== by) return ay < by;
   return a < b;
 }
+
+const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
 
 function rotateGameplay(s: SimState, r: RotateRequest) {
   const p = s.player;
@@ -2265,9 +2268,12 @@ function stepCore(
     // An upside-down player off its surface keeps its jump while it is still
     // drifting slowly back toward that surface: `0 ≤ yVel ≤ 2·m_gravity` raw (see
     // `GROUND_GRACE` below).
-    const still = player.gravityFlipped && !isFlyingMode(player.mode)
-      && (player.onGround || player.groundGrace > 0)
-      && player.yVel >= 0 && player.yVel <= speedConstants(s.run.speed).rise;
+    // In a dual the right-way-up player has the same grace, mirrored (the
+    // test at win 0x39a430 negates gravity under +0xa99)
+    const rise = speedConstants(s.run.speed).rise;
+    const still = !isFlyingMode(player.mode) && (player.onGround || player.groundGrace > 0)
+      && (player.gravityFlipped ? player.yVel >= 0 && player.yVel <= rise
+        : player.inDual === true && player.yVel <= 0 && player.yVel >= -rise);
     player.groundGrace = still ? 1 : 0;
     player.onGround = false;
   }
