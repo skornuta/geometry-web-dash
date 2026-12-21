@@ -141,6 +141,7 @@ test("without a verifier in the request a run waits, unseen, for the outside ver
   assert.equal((await s.call("GET", "/admin/pending")).status, 403);
   const admin = { "X-Admin-Key": "admin-key" };
   const pending = (await s.call("GET", "/admin/pending", undefined, admin)).body.runs;
+  assert.equal((await s.call("GET", "/admin/pending?skip=1", undefined, admin)).body.runs.length, pending.length - 1);
   assert.equal(pending.length, 1);
   assert.deepEqual(pending[0].run.events, [{ step: 1, press: true }]);
   await s.call("POST", "/admin/verdict", { user: pending[0].user, level: pending[0].level, percent: 100 }, admin);

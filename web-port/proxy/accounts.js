@@ -496,7 +496,7 @@ const routes = {
 
   "GET /admin/pending": async ({ db, env, request }) => {
     requireAdmin(request, env);
-    const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE run IS NOT NULL ORDER BY updated ASC LIMIT 50").bind().all();
+    const { results } = await db.prepare("SELECT user_id, level_key, percent, run FROM scores WHERE run IS NOT NULL ORDER BY updated ASC LIMIT 50 OFFSET ?").bind(Math.max(0, parseInt(new URL(request.url).searchParams.get("skip") ?? "0", 10) || 0)).all();
     return { runs: results.map((r) => ({ user: r.user_id, level: r.level_key, claimed: r.percent, run: JSON.parse(r.run) })) };
   },
   "POST /admin/verdict": async ({ db, env, request, now }) => {
