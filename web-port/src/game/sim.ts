@@ -181,6 +181,8 @@ export interface SimState {
    * stands (`levelEnd.ts`). `Infinity` for a sim built without a level.
    */
   levelLength: number;
+  /** last step's rise of the moving solid under the player, raw units per 1/60 s along the player's up (win +0x638) */
+  rise?: number;
   /** a trigger-moved ceiling the flier bumped last step (see the ceiling carry) */
   ceiling?: { index: number; y: number; py: number; hw: number; anyMode?: boolean };
   /**
@@ -722,6 +724,7 @@ export function resetSim(s: SimState, startX: number, startSpeed: number, start?
   s.onOrb = false;
   s.touchedOrb = null;
   s.ground = null;
+  s.rise = undefined;
   s.onPad = false;
   s.dual = undefined;
   s.usedPortals.clear();
@@ -768,6 +771,7 @@ export function cloneSim(s: SimState): SimState {
     onOrb: s.onOrb,
     touchedOrb: s.touchedOrb,
     ground: s.ground && { ...s.ground },
+    rise: s.rise,
     ceiling: s.ceiling && { ...s.ceiling },
     stick: s.stick && { ...s.stick },
     onPad: s.onPad,
@@ -821,6 +825,7 @@ export function restoreSim(s: SimState, snap: SimState) {
   s.onOrb = snap.onOrb;
   s.touchedOrb = snap.touchedOrb;
   s.ground = snap.ground && { ...snap.ground };
+  s.rise = snap.rise;
   s.ceiling = snap.ceiling && { ...snap.ceiling };
   s.stick = snap.stick && { ...snap.stick };
   s.onPad = snap.onPad;
@@ -2364,6 +2369,22 @@ function stepCore(
   // Dash f543, the real cube leaving a platform that is still easing to a stop
   // drops exactly one gravity step, without the platform's last 0.002.
   if (!grounded && carried !== 0) player.y -= carried;
+  // **A solid that was lifting the player faster than 5 a frame and slows by
+  // more than half a unit, or is left, throws them on at its old speed**
+  // (`postCollision` win 0x38eb5c-0x38ec6f: +0x638 last step's rise, +0x630
+  // this step's, from the solid's own movement over dt — 0x391db5, 0x39269a;
+  // capped at 20, and only when it beats the velocity they already have).
+  // Dont Boost Y (key 496, +0x51d -> +0xae4, 0x392672) switches it off.
+  const lift = grounded && s.ground
+    && s.triggers?.level.objects[s.ground.index]?.props.get(496) !== "1" ? carried * g / (dt * 60) : 0;
+  const lifted = s.rise ?? 0;
+  s.rise = lift;
+  if (lifted > 5 && lifted - lift > 0.5 && Math.min(lifted, 20) * RAW_VELOCITY >= player.yVel * g) {
+    // the boost routine (win 0x39fee0): velocity to 0.001, launch flag, boosted latch, off the ground
+    player.yVel = Math.round(Math.min(lifted, 20) * 1000) / 1000 * RAW_VELOCITY * g;
+    player.noClamp = player.boosted = true;
+    grounded = false;
+  }
   if (grounded) {
     if (!player.onGround && (player.mode === "cube" || player.mode === "robot")) {
       player.rotation = snapRotation(player.rotation);
