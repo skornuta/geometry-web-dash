@@ -57,7 +57,7 @@ async function pass() {
     const res = await fetch(`${relay}/admin/pending?skip=${skip}`, { headers: admin });
     if (!res.ok) throw new Error(`the relay answered ${res.status}`);
     const { runs } = await res.json();
-    const head = runs.length ? `${runs[0].user}:${runs[0].level}:${skip}` : "";
+    const head = runs.length ? `${runs[0].user}:${runs[0].level}` : "";
     if (!runs.length || head === last) break;
     last = head;
     for (const r of runs) {
