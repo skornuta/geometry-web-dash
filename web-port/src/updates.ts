@@ -15,6 +15,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20f",
+    date: "20 Dec 2026",
+    title: "Green gravity portal, spider pad and teleport orb",
+    items: [
+      "The green gravity portal now flips gravity. It used to do nothing.",
+      "The spider pad now sends you across to the other surface. It used to do nothing.",
+      "The teleport orb now teleports you to its target on a click. It used to do nothing.",
+      "Gravity flips and ship, UFO, swing and wave portals take you off the ground, so a held button no longer jumps into the floor right after one.",
+    ],
+  },
+  {
     id: "2026-12-20e",
     date: "20 Dec 2026",
     title: "Saws, the wave and orbs, checked against the game",

@@ -3019,3 +3019,12 @@ OBJECT_DEFS.set(3643, {
 });
 (INVISIBLE_GAMEPLAY_BLOCKS as Set<number>).add(3643);
 HITBOXES.set(3643, { w: 30, h: 30 });
+// Three 2.2 objects `GameObject::customSetup` types by id, outside the toolbox
+// table (win 0x193335, 0x191af6, 0x192110): the gravity-toggle portal (type 42)
+// and the spider pad (type 44) keep their frame's content size as the box, the
+// teleport orb (type 46) is a ring, 30 x 30 x 1.2
+for (const [id, type, kind, w, h] of [[2926, 42, "portal", 34.25, 77.5], [3005, 44, "pad", 28.5, 15], [3027, 46, "orb", 36, 36]] as [number, number, ObjectKind, number, number][]) {
+  const def = OBJECT_DEFS.get(id);
+  if (def) OBJECT_DEFS.set(id, { ...def, type, kind });
+  HITBOXES.set(id, { w, h });
+}

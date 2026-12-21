@@ -90,6 +90,8 @@ export function applyPortal(
     // portal, which is why they threw you far too far.
     case 10: flipGravity(p, false); break;
     case 11: flipGravity(p, true); break;
+    // the gravity-toggle portal (type 42, win 0x214dc1)
+    case 2926: flipGravity(p, !p.gravityFlipped); break;
     case 45: run.mirrored = true; break;
     case 46: run.mirrored = false; break;
     // Resizing on the ground keeps the player's underside on it, that same

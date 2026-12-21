@@ -908,6 +908,7 @@ export function simPress(s: SimState, world?: CollisionWorld, partner = false, r
   // `pushButton` +516 clears the ring flags, so each press may take one more
   // toggle orb
   s.player.usedCustomRing = false;
+  s.player.usedTeleportRing = false;
   // **The spider teleports inside `pushButton`, the moment the press arrives**
   // — not at the next step, as a cube's jump starts. Fingerdash f8321 and
   // every other spider flip in the native runs: the recorded position already
@@ -1213,6 +1214,28 @@ function fireTouchedOrb(
     }
     return false;
   }
+  // The **teleport orb** (3027, type 46) has its own once-per-press latch too
+  // (+0x98d) and is not spent: `ringJump` win 0x398fbb calls `teleportPlayer`
+  // as the linked portal does, then drops the buffered press (0x398fd2)
+  if (it.id === 3027) {
+    if (player.usedTeleportRing) return false;
+    player.usedTeleportRing = true;
+    const wasFlipped = player.gravityFlipped;
+    const anchor = s.triggers
+      ? groupAnchor(s.triggers.level, s.triggers.rt, propInt(it.props, P.TARGET_GROUP_ID, -1), true) : null;
+    applyPortal(2902, it.props, player, s.run, undefined, anchor && toLocal(player, anchor.x, anchor.y));
+    linkDualGravity(s, root, player, wasFlipped);
+    if (s.triggers?.rt.eventListeners.size) {
+      gameEvent(s.triggers.rt, 8, 0, slot + 1);
+      gameEvent(s.triggers.rt, 25, 0, slot + 1);
+    }
+    player.teleported = true;
+    s.teleportedStep = true;
+    player.queuedHold = false;
+    root.jumps++;
+    note(s, "teleport orb");
+    return false;
+  }
   // 2.2's spider orb (3004, `GameObjectType` SpiderOrb) flips the player to
   // the surface along its gravity, as the spider's own jump does
   const wasFlipped = player.gravityFlipped;
@@ -1312,6 +1335,24 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
 function sameDualMode(a: PlayerState, b: PlayerState): boolean {
   const m = (p: PlayerState) => p.mode === "wave" ? "cube" : p.mode;
   return m(a) === m(b);
+}
+
+/**
+ * A pad fires. The spider pad (3005, type 44) turns the player to face it and
+ * sends it across as the spider's jump does, with no launch and no partner
+ * flip (`bumpPlayer` win 0x39f6cd-0x39f7dc); the jump drops the button.
+ */
+function firePad(s: SimState, root: SimState, it: Interactive, player: PlayerState, wasFlipped: boolean, world?: Parameters<typeof spiderOrbJump>[1]) {
+  if (it.id === 3005) {
+    if (!world) return;
+    const fromY = player.y;
+    spiderOrbJump(player, world, s.triggers?.rt, it.props);
+    pushSpiderDash(root, s === root ? 0 : 1, player, player.x, fromY);
+    player.holdSpent = true;
+    return;
+  }
+  activatePad(it.id, player);
+  linkDualGravity(s, root, player, wasFlipped);
 }
 
 const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
@@ -1898,8 +1939,7 @@ function stepCore(
     if (it.id === 67 && !gravityPadFaces(it, player)) continue;
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
       const wasFlipped = player.gravityFlipped;
-      activatePad(it.id, player);
-      linkDualGravity(s, root, player, wasFlipped);
+      firePad(s, root, it, player, wasFlipped, world);
       spendPad(s, it);
       note(s, `pad ${it.id}`);
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
@@ -2519,8 +2559,7 @@ function stepCore(
         // so a pad on the opposite surface fires while the first is still touched.
         if (!padsFired.has(it.index) && !was && !padSpent(s, it)) {
           const wasFlipped = player.gravityFlipped;
-          activatePad(it.id, player);
-          linkDualGravity(s, root, player, wasFlipped);
+          firePad(s, root, it, player, wasFlipped, world);
           root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
           spendPad(s, it);
           note(s, `pad ${it.id}`);
@@ -2618,8 +2657,7 @@ function stepCore(
       if (o.kind === "pad" && !padSpent(s, o) && (o.id !== 67 || gravityPadFaces(o, player))) {
         nowTouching.add(o.index);
         const wasFlipped = player.gravityFlipped;
-        activatePad(o.id, player);
-        linkDualGravity(s, root, player, wasFlipped);
+        firePad(s, root, o, player, wasFlipped, world);
         spendPad(s, o);
         root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: o.obj, id: o.id, index: o.index, ...toWorld(player, o.x, o.y) });
         note(s, `pad ${o.id} at teleport exit`);

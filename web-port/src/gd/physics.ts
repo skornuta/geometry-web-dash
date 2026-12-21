@@ -292,6 +292,8 @@ export function flipGravity(s: CubeState, flipped: boolean) {
   if (s.gravityFlipped === flipped) return;
   s.gravityFlipped = flipped;
   s.yVel /= 2;
+  // off the ground (win 0x39a3cd)
+  s.onGround = false;
   // `m_lastFlipTime` (+0x7c8), read by `isSafeFlip` — see sim.ts's floor rule
   s.flipAge = 0;
   // `flipGravity` (m1 0x37b4e8): on (or just off) a slope, the stored slope's
