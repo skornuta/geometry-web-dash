@@ -1731,7 +1731,7 @@ function stepCore(
   // 6 for ship, UFO and swing, 10 otherwise (win 0x391c11-0x391c50); the ball
   // bumps its head with the fliers (0x3928d3)
   const flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
-  const inset = (flier ? 6 : CLIP_INSET) * sizeScale;
+  const inset = flier ? 6 : CLIP_INSET;
   const bump = flier || player.mode === "ball";
   // **A spider slides along the underside of a ramp** as the fliers do, though
   // a block's underside still kills it: Dash f8809, under the steep wedges
@@ -2094,6 +2094,7 @@ function stepCore(
     if (!overlaps(player.mode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
     // A D block lets the wave slide along solids like a ship instead of dying
     if (player.mode === "wave" && !dartSlide) {
+      if (c.passable) continue;
       // the death test is the 0.3 inner rect of the wave's own 10 x 10 box,
       // as for every mode (`getObjectRect(0.3, 0.3)`, win 0x393646)
       const wb: Box = { x: player.x, y: player.y, hw: modeHalf * 0.3, hh: modeHalf * 0.3 };
@@ -2105,8 +2106,9 @@ function stepCore(
     // inner box; and an H block turns a head hit into a bump for every mode
     const wave = player.mode === "wave";
     let { result, landY } = resolveSolid(
-      player.x, player.y, player.yVel, c, g, wave ? 2 * sizeScale : inset, sizeScale * (player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1),
-      bump || hitHead || flipOnHit || wave, world.isDynamic(c.index));
+      player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1),
+      bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY);
+    if (c.passable && result !== "land") continue;
     // **A sliding wave's edge has 6 units of give**, now or one step back.
     // `collidedWithObjectInternal` measures the edge that meets the block
     // pushed 6 into it for a ship, UFO, wave or swing (10 for the others; win

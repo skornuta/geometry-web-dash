@@ -10,11 +10,9 @@ import type { Level } from "../src/gd/level.ts";
 const block: Collider = { kind: "solid", x: 15, y: 15, hw: 15, hh: 15, id: 1 };
 const TOP = block.y + block.hh; // 30
 
-// Deepest the player may sink below the block's top and still be clipped up.
-// The 10-unit inset decides whether the landing branch runs at all; the inner
-// box decides whether being there is fatal, so the tolerance is set by the
-// inner box: land while centre >= blockTop + 4.5, i.e. embedded <= 10.5.
-const MAX_CLIP = PLAYER_HALF - PLAYER_INNER_HALF; // 10.5
+// Deepest the player may be below the block's top and still be lifted onto
+// it: the game's 10 units, now or one step back (win 0x39249d-0x3924a9).
+const MAX_CLIP = 10;
 
 test("landing squarely on top snaps the player to the block surface", () => {
   // falling, barely overlapping the top
@@ -31,11 +29,17 @@ test("catching the top corner clips the player up instead of killing", () => {
   assert.equal(r.landY, TOP + PLAYER_HALF);
 });
 
-test("the clip-up tolerance ends at PLAYER_HALF - PLAYER_INNER_HALF", () => {
-  const justInside = resolveSolid(15, TOP + PLAYER_HALF - (MAX_CLIP - 0.1), -100, block);
-  const justOutside = resolveSolid(15, TOP + PLAYER_HALF - (MAX_CLIP + 0.1), -100, block);
-  assert.equal(justInside.result, "land");
-  assert.equal(justOutside.result, "death");
+test("the clip-up tolerance is 10 units, now or one step back", () => {
+  const at = (deep: number, prevDeep = deep) =>
+    resolveSolid(15, TOP + PLAYER_HALF - deep, -100, block, 1, 10, 1, false, false, TOP + PLAYER_HALF - prevDeep).result;
+  assert.equal(at(MAX_CLIP - 0.1), "land");
+  assert.equal(at(MAX_CLIP + 0.1), "none");
+  assert.equal(at(MAX_CLIP + 0.6), "death");
+  // a fast fall that was within reach a step ago is still a landing
+  assert.equal(at(13, 9.6), "land");
+  // the corner no longer lifts a player 14 deep, as a half-slab step would need
+  const corner = resolveSolid(-14, TOP + PLAYER_HALF - 14, 0, block);
+  assert.equal(corner.result, "none");
 });
 
 test("running into the side of a block at ground level still kills", () => {

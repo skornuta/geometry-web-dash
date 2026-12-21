@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21a",
+    date: "21 Dec 2026",
+    title: "Block edges and passable blocks",
+    items: [
+      "Landing on a block edge now uses the game's own rule: you are lifted onto it only if your underside is within 10 units of the top (6 for ship, UFO and swing), now or one step earlier. The port used to lift you from much deeper, so you could step up small ledges and walls that should kill.",
+      "The same rule applies to bumping a ceiling.",
+      "Passable blocks now carry you when you land on top of them. They used to be removed completely.",
+    ],
+  },
+  {
     id: "2026-12-20f",
     date: "20 Dec 2026",
     title: "Green gravity portal, spider pad and teleport orb",

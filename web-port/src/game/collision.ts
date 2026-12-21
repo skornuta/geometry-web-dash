@@ -41,6 +41,8 @@ export interface Collider {
    * same blocks are load-bearing platforms elsewhere in the level.
    */
   breakable?: boolean;
+  /** key 134: lands the player on its gravity side, and nothing else (no head hit, no death) */
+  passable?: boolean;
   /**
    * Hitbox centre minus the source object's own position, when the two differ
    * (15 of the 435 hitbox entries sit off-centre). Absent — and zero — for
@@ -367,10 +369,11 @@ export class CollisionWorld {
       // decoy pad under a spider five frames before the real cube fired the
       // live one (native f1170).
       if (propBool(o.props, P.NO_TOUCH)) continue;
+      // a passable slope is left out (only the flat block's landing is modelled)
+      if (def.kind === "slope" && propBool(o.props, P.PASSABLE)) continue;
       // **Passable** (`m_isPassable`, key 134): a block the player runs
       // through. Dash (22521, 2153): the real cube passes it at f20814, where
       // the port hit its side and died.
-      if (kind === "solid" && propBool(o.props, P.PASSABLE)) continue;
 
       const size = frameSize(o.id);
       // RobTop's own table governs both walls and trigger volumes. Every portal
@@ -455,6 +458,11 @@ export class CollisionWorld {
         const material = propInt(o.props, 446, 0);
         if (material) c.material = material;
         if (def.type === 21) c.breakable = true;
+        // **Passable** (`m_isPassable`, key 134, +0x515): the flag only turns
+        // off the head hit and the death (win 0x39238f, 0x3928dd, 0x39363b);
+        // the block still carries a player that lands on it. Dash (22521,
+        // 2153): the real cube passes its side at f20814.
+        if (propBool(o.props, P.PASSABLE)) c.passable = true;
         if (def.kind === "slope") c.slope = slopeCorner(o.props);
         if (groups.some((g) => this.movable.has(g))) {
           this.colliders.push(c);
@@ -1179,7 +1187,7 @@ export type SolidResult =
  */
 export function resolveSolid(
   px: number, py: number, yVel: number, c: Collider, g = 1,
-  inset = CLIP_INSET, sizeScale = 1, bump = false, moving = false,
+  inset = CLIP_INSET, sizeScale = 1, bump = false, moving = false, prevY = py,
 ): { result: SolidResult; landY: number } {
   const top = c.y + c.hh;
   const bottom = c.y - c.hh;
@@ -1187,7 +1195,6 @@ export function resolveSolid(
   const innerHalf = PLAYER_INNER_HALF * sizeScale;
   // the surface the player lands on, and the leading edge that must clear it
   const surface = g > 0 ? top : bottom;
-  const probe = py + g * (half - inset);
   const falling = yVel * g <= 0;
 
   // The inner box is a **rect**, and the original's one check of it
@@ -1206,10 +1213,13 @@ export function resolveSolid(
   const innerHits = Math.abs(py - c.y) < innerHalf + c.hh
     && Math.abs(px - c.x) < innerHalf + c.hw;
 
-  if (falling && (probe - surface) * g >= 0) {
-    if (innerHits) return { result: "death", landY: py };
-    return { result: "land", landY: surface + g * half };
-  }
+  // `collidedWithObjectInternal` (win 0x391ec9-0x391f48, 0x39249d-0x3924a9):
+  // the edge that meets the block, pushed `inset` into it (10, or 6 for the
+  // fliers; not scaled with the player), must clear the face now **or one
+  // step back** (the same edge less this step's dy). The snap then moves the
+  // player out, so a landing is never a death, however deep the step took it.
+  const lands = (y: number) => (y - g * half + g * inset - surface) * g >= 0;
+  if (falling && (lands(py) || lands(prevY))) return { result: "land", landY: surface + g * half };
 
   // ship/UFO ceiling: rising into the underside slides along it, same probe
   // rule mirrored onto the block's other face (cube/ball/… die instead). The
@@ -1217,13 +1227,8 @@ export function resolveSolid(
   // grazing the top while rising would be snapped below the block.
   if (bump && (py - c.y) * g < 0) {
     const ceil = g > 0 ? bottom : top;
-    // The mirror of the landing rule, measured from the player's *other*
-    // side: the bump holds while the centre is no deeper than
-    // `half - inset` past the underside. Reusing the landing probe unchanged
-    // asked the opposite — the ship had to be 6 units *into* the ceiling
-    // before it bumped, three frames late: Theory of Everything frame 2046,
-    // the real ship clamps to y=165 the first frame its top crosses 180.
-    const probeUp = py - g * (half - inset);
+    // the landing rule mirrored onto the head (0x392a35-0x392b68)
+    const heads = (y: number) => (ceil - (y + g * half - g * inset)) * g >= 0;
     // Falling, it is pushed on down only by an underside that caught it up
     // from above, which only a trigger-moved block can do (Deadlocked f21509:
     // group 55 eases down faster than the UFO's 345.6 cap and pushes it 1.15
@@ -1235,8 +1240,7 @@ export function resolveSolid(
     // the underside of a ramp — its velocity zeroed by the ramp — is pushed
     // back down by the thin block it rides into)
     const fallingAway = yVel * g < 0;
-    if ((ceil - probeUp) * g >= 0 && (!fallingAway || (moving && (py - under) * g > 0))) {
-      if (innerHits) return { result: "death", landY: py };
+    if ((heads(py) || heads(prevY)) && (!fallingAway || (moving && (py - under) * g > 0))) {
       return { result: "bump", landY: under };
     }
   }
