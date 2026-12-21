@@ -10,6 +10,8 @@ import { bandFor, cameraCenterForPortal } from "./camera.ts";
 import type { TriggerRuntime } from "./triggers.ts";
 import type { WorldView } from "../game/frame.ts";
 import { PLAYER_HALF, type Box } from "../game/collision.ts";
+import { slopeObjectFor } from "../game/nativeSlope.ts";
+import { isCeilingSlope, slopeYPos } from "./slopeCollision.ts";
 
 /** per-attempt run state that interactives read and mutate */
 export interface RunState {
@@ -421,19 +423,14 @@ export function activatePad(id: number, p: PlayerState) {
 // Spider teleport (also used by the spider pad, 1332)
 // ---------------------------------------------------------------------------
 
-/** how far the spider scans for a surface before clamping */
-export const SPIDER_SCAN = 1800;
+/** how far a sideways player, or a cube or robot, is sent with nothing in the way (win 0x1406235a0) */
+export const SPIDER_REACH = 3000;
 /**
- * APPROXIMATION (tunable): fallback ceiling when the spider finds nothing
+ * APPROXIMATION (tunable): fallback ceiling when a free spider finds nothing
  * above it. The ground plane (y = 0) is the downward fallback.
  */
 export const LEVEL_CEILING = 1500;
 
-/**
- * Teleport to the nearest solid surface in the direction opposite to gravity,
- * flip gravity and zero yVel. Works mid-air. Falls back to the ground plane
- * or LEVEL_CEILING when nothing is found within SPIDER_SCAN.
- */
 /**
  * **The spider's box is 27 units, not 30** (0.9 of the player's): every rest
  * in the native runs sits 13.5 from the surface — Fingerdash's floors at
@@ -481,78 +478,104 @@ export function spiderOrbJump(
 }
 
 export function spiderTeleport(p: PlayerState, world: WorldView, rt?: TriggerRuntime) {
+  p.y = spiderLanding(p, world, rt, false);
+  flipGravity(p, !p.gravityFlipped);
+  // The flip leaves the spider moving 1.0 raw toward its new ground (win
+  // 0x39502d-0x39504b: -1 when it ends the right way up, +1 upside down).
+  // Invisible when it lands on the next step (the usual case), but Dash
+  // f2008-2009 goes straight on into a ball portal and a pad, and the real
+  // player drops 0.254 first: -54 plus one ball gravity step.
+  p.yVel = -54 * gravitySign(p);
+  p.onGround = false;
+}
+
+/**
+ * `spiderTestJumpInternal` (win 0x3943f0), in the step's local frame: where
+ * the jump puts the player. `wide` is its second pass (dl = 1).
+ */
+function spiderLanding(p: PlayerState, world: WorldView, rt: TriggerRuntime | undefined, wide: boolean): number {
   const g = gravitySign(p);
+  const size = p.mini ? MINI_SCALE : 1;
   // the player's own size: Dash f10382, a cube sent up by the spider orb rests
   // 15 under the ceiling, not the spider's 13.5
-  const half = PLAYER_HALF * (p.mini ? MINI_SCALE : 1) * (p.mode === "spider" ? SPIDER_SIZE : 1);
-  const probe: Box = { x: p.x, y: p.y + (g * SPIDER_SCAN) / 2, hw: half, hh: SPIDER_SCAN / 2 };
+  const half = PLAYER_HALF * size * (p.mode === "spider" ? SPIDER_SIZE : 1);
 
-  let best = Infinity;
-  let landY = 0;
+  // How far it looks. Sideways, or a cube or robot (off a spider orb or pad):
+  // 3000 either way, no lower than the ground (win 0x39454d-0x3945c7).
+  // Otherwise the mode's own ceiling or floor: outside a free section the
+  // spider is confined to the same kind of band as the ball - measured from
+  // Fingerdash's real run, it rests exactly 106.5 from the camera centre (a
+  // 120 edge less its half-size 13.5). A free spider (portal key 111) and a
+  // player outside any band keep the far fallbacks.
+  let lo = 0, hi = LEVEL_CEILING;
+  const band = p.freeMode || p.bandless ? null : bandFor(p.mode, p.mini, rt?.zoom ?? 1);
+  if (p.sideways || p.mode === "cube" || p.mode === "robot") {
+    lo = Math.max(0, p.y - SPIDER_REACH); hi = p.y + SPIDER_REACH;
+  } else if (band) {
+    lo = p.cameraYCenter - band.below - half; hi = p.cameraYCenter + band.above + half;
+  }
+  // from 2 inside the leading face out to the limit (0x3945e8-0x394700)
+  const y0 = g > 0 ? p.y + half - 2 : lo, y1 = g > 0 ? hi : p.y - half + 2;
+  const within = (c: Box, x0: number, x1: number) =>
+    c.x + c.hw >= x0 && c.x - c.hw <= x1 && c.y + c.hh >= y0 && c.y - c.hh <= y1;
+  // nearest face first, in tenths (the sort, win 0x386320 / 0x386380)
+  const order = (a: Box, b: Box) => Math.trunc((a.y - g * a.hh) * 10 * g) - Math.trunc((b.y - g * b.hh) * 10 * g);
+
   // trigger-moved blocks count at their current place (Dash f776: the ceiling
   // the real spider flips onto is a moved group; without `rt` it was missed
   // and the spider flew off the top of the level)
-  for (const c of world.near(probe, rt)) {
-    if (c.kind !== "solid") continue;
-    // the player teleports straight up/down inside its own column
-    // **The column runs from the spider's centre to its front edge.** Dash
-    // f776: the real spider flips onto a block just ahead, 0.95 inside its
-    // front edge; Fingerdash f9961: it ignores a column behind it that
-    // overlaps its box by 7.7 and flies on to the platform above. (This made
-    // Fingerdash complete its real run.)
-    // (the column is 1 longer than the half-box and its ends count: `[cx, cx +
-    // w/2 + 1]` by `intersectsRect`, win 0x394807)
-    if (c.x + c.hw < p.x || c.x - c.hw > p.x + half + 1) continue;
+  const all = world.near({ x: p.x, y: (y0 + y1) / 2, hw: 2 * half + 5, hh: Math.max(0, (y1 - y0) / 2) }, rt);
+  // The damaging objects in a strip 8 x the player's size wide down the middle
+  // of its box (`damagingObjectsInRect`, win 0x3948c4; 0x39445a, 0x39474e-0x39477b).
+  // APPROXIMATION: the hazard's box is its collider's bounds.
+  const hazards = all.filter((c) => c.kind === "hazard" && within(c, p.x - 4 * size, p.x + 4 * size)).sort(order);
+  const hazardY = hazards.length ? hazards[0].y - (hazards[0].oy ?? 0) : 0;
+  // **The column runs from the spider's centre to 1 past its front edge**, ends
+  // included (win 0x39478e-0x3947ec). Dash f776: the real spider flips onto a
+  // block just ahead, 0.95 inside its front edge; Fingerdash f9961: it ignores
+  // a column behind it that overlaps its box by 7.7 and flies on to the
+  // platform above. Reversed, the binary's column is `[left - w/2 - 1, left]`
+  // (0x394807), which the local frame's mirror puts beyond the front edge.
+  let x0 = p.reversed ? p.x + half : p.x, x1 = x0 + half + 1;
+  let blocks = all.filter((c) => c.kind === "solid" && within(c, x0, x1));
+  // The second pass, and a first pass with a hazard but no block: the blocks
+  // of the whole box and 4 past it, `[left, left + w + 4]` whichever way the
+  // player faces (0x39490b-0x394947).
+  if (wide || (!blocks.length && hazards.length)) {
+    wide = true;
+    x0 = p.reversed ? p.x - half - 4 : p.x - half; x1 = x0 + 2 * half + 4;
+    blocks = all.filter((c) => c.kind === "solid" && within(c, x0, x1));
+  }
+  blocks.sort(order);
+  // no block at all: the nearest hazard's own position (0x394e42-0x394e84)
+  if (!blocks.length && hazards.length) return hazardY;
+
+  let land: number | null = null;
+  for (let i = 0; i < blocks.length && land === null; i++) {
+    const c = blocks[i];
     // the face the player ends up resting against (block bottom when rising)
-    const surface = g > 0 ? c.y - c.hh : c.y + c.hh;
-    const land = surface - g * half;
-    const dist = (land - p.y) * g;
-    // a landing up to 10 short of where it stands still counts (win
-    // 0x394bcf-0x394c20)
-    if (dist >= -10 && dist < best) {
-      best = dist;
-      landY = land;
+    let l = c.y - g * c.hh - g * half, onSlope = false;
+    if (c.slope) {
+      // a slope whose surface faces the player: the surface under its centre
+      // (0x394ae1-0x394bb7)
+      const o = slopeObjectFor(c, new Map());
+      if (isCeilingSlope(o) !== p.gravityFlipped) { l = slopeYPos(o, p.x) - g * half; onSlope = true; }
     }
+    // a landing up to 10 short of where it stands still counts (0x394bcf-0x394c20)
+    if ((l - p.y) * g < -10) continue;
+    // A block that starts ahead of the centre is passed over when the player,
+    // put at the landing, would overlap another listed block, taken 2 shorter
+    // top and bottom unless the landing is a slope's (0x394c86-0x394e24).
+    if (c.x - c.hw > p.x && blocks.some((n, j) => j !== i &&
+      n.x + n.hw >= p.x - half && n.x - n.hw <= p.x + half &&
+      n.y + n.hh - (onSlope ? 0 : 2) >= l - half && n.y - n.hh + (onSlope ? 0 : 2) <= l + half)) continue;
+    land = l;
   }
-  if (best === Infinity) {
-    // **Nothing to land on: the mode's own ceiling or floor.** Outside a free
-    // section the spider is confined to the same kind of band as the ball —
-    // measured from Fingerdash's real run, it rests exactly 106.5 from the
-    // camera centre (a 120 edge less its half-size 13.5) — so a press with no
-    // block above lands on the band's top, not far over the level. A free
-    // spider (portal key 111) and a player outside any band keep the far
-    // fallbacks.
-    const band = p.freeMode || p.bandless ? null : bandFor(p.mode, p.mini, rt?.zoom ?? 1);
-    if (band) landY = g > 0 ? p.cameraYCenter + band.above : p.cameraYCenter - band.below;
-    else landY = g > 0 ? LEVEL_CEILING - half : half;
-  }
-
-  // **A spike in the way is where the spider ends up.** `spiderTestJumpInternal`
-  // also asks for the damaging objects (`damagingObjectsInRect`, win 0x3948c4)
-  // in a strip 8 x the player's size wide down the middle of its box
-  // (0x39445a-0x394463, 0x39476c-0x39477b), nearest first, and when the
-  // nearest lies before the landing spot the spot becomes that object's own
-  // position (0x394f60-0x394fc7; with no block at all, 0x394e42-0x394e84) -
-  // the spider lands inside it and the step's collision kills it.
-  // APPROXIMATION: the hazard's box is its collider's bounds, and the routine's
-  // second pass for the blocks (its wider rectangle, 0x394924-0x394947) is not
-  // repeated - the block result above stands.
-  const strip = 4 * (p.mini ? MINI_SCALE : 1);
-  let hazardY: number | null = null, hazardDist = (landY - p.y) * g;
-  for (const c of world.near(probe, rt)) {
-    if (c.kind !== "hazard") continue;
-    if (c.x + c.hw <= p.x - strip || c.x - c.hw >= p.x + strip) continue;
-    const dist = (c.y - p.y) * g;
-    if (dist > 0.001 && dist < hazardDist) { hazardDist = dist; hazardY = c.y; }
-  }
-  if (hazardY !== null) landY = hazardY;
-
-  p.y = landY;
-  flipGravity(p, !p.gravityFlipped);
-  // The flip leaves the spider moving 1.0 raw toward its new ground. Invisible
-  // when it lands on the next step (the usual case), but Dash f2008-2009 goes
-  // straight on into a ball portal and a pad, and the real player drops 0.254
-  // first: -54 plus one ball gravity step.
-  p.yVel = -54 * gravitySign(p);
-  p.onGround = false;
+  // nothing to land on: the limit (0x394ec1-0x394f20)
+  if (land === null) land = g > 0 ? hi - half : lo + half;
+  // **A spike in the way is where the spider ends up**, once the second pass's
+  // wider column has had its say (0x394f60-0x394fc7): it lands inside the
+  // hazard and the step's collision kills it.
+  if (hazards.length && (land - hazardY) * g > 0) return wide ? hazardY : spiderLanding(p, world, rt, true);
+  return land;
 }
