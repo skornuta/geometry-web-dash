@@ -1424,7 +1424,12 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
   }
   p.gravityFlipped = flipped;
   if (p.sideways !== wasSideways) {
-    p.yVel = r.override ? r.modY * 54 : r.edit ? xVel * r.modY : xVel;
+    // win 0x399f37-0x399f87: the override is read only under edit velocity
+    p.yVel = !r.edit ? xVel : r.override ? r.modY * 54 : xVel * r.modY;
+    // win 0x399faa, 0x399fe0: the hand-off is a launch and raises the boosted
+    // latch; key 585 (the 8th argument) drops the launch flag again (0x39a00d)
+    p.noClamp = !r.noLaunch;
+    p.boosted = true;
     // The old band does not come back with the axes. Dash f6873: the ball
     // turns out of its sideways section at y 330 under a band anchored at 900
     // by the portal before it, and the real run falls on freely instead of

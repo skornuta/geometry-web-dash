@@ -106,3 +106,43 @@ test("reversing on the same channel doesn't fire triggers far ahead of the turn"
   updateTriggers(rt, list, 44, STEP);
   assert.equal(groupState(rt, 7).enabled, true);
 });
+
+/** the cube's flags on the step a Rotate Gameplay trigger at x=50 turns it sideways */
+function flagsAfter(rotate: Record<number, string>, before?: (p: ReturnType<typeof createSim>["player"]) => void) {
+  const level = levelOf([{ id: 2900, x: 50, y: 0, props: rotate }]);
+  const world = new CollisionWorld(level, () => null);
+  const s = createSim(0, SPEEDS[1], level);
+  s.player.y = 300;
+  s.player.onGround = false;
+  before?.(s.player);
+  while (!s.player.sideways && s.player.x < 100) simStep(s, world, STEP, false);
+  assert.ok(s.player.sideways);
+  return s.player;
+}
+
+test("the hand-off raises the launch flag and the boosted latch (win 0x399faa, 0x399fe0)", () => {
+  const p = flagsAfter({ 166: "3", 167: "2" });
+  assert.equal(p.noClamp, true);
+  assert.equal(p.boosted, true);
+});
+
+test("key 585 drops the launch flag again (win 0x39a00d)", () => {
+  const p = flagsAfter({ 166: "3", 167: "2", 585: "1" }, (q) => { q.noClamp = true; });
+  assert.equal(p.noClamp, false);
+});
+
+test("a trigger that keeps the axes leaves the launch flag alone (win 0x399e36)", () => {
+  const level = levelOf([{ id: 2900, x: 50, y: 0, props: { 166: "1", 167: "4" } }]);
+  const world = new CollisionWorld(level, () => null);
+  const s = createSim(0, SPEEDS[1], level);
+  s.player.y = 300;
+  s.player.onGround = false;
+  while (!s.player.gravityFlipped && s.player.x < 100) simStep(s, world, STEP, false);
+  assert.ok(s.player.gravityFlipped && !s.player.sideways);
+  assert.ok(!s.player.noClamp);
+});
+
+test("override velocity (584) without edit velocity (169) is not read (win 0x399f37)", () => {
+  const plain = yVelAfter({ 166: "3", 167: "2" });
+  assert.equal(yVelAfter({ 166: "3", 167: "2", 584: "1", 583: "2" }), plain);
+});

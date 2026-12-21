@@ -929,6 +929,8 @@ export interface RotateRequest {
   override: boolean;
   /** key 583 `m_velocityModY` (absent: 0 — see `fire`) */
   modY: number;
+  /** key 585 (+0x75d): the hand-off leaves the launch flag down */
+  noLaunch?: boolean;
   /** Reverse trigger (1917): flip the direction of travel, nothing else */
   reverse?: boolean;
 }
@@ -2995,6 +2997,7 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         // from rest (f5222: +11.45, one step of gravity). Levels do write 1
         // out explicitly (582 = 1 on every other edit trigger).
         modY: propFloat(t.props, P.ROTATE_VELOCITY_MOD_Y, 0),
+        noLaunch: propBool(t.props, P.ROTATE_NO_LAUNCH),
       });
       rt.dir = move;
     }
