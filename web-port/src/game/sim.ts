@@ -2261,6 +2261,13 @@ function stepCore(
     if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
   }
   g = gravitySign(player);
+  // **A teleport met in the walk moves the player before the solids and the
+  // hazards are tested** (`teleportPlayer` at win 0x21557a, the walk's rect
+  // read again at 0x215e78): what the walk collected around the entry is
+  // tested against the player at the exit (0x214494, 0x2147c0).
+  const teleporting = world.nearInteractives(pb0, s.triggers?.rt, true).some((it) =>
+    (it.id === 747 || it.id === 2902) && it.kind === "portal" && !s.usedPortals.has(it.index)
+    && (it.obb && player.mode === "wave" ? obbTouches(pb0, rotForPass, it) : touchesRect(pb0, it)));
 
   // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
   // wave sliding onto D-blocked floor rests 5 above it, not 15
@@ -2268,7 +2275,7 @@ function stepCore(
   // (`preSlopeCollision`'s side and base strips resolve as ordinary solids)
   const solids: readonly Collider[] = nativeOut.strips.length === 0 ? near : [...near, ...nativeOut.strips.map(
     (r, i): Collider => ({ kind: "solid", x: r.x + r.w / 2, y: r.y + r.h / 2, hw: r.w / 2, hh: r.h / 2, id: 0, index: -1 - i, groups: [] }))];
-  for (const c of solids) {
+  for (const c of teleporting ? [] : solids) {
     if (c.kind === "hazard" || c.slope) continue;
     // With noclip on, the wave's death on a solid is skipped but the solid is
     // still resolved, so it slides as it does in a D block: the game snaps
@@ -2446,7 +2453,7 @@ function stepCore(
   // overlaps the next block by 0.74 units, the block lifts it to y=45, and it
   // jumps on — the port died on the spike from the pre-landing position.
   const hb: Box = { x: player.x, y: player.y, hw: modeHalf * debugFlags.hazardScale, hh: modeHalf * debugFlags.hazardScale };
-  for (const c of near) {
+  for (const c of teleporting ? [] : near) {
     if (c.kind !== "hazard") continue;
     // the ship's box turns with it against a tilted hazard (see `easeShipRotation`)
     const hit = c.obb && c.radius === undefined && player.mode === "ship" && player.shipRot
@@ -2464,7 +2471,7 @@ function stepCore(
   // and the real ship is on 468's top that same step.
   // APPROXIMATION (A53): the 10·dt ([0xb08]) and 20·dt ([0x514]) tolerances,
   // the `[0x650]` gate and sideways play are not modelled.
-  if (!grounded && s.stick && !turned && player.yVel * g <= 0) {
+  if (!grounded && s.stick && !turned && !teleporting && player.yVel * g <= 0) {
     const tol = 5 * dt * 60;
     const bottom = player.y - g * half;
     const stickTo = (c: Collider): boolean => {
@@ -2738,9 +2745,11 @@ function stepCore(
   // stand in for the hitbox's 12-unit offset, which interactives did not
   // apply; with the offset turned with the portal, plain overlap matches the
   // real runs — Fingerdash f4923, and three fewer faults in Deadlocked.)
+  let teleportedNow = false;
   for (const it of teleports) {
     if (s.usedPortals.has(it.index)) continue;
     s.usedPortals.add(it.index);
+    teleportedNow = true;
     const before = player.y;
     const anchor = it.id === 2902 && s.triggers
       ? groupAnchor(s.triggers.level, s.triggers.rt, propInt(it.props, P.TARGET_GROUP_ID, -1), true)
@@ -2803,6 +2812,12 @@ function stepCore(
         note(s, `portal ${o.id} at teleport exit`);
       }
     }
+  }
+
+  // (the solids collected at the entry are left out: APPROXIMATION)
+  if (teleporting && teleportedNow) {
+    const xb: Box = { x: player.x, y: player.y, hw: modeHalf * debugFlags.hazardScale, hh: modeHalf * debugFlags.hazardScale };
+    for (const c of near) if (c.kind === "hazard" && hitsHazard(xb, c)) { die(s, "hazard", c.id); break; }
   }
 
   // force blocks (world boxes), sideways too: Dash f17615, a sideways robot

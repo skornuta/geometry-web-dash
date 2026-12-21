@@ -399,6 +399,23 @@ test("a ring touched with a press still buffered fires in that step, the lowest 
   assert.equal(two.s.player.gravityFlipped, true);
 });
 
+test("a spike met in the same step as a teleport portal is tested at the exit", () => {
+  // `collisionCheckObjects` teleports inside the walk (win 0x14021557a) and
+  // only collects hazards (0x140215ec8); they are tested after it, against
+  // the player's rect where the teleport left it (0x1402147c0).
+  // the portal's box starts at 329.5 and the spike's at 329: one step reaches both
+  const world = worldOf([
+    { id: 747, x: 330, y: 300, props: new Map([[P.TELEPORT_Y_OFFSET, "200"]]) },
+    { id: 8, x: 332, y: 300 },
+  ]);
+  const s = createSim(290, SPEEDS[1]);
+  s.player.y = 300;
+  s.player.onGround = false;
+  for (let i = 0; i < 30 && !s.dead && s.player.y < 400; i++) simStep(s, world, STEP, false);
+  assert.equal(s.dead, false);
+  assert.ok(s.player.y > 400, "came out at the exit");
+});
+
 test("a pad releases the ground, so a held jump cannot weaken its launch", () => {
   // `propellPlayer` does `setIsOnGround(false)`. Without it the player counts as
   // grounded the next step, and the ordinary jump (603) overwrites the yellow
