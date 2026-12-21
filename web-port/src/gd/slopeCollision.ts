@@ -64,6 +64,12 @@ export interface SlopePlayer {
   isUpsideDown: boolean;          // +0x96f
   isOnGround: boolean;            // +0x971
   isGoingLeft: boolean;           // +0x972
+  /**
+   * The port only: the routine is being run in the mirrored frame of a
+   * reversed player (`src/game/frame.ts`), with `isGoingLeft` false. Read
+   * where the game's two directions are not mirror images of each other.
+   */
+  isMirrored?: boolean;
   isSideways: boolean;            // +0x973
   isSwing: boolean;               // +0x974
   isDashing: boolean;             // +0x994
@@ -273,7 +279,10 @@ export function preSlopeCollision(h: SlopeHost, p: SlopePlayer, o: SlopeObject, 
       wall = rect(sr.x, f(s2 + sr.y), 1, f(s2 * -2 + sr.h));
     }
   } else {
-    const test = left || p.isPlatformer || moveAlong > step;
+    // going right the wall needs `moveAlong > step` (win 0x38e4e2). Mirrored,
+    // this is the game's left-tall slope met going left, whose wall is skipped
+    // only when `step <= moveAlong` (win 0x38e46f), `moveAlong` in its own frame
+    const test = left || p.isPlatformer || (p.isMirrored ? f(-moveAlong) < step : moveAlong > step);
     if (test && !(p.x <= f(sr.x + sr.w))) {
       s9 = left ? 0 : (p.isPlatformer ? 0 : 1);
       const s2 = f(s10 + s9);

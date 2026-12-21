@@ -146,7 +146,8 @@ export function slopePlayerView(p: PlayerState, ns: NativeSlopeState, ctx: Slope
     isShip: p.mode === "ship", isBird: p.mode === "ufo", isBall: p.mode === "ball", isDart: p.mode === "wave",
     isSwing: p.mode === "swing",
     isUpsideDown: p.gravityFlipped,
-    isGoingLeft: false, isSideways: false,
+    // a reversed player runs mirrored (`frame.ts`), never sideways here
+    isGoingLeft: false, isMirrored: p.reversed, isSideways: false,
     isDashing: p.dash !== 0,
     vehicleSize: p.mini ? f(0.6) : 1,
     // the boosted latch (win +0xa1c)
