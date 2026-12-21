@@ -141,6 +141,12 @@ export interface SimState {
    */
   touchedOrb: Interactive | null;
   /**
+   * Every ring the player is on, in the order it came onto them (+0xa38,
+   * filled by `playerTouchedRing`, win 0x217eb5): what `pushButton` offers a
+   * press that arrives with the player already on them.
+   */
+  touchedRings?: Interactive[];
+  /**
    * `m_lastGroundObject`, when it is a trigger-moved solid: the collider the
    * player last landed on and where it was then. A grounded player is carried
    * by that object's movement — see `carryOnGround`.
@@ -689,6 +695,7 @@ export function resetSim(s: SimState, startX: number, startSpeed: number, start?
   s.deathCause = undefined;
   s.onOrb = false;
   s.touchedOrb = null;
+  s.touchedRings = undefined;
   s.ground = null;
   s.rise = undefined;
   s.onPad = false;
@@ -736,6 +743,7 @@ export function cloneSim(s: SimState): SimState {
     collected: new Set(s.collected),
     onOrb: s.onOrb,
     touchedOrb: s.touchedOrb,
+    touchedRings: s.touchedRings && [...s.touchedRings],
     ground: s.ground && { ...s.ground },
     rise: s.rise,
     ceiling: s.ceiling && { ...s.ceiling },
@@ -790,6 +798,7 @@ export function restoreSim(s: SimState, snap: SimState) {
   s.deathCause = snap.deathCause;
   s.onOrb = snap.onOrb;
   s.touchedOrb = snap.touchedOrb;
+  s.touchedRings = snap.touchedRings && [...snap.touchedRings];
   s.ground = snap.ground && { ...snap.ground };
   s.rise = snap.rise;
   s.ceiling = snap.ceiling && { ...snap.ceiling };
@@ -1143,9 +1152,8 @@ function linkDualGravity(s: SimState, root: SimState, player: PlayerState, wasFl
 
 function fireTouchedOrb(
   s: SimState, holding: boolean, root: SimState, world?: WorldView,
-  slot: 0 | 1 = s === root ? 0 : 1,
+  slot: 0 | 1 = s === root ? 0 : 1, it = s.touchedOrb,
 ): boolean {
-  const it = s.touchedOrb;
   const { player } = s;
   if (!it || !holding || !player.queuedHold || s.usedOrbs.has(it.index)) return false;
   // **Ship, UFO, wave and swing take an orb only with a press made on it.**
@@ -1672,7 +1680,16 @@ function stepCore(
   const turned = player.sideways;
   // A ring touched last step takes the press that has just arrived
   // (`pushButton`), **before** this step's release is applied.
-  let consumedByOrb = fireTouchedOrb(s, holding || player.queuedHold, root, world);
+  // It runs `ringJump` over every ring the player is on, the custom rings
+  // (type 36) first (win 0x3980de-0x398172); a jump ring latches +0x98b
+  // (0x398e26), which refuses the jump rings after it (0x398d4e), so the
+  // first one touched takes the press and the second does not overwrite it.
+  let consumedByOrb = false;
+  const custom = (it: Interactive) => it.id === 1594 || it.id === 3643;
+  const rings = s.touchedRings?.length ? s.touchedRings : s.touchedOrb ? [s.touchedOrb] : [];
+  for (const it of [...rings.filter(custom), ...rings.filter((it) => !custom(it))]) {
+    if (fireTouchedOrb(s, holding || player.queuedHold, root, world, undefined, it)) consumedByOrb = true;
+  }
   // releasing the button drops the buffered press (GD `releaseButton`)
   if (!holding) { player.queuedHold = false; player.justHeld = false; }
   let consumed = false;
@@ -2659,6 +2676,8 @@ function stepCore(
   // the player is on *now*, or a press made long after leaving one would still
   // fire it from across the level
   s.touchedOrb = null;
+  /** the rings under the player now, those it was already on first */
+  const ringsNow: Interactive[] = [];
   /** teleports run after every other portal in this pass — see below */
   const teleports: Interactive[] = [];
   // `_touchedPadObject` is set the instant a pad fires and is read by the next
@@ -2728,6 +2747,7 @@ function stepCore(
         // it. Orbit x 810 stacks two toggle orbs on one spot; only the first
         // spawns the group that moves the spikes away.
         if (!s.usedOrbs.has(it.index) && !(it.id === 1594 && s.touchedOrb?.id === 1594)) s.touchedOrb = it;
+        ringsNow.push(it);
         break;
       case "pad":
         anyPad = true;
@@ -2883,6 +2903,9 @@ function stepCore(
   // an orb without multi-activate is spent for the attempt: `ringJump` ends in
   // `activatedByPlayer` (win 0x399cbd), which only a reset clears, and the
   // collision pass skips the ring from then on (0x214a8c)
+  const was = s.touchedRings ?? [];
+  s.touchedRings = [...was.flatMap((o) => ringsNow.filter((it) => it.index === o.index)),
+    ...ringsNow.filter((it) => !was.some((o) => o.index === it.index))];
   s.touching = nowTouching;
   s.onPad = anyPad;
   s.onOrb = anyOrb;

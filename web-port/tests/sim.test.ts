@@ -35,6 +35,7 @@ function worldOf(objs: { id: number; x: number; y: number; props?: Map<number, s
     12: { w: 34, h: 86 },   // cube portal
     99: { w: 31, h: 90 },   // normal size portal
     84: { w: 36, h: 36 },   // blue (gravity) orb
+    1594: { w: 36, h: 36 }, // toggle orb
     483: { w: 30, h: 30 },  // 45-degree slope (blockOutline_14)
     493: { w: 60, h: 30 },  // 2:1 slope (blockOutline_15)
     1: { w: 30, h: 30 },    // block
@@ -450,6 +451,30 @@ test("a ring touched with a press still buffered fires in that step, the lowest 
   const two = fall([{ id: 84, x: 300, y: 150 }, { id: 36, x: 300, y: 150 }]);
   assert.deepEqual([...two.s.usedOrbs], [0]);
   assert.equal(two.s.player.gravityFlipped, true);
+});
+
+test("a press with the player already on several rings runs them all, custom rings first, one jump ring only", () => {
+  // `pushButton` (win 0x140398067-0x140398172) sorts the touched rings into
+  // the custom ones (type 36) and the rest and runs `ringJump` over both
+  // lists; a jump ring sets +0x98b (0x140398e26), which turns the later jump
+  // rings away (0x140398d4e), so the second never overwrites the first.
+  const press = (objs: { id: number; x: number; y: number }[]) => {
+    const world = worldOf(objs);
+    const s = createSim(300, 0);
+    s.player.y = 150;
+    s.player.onGround = false;
+    simStep(s, world, STEP, false);
+    assert.equal(s.usedOrbs.size, 0);
+    simPress(s);
+    simStep(s, world, STEP, true);
+    return s;
+  };
+  const two = press([{ id: 36, x: 300, y: 150 }, { id: 84, x: 300, y: 150 }]);
+  assert.deepEqual([...two.usedOrbs], [0], "the first ring touched takes the press");
+  assert.equal(two.player.gravityFlipped, false);
+  const mixed = press([{ id: 36, x: 300, y: 150 }, { id: 1594, x: 300, y: 150 }]);
+  assert.deepEqual([...mixed.usedOrbs], [1, 0], "the toggle ring, then the jump ring, in one press");
+  assert.ok(mixed.player.yVel > 0);
 });
 
 test("a spike met in the same step as a teleport portal is tested at the exit", () => {
