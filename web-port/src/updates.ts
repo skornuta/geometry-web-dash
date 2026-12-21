@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21i",
+    date: "21 Dec 2026",
+    title: "Gamemode and size portals, and several orbs at once",
+    items: [
+      "Gamemode and size portals now act before blocks in the same step. As in the game, that step's blocks and spikes still see your old size until something moves you.",
+      "Pressing while touching several orbs now runs them all, toggle orbs first; the first jump orb wins. The last one found used to take the press.",
+      "On the step you enter a teleport portal, the blocks around the entrance are checked against you at the exit, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-21j",
     date: "21 Dec 2026",
     title: "Dual landings and player rotation",
