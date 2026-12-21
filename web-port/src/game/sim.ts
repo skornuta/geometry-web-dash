@@ -1877,20 +1877,27 @@ function stepCore(
   // frame 4255 on, the real wave slides along the floor at y=10 — the same
   // half-size its band gives (see `bandFor`).
   const floorHalf = player.mode === "wave" ? 10 * sizeScale : half;
-  if (!turned && player.y - floorHalf <= 0 && player.yVel <= 0) {
-    // The wave slides along the floor rather than dying on it — only spikes
-    // sitting on the ground kill it, and those are ordinary hazards.
-    // `PlayerObject::isSafeFlip(0.1)` (m1 0x381e74, from `checkCollisions`
-    // +0x23c): within 0.1 s of a gravity flip the floor catches a flipped
-    // player (`setPosition` onto it + `hitGround`) instead of killing it.
-    const safeFlip = player.flipAge !== undefined && player.flipAge < 0.1;
-    if (g < 0 && player.mode !== "wave" && !bump && !safeFlip) over = "ceiling-floor";
-    else if (g < 0 && player.mode !== "wave") {
+  // Without a band (free mode, or a lone cube or robot) the level floor is
+  // tested for every mode, and a flipped player past it dies - caught only
+  // within 0.1 s of its flip (win 0x213ab1-0x213ba5). With one it is not
+  // tested at all (0x213abb-0x213b15).
+  const banded = band !== null || (player.inDual === true && !!player.dualEdge);
+  const safeFlip = player.flipAge !== undefined && player.flipAge < 0.1;
+  if (!turned && !banded && g < 0 && player.y < floorHalf) {
+    if (!safeFlip) over = "ceiling-floor";
+    else {
+      // the catch is a `hitGround`, and the step's object collisions are not
+      // run (0x213b53-0x213ba0)
       player.y = floorHalf;
-      const caught = !bump;
-      if (caught && player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
+      if (player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
       player.yVel = 0;
-      if (caught) return;
+      return;
+    }
+  } else if (!turned && player.y - floorHalf <= 0 && player.yVel <= 0) {
+    // a banded wave slides along the floor; the other flipped modes are held
+    if (g < 0 && player.mode !== "wave") {
+      player.y = floorHalf;
+      player.yVel = 0;
     } else {
       player.y = floorHalf;
       player.yVel = 0;

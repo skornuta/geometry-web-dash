@@ -218,3 +218,21 @@ test("a retry does not inherit the previous attempt's step beyond a limit", () =
     }
   }
 });
+
+test("in free mode the level floor kills every flipped mode; with a band it is the band's floor that holds (0x213ab1)", () => {
+  const level = far(), world = worldOf(level);
+  const fall = (mode: "ship" | "ufo" | "swing" | "ball" | "wave" | "spider", free: boolean) => {
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.mode = mode; s.player.freeMode = free; s.player.gravityFlipped = true; s.player.flipAge = 1;
+    s.player.onGround = false; s.player.y = 30; s.player.yVel = -400;
+    // (a flipped wave dives while the button is held)
+    for (let i = 0; i < 40 && !s.dead; i++) { s.player.yVel = -400; simStep(s, world, STEP, mode === "wave"); }
+    return s;
+  };
+  for (const mode of ["ship", "ufo", "swing", "ball", "wave", "spider"] as const) {
+    assert.equal(fall(mode, true).deathCause?.reason, "ceiling-floor", `free ${mode}`);
+    assert.equal(fall(mode, false).dead, false, `banded ${mode}`);
+  }
+  // the default centre's band floor is the level's: the ship rests 15 over it
+  assert.equal(fall("ship", false).player.y, 15);
+});
