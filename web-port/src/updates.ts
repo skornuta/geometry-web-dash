@@ -15,6 +15,20 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20e",
+    date: "20 Dec 2026",
+    title: "Saws, the wave and orbs, checked against the game",
+    items: [
+      "Saws now use the game's own hit test, which is a little more forgiving from the side.",
+      "The wave only dies on a block when its small inner box touches it, as in the game. The port used a box three times too big.",
+      "An orb can be used once per attempt unless the level marks it multi-activate.",
+      "The ball bumps its head on a ceiling instead of dying.",
+      "UFO and swing land and bump with the same 6-unit allowance as the ship.",
+      "In dual mode the ball and spider are held at the edge instead of dying, and a cube paired with a wave shares gravity flips.",
+      "A dash orb placed with Flip X now dashes the right way.",
+    ],
+  },
+  {
     id: "2026-12-20d",
     date: "20 Dec 2026",
     title: "More fixes checked against the game",

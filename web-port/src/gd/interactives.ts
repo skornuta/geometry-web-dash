@@ -232,8 +232,8 @@ function dropOrbSpeed(p: PlayerState): number {
  *   |a| > 90  ->  a = ±180 - a;  clamp a to [-70, 70];  a -= off
  *
  * Dash (13333, 675), rotation -45: the native cube climbs 1.614 per 1.614
- * travelled (f10099 on). The +180 the original adds when a virtual on the orb
- * (vtable 0x580) returns true is not modelled — see `teleportExit`.
+ * travelled (f10099 on). A Flip X orb adds 180 to the rotation first (the
+ * caller does).
  */
 export function dashSlope(rotation: number, sideways: boolean, reversed: boolean): number {
   const norm = (a: number) => (a > 180 ? a - 360 : a < -180 ? a + 360 : a);
@@ -273,7 +273,10 @@ export function activateOrb(
     // (`ringJump` win 0x3990e7 -> `flipGravity`, then `startDashing` 0x3991d5)
     if (id === 1751) flipGravity(p, !p.gravityFlipped);
     p.dash = id === 1704 ? 1 : 2;
-    p.dashSlope = dashSlope(props ? propFloat(props, P.ROTATION, 0) : 0, p.sideways, p.reversed);
+    // a Flip X orb points the other way: +180 before the fold (`startDashing`
+    // win 0x395a7a-0x395a8c, `isFlipX`)
+    const rot = props ? propFloat(props, P.ROTATION, 0) + (propBool(props, P.FLIP_X) ? 180 : 0) : 0;
+    p.dashSlope = dashSlope(rot, p.sideways, p.reversed);
     return true;
   }
   if (id === 3006) return false;                 // teleport orb: render only

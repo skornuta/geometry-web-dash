@@ -859,3 +859,14 @@ test("a launched ship is not thrust by the button while it rises", () => {
   assert.ok(held > 0 && free > held);
   assert.ok(Math.abs(free / held - 1.5) < 0.01);
 });
+
+test("a Flip X dash orb mirrors its slope", () => {
+  const dash = (flip: boolean) => {
+    const p = freshPlayer(0, 15);
+    p.y = 300; p.onGround = false;
+    activateOrb(1704, p, SPEEDS[1], new Map([[6, "-30"], ...(flip ? [[4, "1"] as [number, string]] : [])]));
+    return p.dashSlope!;
+  };
+  assert.ok(dash(false) > 0.5);
+  assert.ok(Math.abs(dash(true) + dash(false)) < 1e-9);
+});

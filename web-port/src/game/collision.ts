@@ -406,8 +406,8 @@ export class CollisionWorld {
         // scales by the object's scale
         const r = HITBOX_RADII.get(o.id);
         if (r !== undefined) {
-          // `getObjectRadius`: the radius times the smaller of the two scales
-          radius = r * Math.min(asx, asy);
+          // the radius times the larger of the two scales (win 0x211f2a `maxss`)
+          radius = r * Math.max(asx, asy);
           // Several saws carry a radius LARGER than their stored box (id 88 is
           // r 32.3 against a 44-wide box). The circle is what kills, but the box
           // is what the column index buckets on, so it has to contain the
@@ -1003,6 +1003,20 @@ export function rectHitsCircle(r: Box, cx: number, cy: number, radius: number): 
   return dx * dx + dy * dy < radius * radius;
 }
 
+/**
+ * `playerCircleCollision` without the level's kA39 (win 0x211ec5-0x212068):
+ * the player's rect holds the circle's centre, or one of its four corners is
+ * closer to it than the radius. (Not the nearest-point test: a circle that
+ * only crosses an edge between two corners does not count.)
+ */
+export function cornersHitCircle(r: { x: number; y: number; hw: number; hh: number }, cx: number, cy: number, radius: number): boolean {
+  if (Math.abs(cx - r.x) <= r.hw && Math.abs(cy - r.y) <= r.hh) return true;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+    if (Math.hypot(r.x + sx * r.hw - cx, r.y + sy * r.hh - cy) < radius) return true;
+  }
+  return false;
+}
+
 export function overlaps(a: Box, b: Box): boolean {
   return Math.abs(a.x - b.x) < a.hw + b.hw && Math.abs(a.y - b.y) < a.hh + b.hh;
 }
@@ -1056,7 +1070,7 @@ export function hitsHazard(player: Box, hazard: Collider): boolean {
     return Math.hypot(player.x - hazard.x, player.y - hazard.y) <= hazard.radius + player.hw;
   }
   if (hazard.radius !== undefined) {
-    return rectHitsCircle(player, hazard.x, hazard.y, hazard.radius);
+    return cornersHitCircle(player, hazard.x, hazard.y, hazard.radius);
   }
   return touchesRect(player, hazard, false);
 }

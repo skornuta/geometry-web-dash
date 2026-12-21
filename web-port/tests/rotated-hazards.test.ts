@@ -61,7 +61,8 @@ test("opposite rotations produce opposite safe corners", () => {
 
 test("rotating a round saw preserves its circular collision", () => {
   for (const angle of [0, 26.5, 45, 90, -135]) {
-    const hit = at(146, 200), clear = at(148, 200);
+    // corners test: 32.3 reaches a corner 15 off the axis from 28.6, not 32.3
+    const hit = at(142, 200), clear = at(144, 200);
     simStep(hit, worldAt(angle, 100, 88), 0, false);
     simStep(clear, worldAt(angle, 100, 88), 0, false);
     assert.equal(hit.dead, true);

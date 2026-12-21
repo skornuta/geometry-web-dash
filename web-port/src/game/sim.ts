@@ -18,7 +18,7 @@ import {
 import { collidedWithSlopeInternal, slopeCoveredFaces, type SlopePlayer } from "../gd/slopeCollision.ts";
 import type { SlopeObject } from "../gd/slopeCollision.ts";
 import {
-  CollisionWorld, circleVsCircle, nearSlope, obbTouches, touchesInObjectFrame, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
+  CollisionWorld, circleVsCircle, cornersHitCircle, nearSlope, obbTouches, touchesInObjectFrame, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
   slopeGradient, slopeLaunchVelocity, slopeUphill, CLIP_INSET, SLOPE_KEEP_VEL, SPECIAL_BLOCKS,
   type Box, type Collider, type Interactive,
 } from "./collision.ts";
@@ -365,20 +365,6 @@ function forceY(f: ForceBlock, px: number, py: number): number {
  * 240 Hz step (4.2 x 0.9 x 54 / 4) on top of its gravity and tops out at
  * 861 = 810 + 51.
  */
-/**
- * `playerCircleCollision` without the level's kA39 (win 0x211ec5-0x212068):
- * the player's rect holds the circle's centre, or one of its four corners is
- * closer to it than the radius. (Not the nearest-point test: a circle that
- * only crosses an edge between two corners does not count.)
- */
-function cornersHitCircle(r: { x: number; y: number; hw: number; hh: number }, cx: number, cy: number, radius: number): boolean {
-  if (Math.abs(cx - r.x) <= r.hw && Math.abs(cy - r.y) <= r.hh) return true;
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-    if (Math.hypot(r.x + sx * r.hw - cx, r.y + sy * r.hh - cy) < radius) return true;
-  }
-  return false;
-}
-
 function forceBlocksOf(level: Level): ForceBlock[] {
   const out: ForceBlock[] = [];
   const byCentre = circleVsCircle(level);
@@ -1182,7 +1168,7 @@ function spawnDual(s: SimState, portalY: number): SimState {
 function linkDualGravity(s: SimState, root: SimState, player: PlayerState, wasFlipped: boolean) {
   const partner = s === root ? root.dual : root;
   if (partner && player.gravityFlipped !== wasFlipped
-    && partner.player.mode === player.mode && !root.triggers?.rt.options.unlinkDualGravity) {
+    && sameDualMode(partner.player, player) && !root.triggers?.rt.options.unlinkDualGravity) {
     flipGravity(partner.player, !player.gravityFlipped);
   }
 }
@@ -1320,6 +1306,12 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
   const ay = Math.floor(ao.y / 100), by = Math.floor(bo.y / 100);
   if (ay !== by) return ay < by;
   return a < b;
+}
+
+/** `GJBaseGameLayer::flipGravity` (win 0x212b7b-0x212bd9) compares every mode flag but the wave's */
+function sameDualMode(a: PlayerState, b: PlayerState): boolean {
+  const m = (p: PlayerState) => p.mode === "wave" ? "cube" : p.mode;
+  return m(a) === m(b);
 }
 
 const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
@@ -1695,8 +1687,11 @@ function stepCore(
   // The landing tolerance shrinks with the player: Clubstep f9604, a mini
   // ball lands from 9.33 inside a block's top — within 2·9 − 10·0.6 = 12,
   // past the unscaled 2·9 − 10 = 8. This made Clubstep frame-exact.
-  const inset = (player.mode === "ship" ? 6 : CLIP_INSET) * sizeScale;
-  const bump = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
+  // 6 for ship, UFO and swing, 10 otherwise (win 0x391c11-0x391c50); the ball
+  // bumps its head with the fliers (0x3928d3)
+  const flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
+  const inset = (flier ? 6 : CLIP_INSET) * sizeScale;
+  const bump = flier || player.mode === "ball";
   // **A spider slides along the underside of a ramp** as the fliers do, though
   // a block's underside still kills it: Dash f8809, under the steep wedges
   // 1746 at (11415, 390)/(11431, 360), the native spider is pushed down the
@@ -1796,7 +1791,10 @@ function stepCore(
   if (player.inDual && player.dualEdge && !turned && !isFlyingMode(player.mode)) {
     const hi = player.cameraYCenter + player.dualEdge - half;
     const lo = player.cameraYCenter - player.dualEdge + half;
-    const safeFlip = player.flipAge !== undefined && player.flipAge < 0.1;
+    // only the cube and the robot die here, the ball and spider are held
+    // (win 0x213cd0-0x213d18), and the flip window is 0.2 s (0x622d18)
+    const safeFlip = player.mode === "ball" || player.mode === "spider"
+      || (player.flipAge !== undefined && player.flipAge < 0.2);
     if (player.y > hi) {
       if (g < 0) {
         if (player.yVel >= 0) { player.y = hi; player.yVel = 0; grounded = true; }
@@ -2056,7 +2054,9 @@ function stepCore(
     if (!overlaps(player.mode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
     // A D block lets the wave slide along solids like a ship instead of dying
     if (player.mode === "wave" && !dartSlide) {
-      const wb: Box = { x: player.x, y: player.y, hw: modeHalf, hh: modeHalf };
+      // the death test is the 0.3 inner rect of the wave's own 10 x 10 box,
+      // as for every mode (`getObjectRect(0.3, 0.3)`, win 0x393646)
+      const wb: Box = { x: player.x, y: player.y, hw: modeHalf * 0.3, hh: modeHalf * 0.3 };
       if (!overlaps(wb, c)) continue;
       die(s, "wave-solid", c.id);
       if (s.dead || !noclipSlide) return;
@@ -2452,7 +2452,7 @@ function stepCore(
           // (not once an Options trigger has unlinked dual gravity, key 160:
           // `flipGravity` win 0x212b3f reads layer+0x860 first)
           if ((it.id === 10 || it.id === 11) && partner && player.gravityFlipped !== wasFlipped
-            && partner.player.mode === player.mode && !root.triggers?.rt.options.unlinkDualGravity) {
+            && sameDualMode(partner.player, player) && !root.triggers?.rt.options.unlinkDualGravity) {
             flipGravity(partner.player, !player.gravityFlipped);
             // The partner then meets the portal on its own pass this frame
             // and, being on the other gravity now, flips back — flipping player
@@ -2657,8 +2657,9 @@ function stepCore(
       }
     }
   }
-  // leaving an orb re-arms it, exactly as for pads
-  for (const idx of [...s.usedOrbs]) if (!nowTouching.has(idx)) s.usedOrbs.delete(idx);
+  // an orb without multi-activate is spent for the attempt: `ringJump` ends in
+  // `activatedByPlayer` (win 0x399cbd), which only a reset clears, and the
+  // collision pass skips the ring from then on (0x214a8c)
   s.touching = nowTouching;
   s.onPad = anyPad;
   s.onOrb = anyOrb;
