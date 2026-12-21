@@ -15,6 +15,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21b",
+    date: "21 Dec 2026",
+    title: "More small rules from the game",
+    items: [
+      "Hitting a block head-first within a tenth of a second of a gravity flip stops you under it instead of killing you.",
+      "Orbs and pads with Reverse set now turn you round.",
+      "A UFO flap off a slope gets the slope's boost.",
+      "Hazard boxes kill on an exactly touching edge, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-21a",
     date: "21 Dec 2026",
     title: "Block edges and passable blocks",

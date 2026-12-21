@@ -750,7 +750,15 @@ function stepUfo(p: PlayerState, dt: number, speed: number, input: StepInput): b
   if (input.holding && p.justHeld) {
     const newVel = (p.mini ? 8 : 7) * size * 54 * g;
     // original only applies the impulse if it increases upward velocity
-    if ((newVel - p.yVel) * g > 0) p.yVel = newVel;
+    if ((newVel - p.yVel) * g > 0) {
+      p.yVel = newVel;
+      // a flap off a slope takes half the slope's velocity, capped at 1.4 x
+      // the flap (win 0x38c78f-0x38c7f1; no gravity sign, no time ramp)
+      if (p.ns && (p.ns.isOnSlope || p.ns.wasOnSlope) && p.slopeVelocity > 0) {
+        const cap = p.yVel * 1.4;
+        p.yVel = Math.min(quantizeVelocity(p.yVel + 0.5 * p.slopeVelocity), cap);
+      }
+    }
     // the press is spent whether or not the flap raised it (win 0x38c728)
     p.justHeld = false;
     consumed = true;

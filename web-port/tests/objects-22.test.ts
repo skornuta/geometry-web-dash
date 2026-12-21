@@ -36,3 +36,10 @@ test("the teleport orb (3027) moves the player to its target group on a click", 
   assert.equal(s.dead, false);
   assert.ok(s.player.x > 590, `x ${s.player.x}`);
 });
+
+test("an orb with Reverse set turns the player round as it fires", async () => {
+  const s = await run("1,36,2,200,3,15,117,1;", 150, (st, i) => { if (i === 138) simPress(st); }, 138);
+  assert.equal(s.dead, false);
+  assert.equal(s.player.reversed, true);
+  assert.ok(s.player.yVel > 0);
+});

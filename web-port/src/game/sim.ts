@@ -1203,6 +1203,7 @@ function fireTouchedOrb(
   if (it.id === 1594 || it.id === 3643) {
     if (!player.usedCustomRing) {
       player.usedCustomRing = true;
+      reverseBy(s, it, player);
       s.usedOrbs.add(it.index);
       if (s.triggers) {
         activateCustomRing(s.triggers.rt, it.props);
@@ -1220,6 +1221,7 @@ function fireTouchedOrb(
   if (it.id === 3027) {
     if (player.usedTeleportRing) return false;
     player.usedTeleportRing = true;
+    reverseBy(s, it, player);
     const wasFlipped = player.gravityFlipped;
     const anchor = s.triggers
       ? groupAnchor(s.triggers.level, s.triggers.rt, propInt(it.props, P.TARGET_GROUP_ID, -1), true) : null;
@@ -1239,6 +1241,8 @@ function fireTouchedOrb(
   // 2.2's spider orb (3004, `GameObjectType` SpiderOrb) flips the player to
   // the surface along its gravity, as the spider's own jump does
   const wasFlipped = player.gravityFlipped;
+  if (!ORB_IDS_FIRING.has(it.id)) return false;
+  reverseBy(s, it, player);
   if (it.id === 3004 && world) {
     const fromY = player.y;
     spiderOrbJump(player, world, s.triggers?.rt, it.props);
@@ -1343,6 +1347,7 @@ function sameDualMode(a: PlayerState, b: PlayerState): boolean {
  * flip (`bumpPlayer` win 0x39f6cd-0x39f7dc); the jump drops the button.
  */
 function firePad(s: SimState, root: SimState, it: Interactive, player: PlayerState, wasFlipped: boolean, world?: Parameters<typeof spiderOrbJump>[1]) {
+  reverseBy(s, it, player);
   if (it.id === 3005) {
     if (!world) return;
     const fromY = player.y;
@@ -1353,6 +1358,19 @@ function firePad(s: SimState, root: SimState, it: Interactive, player: PlayerSta
   }
   activatePad(it.id, player);
   linkDualGravity(s, root, player, wasFlipped);
+}
+
+/** every ring `activateOrb` or the spider orb's jump acts on */
+const ORB_IDS_FIRING = new Set([36, 84, 141, 1022, 1330, 1333, 1704, 1751, 3004]);
+
+/**
+ * A ring or pad with **Reverse** set (key 117, +0x704) turns the player round
+ * before it acts (`ringJump` win 0x398d81-0x398d90, and both pad paths).
+ */
+function reverseBy(s: SimState, it: Interactive, player: PlayerState) {
+  if (!propBool(it.props, 117)) return;
+  player.reversed = !player.reversed;
+  s.ground = null;
 }
 
 const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
