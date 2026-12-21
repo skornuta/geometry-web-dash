@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21e",
+    date: "21 Dec 2026",
+    title: "Order of things within a step",
+    items: [
+      "Gravity, speed, mirror and dual portals now act before blocks and spikes in the same step, as in the game.",
+      "An orb hit with the button already held fires in the step you touch it, before blocks, instead of one step later. If two are touched, the first one in the level fires.",
+      "Stepping into a teleport portal skips the blocks and spikes at the entrance; spikes are checked at the exit.",
+    ],
+  },
+  {
     id: "2026-12-21d",
     date: "21 Dec 2026",
     title: "Moving platforms and Rotate Gameplay",
