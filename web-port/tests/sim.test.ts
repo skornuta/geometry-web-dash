@@ -32,6 +32,8 @@ function worldOf(objs: { id: number; x: number; y: number; props?: Map<number, s
     143: { w: 30, h: 30 },  // breakable brick
     286: { w: 30, h: 30 },  // dual portal
     13: { w: 34, h: 86 },   // ship portal
+    12: { w: 34, h: 86 },   // cube portal
+    99: { w: 31, h: 90 },   // normal size portal
     84: { w: 36, h: 36 },   // blue (gravity) orb
     483: { w: 30, h: 30 },  // 45-degree slope (blockOutline_14)
     493: { w: 60, h: 30 },  // 2:1 slope (blockOutline_15)
@@ -372,6 +374,57 @@ test("a gravity portal turns the player over before that step's blocks are resol
   assert.equal(s.player.y, 300, "placed under the ceiling, not left 1.2 inside it");
   assert.equal(s.player.yVel, 0);
   assert.equal(s.player.onGround, true);
+});
+
+test("a size portal leaves that step's solids on the old box until one of them moves the player", () => {
+  // `togglePlayerScale` (win 0x1403a0700) writes the scale and leaves the
+  // cached rect alone; `getObjectRect` (0x140197850) works it out again only
+  // after `PlayerObject::setPosition` (0x14039c676). The solids are resolved
+  // last collected first (0x1402144f0), each against the rect read again
+  // after the one before (0x14021468c).
+  const grow = (objs: { id: number; x: number; y: number }[]) => {
+    const s = createSim(318, 0);
+    s.player.mini = true;
+    s.player.y = 39;
+    simStep(s, worldOf(objs), STEP, false);
+    assert.equal(s.player.mini, false, "the portal acted in the walk");
+    return s.player.y;
+  };
+  // a mini cube on the block at 300..330; the block at 330..360 is reached
+  // only by the grown box
+  const stoodOn = { id: 1, x: 315, y: 15 }, next = { id: 1, x: 345, y: 15 }, portal = { id: 99, x: 318, y: 60 };
+  assert.equal(grow([portal, stoodOn]), 39, "one block: placed by the old height, lifted a step later");
+  assert.equal(grow([stoodOn, portal, next]), 39, "the next block is resolved first, against the old box");
+  assert.equal(grow([next, portal, stoodOn]), 45, "resolved second, against the new box, it lifts the cube at once");
+  const s = createSim(318, 0);
+  s.player.mini = true;
+  s.player.y = 39;
+  const world = worldOf([portal, stoodOn]);
+  simStep(s, world, STEP, false);
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.y, 45);
+});
+
+test("a mode portal marks the player's rect only when it turns the player", () => {
+  // every mode toggle calls `setRotation(0)` (`toggleSpiderMode`, win
+  // 0x14039bb4a; `toggleDartMode`, 0x14039b012), which marks the rect only
+  // when the rotation changes (0x140197e16-0x140197e2d): a spider at rest
+  // keeps its 27 box for the step's solids, a tilted wave gets the cube's
+  const world = worldOf([{ id: 12, x: 325, y: 60 }, { id: 1, x: 315, y: 15 }]);
+  const spider = createSim(325, 0);
+  spider.player.mode = "spider";
+  spider.player.y = 43.5;
+  simStep(spider, world, STEP, false);
+  assert.equal(spider.player.mode, "cube");
+  assert.equal(spider.player.y, 43.5);
+  simStep(spider, world, STEP, false);
+  assert.equal(spider.player.y, 45);
+  const reversed = createSim(325, 0);
+  reversed.player.mode = "spider";
+  reversed.player.reversed = true;
+  reversed.player.y = 43.5;
+  simStep(reversed, world, STEP, false);
+  assert.equal(reversed.player.y, 45, "a reversed player stands at 180");
 });
 
 test("a ring touched with a press still buffered fires in that step, the lowest object first", () => {

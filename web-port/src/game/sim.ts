@@ -1305,9 +1305,9 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
   return a < b;
 }
 
-/** portals that change neither the player's mode nor its size, and are not teleports */
-const EARLY_PORTAL = (it: Interactive): boolean => (it.kind === "portal" || it.kind === "speed")
-  && it.id !== 747 && it.id !== 2902 && it.id !== 99 && it.id !== 101 && !GAMEMODE_PORTALS[it.id];
+/** portals that act inside the walk, where they are met: all but the teleports */
+const WALK_PORTAL = (it: Interactive): boolean => (it.kind === "portal" || it.kind === "speed")
+  && it.id !== 747 && it.id !== 2902;
 
 /** `GJBaseGameLayer::flipGravity` (win 0x212b7b-0x212bd9) compares every mode flag but the wave's */
 function sameDualMode(a: PlayerState, b: PlayerState): boolean {
@@ -1768,24 +1768,26 @@ function stepCore(
   if (input.jumped) root.jumps++;
 
   let g = gravitySign(player);
-  const sizeScale = player.mini ? MINI_SCALE : 1;
+  /** the mode whose rect the player's cached rect holds (see `refreshBox`) */
+  let boxMode = player.mode;
+  const boxMode0 = boxMode;
+  let sizeScale = player.mini ? MINI_SCALE : 1;
   // Landing still uses the full-size box (the cube's 30x30 is what snaps onto
   // block tops); the *hitbox* that kills shrinks per gamemode.
   // the spider's box is 27, not 30 — see `SPIDER_SIZE`
-  const half = HALF0 * sizeScale * (player.mode === "spider" ? SPIDER_SIZE : 1);
+  let half = HALF0 * sizeScale * (player.mode === "spider" ? SPIDER_SIZE : 1);
   // the spider's one rect is 27 (`SPIDER_SIZE`), for hazards as for solids:
   // B x 5581, a spider sent off a ceiling pad died on a spike 16 units behind
   // it that only a 30-unit box reaches
-  const hitScale = sizeScale * (player.mode === "spider" ? SPIDER_SIZE : hitboxScale(player.mode));
-  const modeHalf = HALF0 * hitScale;
+  let modeHalf = HALF0 * sizeScale * (player.mode === "spider" ? SPIDER_SIZE : hitboxScale(player.mode));
   // The landing tolerance shrinks with the player: Clubstep f9604, a mini
   // ball lands from 9.33 inside a block's top — within 2·9 − 10·0.6 = 12,
   // past the unscaled 2·9 − 10 = 8. This made Clubstep frame-exact.
   // 6 for ship, UFO and swing, 10 otherwise (win 0x391c11-0x391c50); the ball
   // bumps its head with the fliers (0x3928d3)
-  const flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
-  const inset = flier ? 6 : CLIP_INSET;
-  const bump = flier || player.mode === "ball";
+  let flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
+  let inset = flier ? 6 : CLIP_INSET;
+  let bump = flier || player.mode === "ball";
   // **A spider slides along the underside of a ramp** as the fliers do, though
   // a block's underside still kills it: Dash f8809, under the steep wedges
   // 1746 at (11415, 390)/(11431, 360), the native spider is pushed down the
@@ -2166,22 +2168,22 @@ function stepCore(
     }
   }
 
-  // **Portals that leave the player's box alone act inside the walk, before
-  // the solids are resolved** (`collisionCheckObjects`, win 0x214a57-0x214a7d:
-  // types 0 and 0x15 are only collected, at 0x215f33, and resolved after the
-  // walk, at 0x2144f0). Slopes are met in that walk too (0x215e73) and are
-  // all taken first here: Dash f5191, a speed portal crossed on a ramp's last
-  // step leaves that step's ramp on the old speed.
-  // APPROXIMATION: gamemode and size portals stay after the solids — the
-  // runs resolve that step's solids on the old box (ToE 2 f20491, Deadlocked
-  // f8504, and the `lift` cases below)
+  // **Portals act inside the walk, before the solids are resolved**
+  // (`collisionCheckObjects`, win 0x214a57-0x214a7d: types 0 and 0x15 are
+  // only collected, at 0x215f33, and resolved after the walk, at 0x2144f0).
+  // Slopes are met in that walk too (0x215e73) and are all taken first here:
+  // Dash f5191, a speed portal crossed on a ramp's last step leaves that
+  // step's ramp on the old speed. No portal moves the player: one that grows
+  // it leaves it inside its floor for the solids to lift (see `refreshBox`).
   const wh = 5 * sizeScale, sh = 15 * SPIDER_SIZE * sizeScale;
   const pb0: Box = player.mode === "wave" ? { x: b.x, y: b.y, hw: wh, hh: wh }
     : player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : { ...b };
   /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
   let passBox: Box = pb0;
   const startedWave = player.mode === "wave";
-  const firePortal = (it: Interactive, lift: boolean) => {
+  /** a mode toggle turned the player, which marks its rect (see `refreshBox`) */
+  let rectMarked = false;
+  const firePortal = (it: Interactive) => {
     // once per portal per attempt
     if (s.usedPortals.has(it.index)) return;
     s.usedPortals.add(it.index);
@@ -2195,7 +2197,15 @@ function stepCore(
     const before = player.y;
     const anchor = player.cameraYCenter;
     const wasFlipped = player.gravityFlipped;
-    applyPortal(it.id, it.props, player, run, onDual, undefined, lift);
+    // every mode toggle that changes state calls `setRotation(0)` (win
+    // 0x39a56f, 0x39a8b6, 0x39aba2, 0x39b012, 0x39b7aa, 0x39bb4a), which marks
+    // the rect when the rotation is not already that (0x197e16-0x197e2d); a
+    // reversed or sideways player is then stood at 180 or 90 (0x39622a-0x396268).
+    // APPROXIMATION: the game compares exactly; the modelled rotation of a
+    // spider long at rest is still 7e-32 where the real one is 0 (Dash f9310)
+    if (GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== player.mode
+      && (player.reversed || player.sideways || Math.abs(player.rotation) > 1e-6)) rectMarked = true;
+    applyPortal(it.id, it.props, player, run, onDual, undefined, false);
     // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
     if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
     if (startedWave && passBox === pb0 && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
@@ -2256,12 +2266,41 @@ function stepCore(
       + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
   };
   for (const it of world.nearInteractives(pb0, s.triggers?.rt, true)) {
-    if (!EARLY_PORTAL(it)) continue;
-    if (!(it.obb && !turned ? touchesTilted(pb0, it) : touchesRect(pb0, it))) continue;
-    firePortal(it, true);
+    if (!WALK_PORTAL(it)) continue;
+    const cur = it.kind === "speed" ? pb0 : passBox;
+    if (!(it.obb && !turned ? touchesTilted(cur, it) : touchesRect(cur, it))) continue;
+    firePortal(it);
     if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
   }
   g = gravitySign(player);
+  // the mode flags are read live by the solid pass (win 0x391c11-0x391c33)
+  flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
+  inset = flier ? 6 : CLIP_INSET;
+  bump = flier || player.mode === "ball";
+  // **The player's rect is cached** (+0x358, `getObjectRect` win 0x197850)
+  // and worked out again only after `PlayerObject::setPosition` marks it
+  // (win 0x39c676). `togglePlayerScale` (0x3a0855) and the mode toggles
+  // (0x39b050, 0x39bb02, 0x39b30c) write the scale and the size and leave it,
+  // so this step's solids and hazards meet the old box until a solid moves
+  // the player (0x392d4b, placed by the old height, 0x392d0b); the solids
+  // after it meet the new one. ToE 2 f20491, Deadlocked f8504; Dash f9310 (a
+  // spider turned cube on one block rises a step later) against f1167 (the
+  // next block, reached only by the cube's box and resolved second, lifts it
+  // at once); ToE f16051 (that block resolved first: a step later).
+  // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
+  // wave sliding onto D-blocked floor rests 5 above it, not 15
+  const waveBox: Box = { x: player.x, y: player.y, hw: 5 * sizeScale, hh: 5 * sizeScale };
+  let staleBox = boxMode !== player.mode || sizeScale !== (player.mini ? MINI_SCALE : 1);
+  const refreshBox = () => {
+    staleBox = false;
+    boxMode = player.mode;
+    sizeScale = player.mini ? MINI_SCALE : 1;
+    half = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : 1);
+    modeHalf = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : hitboxScale(boxMode));
+    b.hw = b.hh = half;
+    waveBox.hw = waveBox.hh = 5 * sizeScale;
+  };
+  if (rectMarked) refreshBox();
   // **A teleport met in the walk moves the player before the solids and the
   // hazards are tested** (`teleportPlayer` at win 0x21557a, the walk's rect
   // read again at 0x215e78): what the walk collected around the entry is
@@ -2270,20 +2309,21 @@ function stepCore(
     (it.id === 747 || it.id === 2902) && it.kind === "portal" && !s.usedPortals.has(it.index)
     && (it.obb && !turned ? touchesTilted(pb0, it) : touchesRect(pb0, it)));
 
-  // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
-  // wave sliding onto D-blocked floor rests 5 above it, not 15
-  const waveBox: Box = { x: player.x, y: player.y, hw: 5 * sizeScale, hh: 5 * sizeScale };
   // (`preSlopeCollision`'s side and base strips resolve as ordinary solids)
   const solids: readonly Collider[] = nativeOut.strips.length === 0 ? near : [...near, ...nativeOut.strips.map(
     (r, i): Collider => ({ kind: "solid", x: r.x + r.w / 2, y: r.y + r.h / 2, hw: r.w / 2, hh: r.h / 2, id: 0, index: -1 - i, groups: [] }))];
-  for (const c of teleporting ? [] : solids) {
+  // (the solids are resolved last collected first, win 0x2144f0-0x2144fd,
+  // each against the rect read again after the one before, 0x21468c)
+  const resolveOrder = !staleBox ? solids : [...solids].sort((p, q) =>
+    p.index < 0 || q.index < 0 ? (p.index < 0 ? 1 : 0) - (q.index < 0 ? 1 : 0) : testedBefore(s, q.index, p.index) ? -1 : 1);
+  for (const c of teleporting ? [] : resolveOrder) {
     if (c.kind === "hazard" || c.slope) continue;
     // With noclip on, the wave's death on a solid is skipped but the solid is
     // still resolved, so it slides as it does in a D block: the game snaps
     // the player in `collidedWithObjectInternal` and only then calls
     // `destroyPlayer`, which is the one thing a noclip turns off.
     const noclipSlide = debugFlags.noclip && player.mode === "wave" && !dartSlide;
-    if (!overlaps(player.mode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
+    if (!overlaps(boxMode === "wave" && (dartSlide || noclipSlide) ? waveBox : b, c)) continue;
     // A D block lets the wave slide along solids like a ship instead of dying
     if (player.mode === "wave" && !dartSlide) {
       if (c.passable) continue;
@@ -2298,7 +2338,7 @@ function stepCore(
     // inner box; and an H block turns a head hit into a bump for every mode
     const wave = player.mode === "wave";
     let { result, landY } = resolveSolid(
-      player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1),
+      player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (boxMode === "spider" ? SPIDER_SIZE : boxMode === "wave" ? 1 / 3 : 1),
       bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY);
     if (c.passable && result !== "land") continue;
     // **A sliding wave's edge has 6 units of give**, now or one step back.
@@ -2348,6 +2388,7 @@ function stepCore(
         player.y = (g > 0 ? c.y - c.hh : c.y + c.hh) - g * half;
         player.yVel = 0;
         b.y = player.y;
+        if (staleBox) refreshBox();
         continue;
       }
       die(s, "solid", c.id);
@@ -2375,6 +2416,7 @@ function stepCore(
       // the cube's landing snap: keeps a chain of identical jumps aligned.
       // Cube only, exactly as the original guards the call.
       if (player.mode === "cube") landed.push(c);
+      if (staleBox) refreshBox();
     } else if (result === "bump") {
       player.y = landY;
       ceilAt = landY + g * half;
@@ -2396,6 +2438,7 @@ function stepCore(
         player.yVel = -2 * 54 * gravitySign(player);
         player.jumping = true;
       }
+      if (staleBox) refreshBox();
     }
   }
 
@@ -2520,7 +2563,9 @@ function stepCore(
   }
   if (grounded) {
     // (a pad that fired after this step's landing has already started its spin)
-    if (!player.rotLaunched) {
+    // (the ground plane is met before the walk, win 0x213b87-0x214120: a
+    // portal crossed on it leaves that landing to the mode it was in)
+    if (!player.rotLaunched && !(onPlane && !landedOn && player.mode !== boxMode0)) {
       landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
       player.rotLanded = !onPlane;
     }
@@ -2605,7 +2650,7 @@ function stepCore(
   // `toggleDartMode` note below; querying with the inner box never fetched the
   // objects only that rect reaches: Deadlocked f18783, ship portal #178)
   const pb: Box = { x: b.x, y: b.y, hw: pb0.hw, hh: pb0.hh };
-  passBox = pb0;
+  if (passBox !== pb0) passBox = { x: b.x, y: b.y, hw: passBox.hw, hh: passBox.hh };
   let anyPad = false;
   let anyOrb = false;
   /** rebuilt from scratch each step, so leaving an interactive re-arms it */
@@ -2660,13 +2705,6 @@ function stepCore(
         // never applies and you arrive at the destination still flipped — the
         // pads there then launch you *into* the floor.
         if (it.id === 747 || it.id === 2902) { teleports.push(it); break; }
-        // **A grounded player grows on the portal's frame only if the game
-        // reaches the portal before the block it stands on** (Dash f9310: a
-        // spider on block 8931 turns cube and the real one rises a step
-        // later, lifted by that block on the next pass; f1167 and f20734,
-        // portal first, rise at once)
-        if (!EARLY_PORTAL(it)) firePortal(it, !(player.onGround && zeroedBy && zeroedBy.index >= 0
-          && !testedBefore(s, it.obj, zeroedBy.index)));
         break;
       case "orb":
         // A ring this player has already activated is skipped before the

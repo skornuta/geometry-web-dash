@@ -50,7 +50,7 @@ export function applyPortal(
   p: PlayerState, run: RunState, onDual?: () => void,
   /** a linked portal's (2902) exit, from `groupAnchor` */
   exit?: { x: number; y: number } | null,
-  /** grow a grounded player on this frame (false: the block does it next step) */
+  /** grow a grounded player in place (false: the step's solids lift it, as in the game) */
   groundLift = true,
 ) {
   const mode = GAMEMODE_PORTALS[id];
@@ -101,12 +101,9 @@ export function applyPortal(
     // frame: Theory of Everything f3285, a mini ship resting at 99 (90 + 9)
     // is at 105 (90 + 15) on the very frame it crosses the normal portal.
     case 99:
-      // APPROXIMATION (A49): a grounded mini UFO or robot on a block the game
-      // reaches before the portal rises on the next pass instead (`groundLift`;
-      // Theory of Everything f16051, Geometrical Dominator f21705 — BUGS
-      // PHY-94); the cube and ship cases rise at once whatever the order
-      // (ToE f3285, f11491; Electrodynamix f7032). The mode split is fitted.
-      if ((groundLift || (p.mode !== "ufo" && p.mode !== "robot")) && p.mini && p.onGround) p.y += (15 - 15 * MINI_SCALE) * gravitySign(p);
+      // (`togglePlayerScale`, win 0x3a0700, moves nothing itself: inside a
+      // step the solids do it - `stepCore` passes `groundLift` false)
+      if (groundLift && p.mini && p.onGround) p.y += (15 - 15 * MINI_SCALE) * gravitySign(p);
       p.mini = false;
       sizeRoll(p);
       break;
