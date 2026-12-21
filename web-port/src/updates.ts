@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21f",
+    date: "21 Dec 2026",
+    title: "The icon's real rotation, and toggle orbs",
+    items: [
+      "The icon now turns exactly as in the game in every mode: the cube's spin and its settle on landing, the ball's roll, and the tilt of the ship, UFO, wave and swing. Checked against the rotation stored in real runs.",
+      "Your hitbox turns with the icon against tilted spikes, tilted portals and tilted orbs in every mode, as in the game. It used to turn only for the ship and wave.",
+      "In levels made before 2.2, a toggle orb now uses up the held click, so a normal orb next to it needs a new click.",
+    ],
+  },
+  {
     id: "2026-12-21e",
     date: "21 Dec 2026",
     title: "Order of things within a step",

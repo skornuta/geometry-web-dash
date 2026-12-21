@@ -1179,6 +1179,9 @@ function fireTouchedOrb(
       }
       root.jumps++;
       note(s, "toggle orb");
+      // without the 2.2 changes (kA40) it drops the buffered press (win
+      // 0x398f96-0x398fa3, +0xc45 = no kA40), so a jump ring needs a new one
+      if (s.triggers && !s.triggers.rt.uid22) player.queuedHold = false;
     }
     return false;
   }
