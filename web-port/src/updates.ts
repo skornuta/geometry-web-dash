@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21g",
+    date: "21 Dec 2026",
+    title: "Speed constants and reversed slopes",
+    items: [
+      "Horizontal speed now uses the game's exact numbers and rounding. One recorded level (Deadlocked) lost a 0.3 unit sideways error it had.",
+      "Running in reverse, a drop just behind the top of a slope now lands on the block edge instead of catching the slope, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-21f",
     date: "21 Dec 2026",
     title: "The icon's real rotation, and toggle orbs",
