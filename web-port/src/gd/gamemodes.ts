@@ -98,6 +98,8 @@ export interface PlayerState extends CubeState {
   rotGround?: boolean;
   /** a jump, ring or pad launched the player this step: a landing in the same step does not stop its spin */
   rotLaunched?: boolean;
+  rotSlopeApplied?: boolean;
+  dashSpinTime?: number;
   /** `flipGravity` turned the ball's spin this step */
   rotFlip?: boolean;
   /** `hitGround` ran this step */
@@ -424,11 +426,15 @@ function clampShip(p: PlayerState, g: number, size: number) {
  * End a dash-orb dash: releasing the button does this, and so does touching an
  * S block (1829).
  */
-export function stopDash(p: PlayerState) {
+export function stopDash(p: PlayerState, blocked = false) {
   // the dash's own climb does not carry on: Dash f10103, the native cube
   // released off a 45-degree dash starts its fall from rest (-0.048, one
   // step of gravity)
   p.yVel = 0;
+  if (p.mode === "cube" && p.dashSpinTime !== undefined) {
+    p.rotation = Math.max(0, Math.floor((Math.round(p.dashSpinTime * 240) - (blocked ? 3 : 1)) / 4)) * 16 % 360;
+  }
+  p.dashSpinTime = undefined;
   p.dash = 0;
   p.dashEnding = false;
   // `stopDashing` win 0x396c5e-0x396c95: the ball takes up its roll
@@ -455,6 +461,7 @@ export function stepPlayer(p: PlayerState, dt: number, speed: number, input: Ste
   else if (p.holdSpent) input = { ...input, holding: false };
   if (p.dash !== 0 && !input.holding) stopDash(p);
   if (p.dash !== 0) {
+    if (p.dashSpinTime !== undefined) p.dashSpinTime += dt;
     p.x = advanceX(p.x, xStep(speed, dt));
     p.yVel = speed * (p.dashSlope ?? 0);
     // a force block's push is lost on a dashing player: `PlayerObject::update`

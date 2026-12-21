@@ -131,20 +131,22 @@ function easeRotation(p: PlayerState, dt: number, target: number, grounded: bool
   if (p.dash) return;
   const flier = p.mode === "ship" || p.mode === "ufo" || p.mode === "wave" || p.mode === "swing";
   let k = f(f(p.rotSpeed ?? 0.9) * f(0.17499999701976776));
-  if (flier) k = f(k * 0.5);
-  else if (p.mode !== "ball" && grounded && !sloped) k = f(k * 3);
+  if (flier && p.mode !== "ufo") k = f(k * 0.5);
+  else if (!flier && p.mode !== "ball" && grounded && !sloped) k = f(k * 3);
   const t = Math.min(dt, f(k * dt));
   p.rotation = f(slerpAngle(f(p.rotation * RAD), f(target * RAD), t) * DEG);
 }
 
 /** `updateSlopeRotation(dt)` win 0x390bc0, from the slope collision: toward the ramp's angle (degrees) */
 export function turnToSlope(p: PlayerState, dt: number, angle: number) {
-  easeRotation(p, dt, closestRotation(p, f(angle)), !!p.rotGround, true);
+  if ((p.mode === "ship" || p.mode === "ufo") && p.rotSlopeApplied) return;
+  p.rotSlopeApplied = true;
+  easeRotation(p, dt, closestRotation(p, f(p.reversed ? -angle : angle)), !!p.rotGround, true);
 }
 
 export interface RotationStep {
   /** this tick's movement of the node, since the last call (+0x9f8, win 0x2386af) */
-  dx: number; dy: number;
+  dx: number; dy: number; movingGround?: boolean;
   /** `m_isOnSlope` (+0x9b0), `m_wasOnSlope` (+0x9b1) and the slope's angle in degrees (+0x930) */
   onSlope: boolean; wasOnSlope: boolean; slopeAngle: number;
 }
@@ -166,10 +168,10 @@ export function updateRotation(p: PlayerState, dt: number, st: RotationStep) {
   if (p.mode !== "ball") {
     const flier = p.mode === "ship" || p.mode === "ufo" || p.mode === "wave" || p.mode === "swing";
     if (st.onSlope) {
-      easeRotation(p, dt, closestRotation(p, st.slopeAngle), grounded, sloped);
+      easeRotation(p, dt, closestRotation(p, p.reversed ? -st.slopeAngle : st.slopeAngle), grounded, sloped);
     } else if (flier) {
       updateShipRotation(p, dt, st);
-    } else if (grounded && !(p.gravityFlipped ? p.yVel > 13.5 : p.yVel < -13.5) && !st.wasOnSlope) {
+    } else if (grounded && (p.rotLanded || !(p.gravityFlipped ? p.yVel > 13.5 : p.yVel < -13.5)) && !st.wasOnSlope) {
       stopRotation(p);
       easeRotation(p, dt, closestRotation(p, 0), grounded, sloped);
     } else if ((p.mode === "robot" || p.mode === "spider") && !st.wasOnSlope) {
@@ -191,6 +193,10 @@ function updateShipRotation(p: PlayerState, dt: number, st: RotationStep) {
   let rate = 0.15000000596046448;
   if (p.mode === "ufo") a = f(a * -0.4000000059604645);
   if (p.reversed) a = -a;
+  if (p.mode === "ship" && st.movingGround && st.dy < 0 && !p.sideways) {
+    a = 0;
+    rate *= 0.25;
+  }
   if (p.mode === "ufo") {
     rate = 0.07000000029802322;
     a = !!p.reversed === p.gravityFlipped ? Math.max(f(-0.1), a) : Math.min(f(0.1), a);

@@ -27,7 +27,7 @@ import {
 } from "../gd/physics.ts";
 import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
-import { landRotation, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
+import { landRotation, rotationPerTick, spinPlayer, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
   applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
@@ -1403,6 +1403,13 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
     if (p.sideways === wasSideways) p.yVel /= 2;
   }
   p.gravityFlipped = flipped;
+  if (p.sideways !== wasSideways && !p.dash) {
+    const dt = 0.25 * Math.min(1, s.triggers?.rt.timeWarp ?? 1);
+    const before = rotationPerTick(p, dt);
+    if (p.mode === "ball" && p.rotating) runBallRotation(p, p.rotMult);
+    if (p.mode === "cube" && p.onGround && !r.noLaunch) spinPlayer(p);
+    p.rotation = Math.fround(p.rotation + (rotationPerTick(p, dt) - before));
+  }
   if (p.sideways !== wasSideways) {
     // win 0x399f37-0x399f87: the override is read only under edit velocity
     p.yVel = !r.edit ? xVel : r.override ? r.modY * 54 : xVel * r.modY;
@@ -1633,6 +1640,7 @@ function stepOneCore(
   player.rotFlip = false;
   player.rotLanded = false;
   player.rotLaunched = false;
+  player.rotSlopeApplied = false;
   paySyncOffset(player, s.run.speed, dt);
   if (isIdentity(player)) {
     stepCore(s, world, dt, holding, onDual, skipTriggers, root);
@@ -1656,7 +1664,7 @@ function stepOneCore(
     // portal turns the resting ball before the block it rested on is met
     if ((player.rotLanded || (rested && player.rotFlip && !player.rotLaunched)) && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
     updateRotation(player, dt * 60, {
-      dx: player.x - w.x, dy: player.y - w.y,
+      dx: player.x - w.x, dy: player.y - w.y, movingGround: !!s.ground,
       onSlope: !!player.ns?.isOnSlope, wasOnSlope: !!player.ns?.wasOnSlope,
       slopeAngle: (player.ns?.slopeRotation ?? 0) * 57.295780181884766,
     });
@@ -1992,7 +2000,7 @@ function stepCore(
         // flag (+0x985) is cleared, so the button held through it does
         // nothing more until it is pressed again (Dash f2253, USER-12)
         if (player.dash !== 0) {
-          stopDash(player);
+          stopDash(player, true);
           player.holdSpent = true;
           player.queuedHold = false;
           note(s, "dash stopped");
@@ -2458,6 +2466,10 @@ function stepCore(
         if (flipOnHit) {
           flipGravity(player, !player.gravityFlipped);
           player.yVel = -2 * 54 * gravitySign(player);
+          if (player.mode === "cube") {
+            landRotation(player, false, false);
+            player.rotLanded = true;
+          }
           player.jumping = true;
         }
         if (staleBox) refreshBox();
@@ -3043,6 +3055,10 @@ export function simStep(
   const off = s.triggers?.rt.controlsOff;
   stepOne(s, world, dt, held(0) && !off?.[0], onDual, false);
   const dual = s.dual;
+  if (dual && dual !== hadDual && !s.dead && s.player.onGround && s.player.yVel === 0 && s.player.mode === "cube" && dual.player.mode === "cube") {
+    dual.player.y = s.player.y;
+    dual.player.yVel = 0;
+  }
   // A partner the portal spawned during this step already stands where
   // player 1 ended it — it is not stepped again: Deadlocked f17088, native p2
   // is at p1's own (x, y) on its first frame, not one step ahead.

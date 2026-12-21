@@ -289,6 +289,7 @@ export function activateOrb(
     // the gravity dash ring (type 38) flips before the dash starts
     // (`ringJump` win 0x3990e7 -> `flipGravity`, then `startDashing` 0x3991d5)
     if (id === 1751) flipGravity(p, !p.gravityFlipped);
+    p.dashSpinTime = p.mode === "cube" ? 0 : undefined;
     p.dash = id === 1704 ? 1 : 2;
     // a Flip X orb points the other way: +180 before the fold (`startDashing`
     // win 0x395a7a-0x395a8c, `isFlipX`)
@@ -495,6 +496,10 @@ export function spiderOrbJump(
   const facing = objectFacing(propFloat(props, P.ROTATION, 0), propBool(props, P.FLIP_Y), p.sideways);
   if (p.gravityFlipped !== facing) flipGravity(p, facing);
   spiderTeleport(p, world, rt);
+  if (p.mode === "cube" && !p.dash) {
+    stopRotation(p);
+    p.rotation = p.gravityFlipped ? 180 : 0;
+  }
 }
 
 export function spiderTeleport(p: PlayerState, world: WorldView, rt?: TriggerRuntime) {

@@ -1434,10 +1434,12 @@ test("inside an F block a head hit flips gravity instead of killing the cube", (
     { id: 2866, x: 300, y: 220 },     // F block around the player
   ]);
   const s = createSim(300, SPEEDS[1]);
+  s.player.rotation = 56;
   s.player.y = 225; s.player.yVel = 500; s.player.onGround = false;
   for (let i = 0; i < 4 && !s.player.gravityFlipped; i++) simStep(s, world, STEP, false);
   assert.equal(s.dead, false, "the head hit did not kill");
   assert.equal(s.player.gravityFlipped, true, "gravity flipped");
+  assert.ok(s.player.rotation > 56 && !s.player.rotating);
   const without = worldOf([{ id: 1, x: 300, y: 260 }]);
   const d = createSim(300, SPEEDS[1]);
   d.player.y = 225; d.player.yVel = 500; d.player.onGround = false;
@@ -1661,4 +1663,12 @@ test("a dual start has no ground pair until a mode portal places it", () => {
   simStep(s, worldOf([{ id: 13, x: 10, y: 1035 }]), STEP, false);
   assert.equal(s.player.dualGroundless, false);
   assert.equal(s.dual.player.dualGroundless, false);
+});
+
+test("a dual cube spawned during a landing inherits the resolved height and velocity", () => {
+  const world = worldOf([{ id: 1, x: 300, y: 105 }, { id: 286, x: 300, y: 135 }]);
+  const s = run(world, STEP, { x: 299, y: 135, yVel: -12 });
+  assert.ok(s.player.onGround && s.dual);
+  assert.equal(s.dual.player.y, 135);
+  assert.ok(s.dual.player.yVel === 0);
 });

@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21j",
+    date: "21 Dec 2026",
+    title: "Dual landings and player rotation",
+    items: [
+      "Fixed the second cube drifting when a dual portal activates during a landing.",
+      "Improved cube spins after dashes, spider orbs and gravity flips, ball rolls through turns, and ship and UFO angles on ramps.",
+    ],
+  },
+  {
     id: "2026-12-21i",
     date: "21 Dec 2026",
     title: "Portals, orbs and corridors",

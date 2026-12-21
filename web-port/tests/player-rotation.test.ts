@@ -76,3 +76,14 @@ test("a ring sets the cube's spin and leaves the angle to the tick's own turn", 
   assert.equal(p.rotation, 10);
   near(p.rotRate!, 180 / 0.4333333373069763, 1e-2);
 });
+
+test("a cube leaving a dash keeps the last complete spin frame", () => {
+  const s = createSim(0, 311.58);
+  const world = worldOf([]);
+  s.player.y = 150;
+  assert.ok(activateOrb(1704, s.player, 311.58, new Map()));
+  for (let i = 0; i < 81; i++) simStep(s, world, STEP, true);
+  simStep(s, world, STEP, false);
+  near(s.player.rotation, 320);
+  assert.equal(s.player.dashSpinTime, undefined);
+});
