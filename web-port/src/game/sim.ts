@@ -23,9 +23,9 @@ import {
   type Box, type Collider, type Interactive,
 } from "./collision.ts";
 import {
-  PLAYER_SIZE, MINI_SCALE, KILL_HEIGHT, gravitySign, flipGravity,
+  PLAYER_SIZE, MINI_SCALE, gravitySign, flipGravity,
 } from "../gd/physics.ts";
-import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor } from "../gd/camera.ts";
+import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
 import { landRotation, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
@@ -199,6 +199,8 @@ export interface SimState {
   stick?: { index: number; moving: boolean; material?: number };
   /** above this the player dies (`killHeightFor`) */
   killHeight: number;
+  overLimit?: boolean;
+  overHigh?: boolean;
   /** 2.2 force blocks (2069), world boxes — see `applyForceBlocks` */
   forces?: ForceBlock[];
   /**
@@ -362,19 +364,11 @@ function forceBlocksOf(level: Level): ForceBlock[] {
   return out;
 }
 
-/**
- * APPROXIMATION: the height above which the player is destroyed. The 2.1-era
- * reference gave a fixed 1290 (`KILL_HEIGHT`), but the 2.2 binary's
- * `checkCollisions` (m1 0xfe188) holds no such constant, and Dash's native run
- * climbs to y 2807 (f13836, a linked teleport to 1815 and on up) alive. Until
- * the real limit is decoded it sits a screen above the level's tallest object,
- * never lower than 1290.
- */
 function killHeightFor(level?: Level): number {
-  if (!level) return KILL_HEIGHT;
   let top = 0;
-  for (const o of level.objects) if (o.y > top) top = o.y;
-  return Math.max(KILL_HEIGHT, top + 320);
+  const dynamic = !!level && /(?:^|,)kA37,1(?:,|$)/.test(level.rawHeader);
+  if (dynamic) for (const o of level.objects) if (o.y > top) top = o.y;
+  return maxGameplayY(dynamic, top + GD_Y_OFFSET) - GD_Y_OFFSET;
 }
 
 export function createSim(startX: number, startSpeed: number, level?: Level, start?: StartPos): SimState {
@@ -689,6 +683,7 @@ export function resetSim(s: SimState, startX: number, startSpeed: number, start?
   s.run.mirrored = false;
   s.run.coins = 0;
   s.dead = false;
+  s.overLimit = s.overHigh = false;
   s.ended = false;
   s.jumps = 0;
   s.steps = 0;
@@ -724,6 +719,8 @@ export function cloneSim(s: SimState): SimState {
   const out: SimState = {
     levelLength: s.levelLength,
     killHeight: s.killHeight,
+    overLimit: s.overLimit,
+    overHigh: s.overHigh,
     forces: s.forces,
     ended: s.ended,
     endByTrigger: s.endByTrigger,
@@ -796,6 +793,8 @@ export function restoreSim(s: SimState, snap: SimState) {
   // `jumps` is deliberately not restored — see its field note
   s.steps = snap.steps;
   s.deathCause = snap.deathCause;
+  s.overLimit = snap.overLimit;
+  s.overHigh = snap.overHigh;
   s.onOrb = snap.onOrb;
   s.touchedOrb = snap.touchedOrb;
   s.touchedRings = snap.touchedRings && [...snap.touchedRings];
@@ -1615,10 +1614,9 @@ function stepOneCore(
     }
     rt.gravityMods.length = 0;
   }
-  // Above this the original destroys the player outright, whatever the mode.
-  // (with noclip on the death is skipped and the step carries on: returning
-  // here left the player frozen above the level for the rest of the attempt)
-  if (player.y > s.killHeight) { die(s, "kill-height", 0); if (s.dead || !debugFlags.noclip) return; }
+  const high = player.y > s.killHeight + (1 - (player.mini ? MINI_SCALE : 1)) * HALF0;
+  if (high && s.overHigh) { die(s, "kill-height", 0); if (s.dead || !debugFlags.noclip) return; }
+  s.overHigh = high;
   // Time Warp shortens the step only when it slows the game: the step is
   // min(1, warp)/240 (win 0x2377db: 1.0 @622c24, 1/240 @622be8). A warp above
   // 1 keeps the 1/240 step and the frame runs more of them (`timeWarpSteps`).
@@ -1816,47 +1814,40 @@ function stepCore(
   // this, not the kill height, is what stops a ship climbing over a level.
   // Hitting either is a clamp, not a death (`setYVel(0)`), and touching the one
   // gravity pulls you toward counts as ground.
-  // Only the CEILING is applied — that is the roof, and it is what stops a
-  // free-fly mode climbing over a level. The floor half derives to
-  // `centre - band.below` but is demonstrably wrong: it blocks level 16's ship
-  // section outright (100% -> 21.5%, and the resulting death is reported
-  // against a *slope*, which is misleading). The likely reason is that
-  // `_bottomGround` is not static — `tweenBottomGround` animates it and cube
-  // mode rewrites it every frame from the camera — so a fixed offset cannot
-  // model it. The level's own geometry is the floor that matters anyway.
   // in a dual the non-fliers take the dual's own ground and ceiling (below)
   const band = turned || player.bandless || player.freeMode || (player.inDual && player.dualEdge && !isFlyingMode(player.mode))
     ? null : bandFor(player.mode, player.mini, s.triggers?.rt.zoom ?? 1);
+  const wasOver = s.overLimit === true;
+  s.overLimit = false;
+  let over = "";
+  const rode = player.ns?.isOnSlope === true;
+  const reach = player.mode === "wave" ? 10 : half / sizeScale;
+  const endRide = () => { if (player.ns) player.ns.isOnSlope = false; };
   if (band) {
     const hi = player.cameraYCenter + band.above;
-    // The ceiling holds the position; only a player moving into it loses its
-    // velocity (a flipped one lands on it). And the step after a teleport it
-    // is not applied at all. Deadlocked f9187: a mini ball teleported to 415,
-    // above the band's 411, falls to 413.24 unclamped, is set to exactly 411
-    // on f9189 and falls on at its full speed; f9643 (the same drop) is under
-    // 411 by the second step.
+    const hitGround = () => {
+      if (player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
+      player.yVel = 0;
+    };
     if (player.teleported) player.teleported = false;
+    else if (player.y > hi + reach && rode) over = "ceiling";
     else if (player.y > hi) {
       player.y = hi;
-      if (player.yVel >= 0) player.yVel = 0;
-      if (player.gravityFlipped) { player.onGround = true; landRotation(player, false, false); }
+      if (player.yVel > 0) {
+        hitGround();
+        if (player.gravityFlipped) landRotation(player, false, false);
+      }
+      endRide();
     }
-    // **The floor is applied too, and leaving it off was a real bug.** An
-    // earlier note here said the floor "blocks level 16's ship section outright
-    // (100% -> 21.5%)" and disabled it. That reasoning was backwards: the 100%
-    // it was protecting was itself fake. Replaying the autopilot's winning L16
-    // run in the browser shows the player at **y=15, "ship ground", at 36% and
-    // 43%** — flying *under* the whole level, never touching the dual portal at
-    // (10551, 419) or either ship portal at x=12825, with the real corridor
-    // sitting hundreds of units overhead. Without a floor a ship simply sinks
-    // out of its section and coasts along the ground, which is also why the
-    // camera looked wrong there: it was anchored to a stale `cameraYCenter`
-    // from a portal far behind while the player sat on the ground.
     const lo = player.cameraYCenter - band.below;
-    if (player.y < lo) {
+    if (player.y < lo - reach && rode) over = "ceiling-floor";
+    else if (player.y < lo) {
       player.y = lo;
-      player.yVel = 0;
-      if (!player.gravityFlipped) { player.onGround = true; landRotation(player, false, false); }
+      if (player.mode === "ship" || player.mode === "swing" || player.yVel < 0) {
+        hitGround();
+        if (!player.gravityFlipped) landRotation(player, false, false);
+      }
+      endRide();
     }
   }
 
@@ -1885,10 +1876,13 @@ function stepCore(
     // +0x23c): within 0.1 s of a gravity flip the floor catches a flipped
     // player (`setPosition` onto it + `hitGround`) instead of killing it.
     const safeFlip = player.flipAge !== undefined && player.flipAge < 0.1;
-    if (g < 0 && player.mode !== "wave") {
-      if (!bump && !safeFlip) { die(s, "ceiling-floor", 0); return; }
+    if (g < 0 && player.mode !== "wave" && !bump && !safeFlip) over = "ceiling-floor";
+    else if (g < 0 && player.mode !== "wave") {
       player.y = floorHalf;
+      const caught = !bump;
+      if (caught && player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
       player.yVel = 0;
+      if (caught) return;
     } else {
       player.y = floorHalf;
       player.yVel = 0;
@@ -1910,20 +1904,29 @@ function stepCore(
     // only the cube and the robot die here, the ball and spider are held
     // (win 0x213cd0-0x213d18), and the flip window is 0.2 s (0x622d18)
     const safeFlip = player.mode === "ball" || player.mode === "spider"
+      || (player.hitHeadT ?? 0) > 1
       || (player.flipAge !== undefined && player.flipAge < 0.2)
       // ...or of a gamemode change (0x213d3b-0x213d87)
       || (player.modeAge !== undefined && player.modeAge < 0.2);
-    if (player.y > hi) {
+    if (player.y > hi + reach && rode) over = "ceiling";
+    else if (player.y > hi) {
       if (g < 0) {
         if (player.yVel >= 0) { player.y = hi; player.yVel = 0; grounded = true; }
-      } else if (!safeFlip) { die(s, "ceiling", 0); return; }
+      } else if (!safeFlip) over = "ceiling";
       else { player.y = hi; player.yVel = 0; }
+      if (!over) endRide();
     }
-    if (player.y <= lo) {
+    if (player.y < lo - reach && rode) over = "ceiling-floor";
+    else if (player.y <= lo) {
       if (g > 0) { if (player.yVel <= 0) { player.y = lo; player.yVel = 0; grounded = true; } }
-      else if (!safeFlip) { die(s, "ceiling-floor", 0); return; }
+      else if (!safeFlip) over = "ceiling-floor";
       else { player.y = lo; player.yVel = 0; }
+      if (!over) endRide();
     }
+  }
+  if (over) {
+    if (wasOver) { die(s, over, 0); return; }
+    s.overLimit = true;
   }
 
   /** the velocity going into the collision pass (see the teleport below) */

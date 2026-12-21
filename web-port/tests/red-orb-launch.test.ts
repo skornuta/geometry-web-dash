@@ -20,6 +20,7 @@ function press(orb: number) {
   const s = createSim(393, SPEEDS[1]);
   const p = s.player;
   setGamemode(p, "swing");
+  p.freeMode = true;
   p.y = 600; p.yVel = 0;
   simStep(s, world, STEP, false);
   simPress(s, world);

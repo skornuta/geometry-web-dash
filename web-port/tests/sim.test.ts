@@ -1556,6 +1556,8 @@ test("a dual has a ground and a ceiling for every mode (updateDualGround / destr
   for (let i = 0; i < Math.round(0.2 / STEP) && !t.dead && !t.dual; i++) simStep(t, world, STEP, false);
   t.player.y = 254.5; t.player.yVel = 500; t.player.flipAge = undefined;
   simStep(t, world, STEP, false);
+  assert.equal(t.dead, false);
+  simStep(t, world, STEP, false);
   assert.equal(t.dead, true);
 });
 

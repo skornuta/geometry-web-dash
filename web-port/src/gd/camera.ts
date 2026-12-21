@@ -90,9 +90,7 @@ export const DEFAULT_CAMERA_Y_CENTER = 240 - GD_Y_OFFSET;
  * flying modes, 120 for the ball. The player's centre stops that edge minus its
  * own half-size short of it.
  */
-/** the distance between the spider's floor and ceiling */
-const SPIDER_HEIGHT = 270;
-const BAND_EDGE: Partial<Record<Gamemode, number>> = { ship: 150, ufo: 150, wave: 150, ball: 120, spider: 120 };
+const BAND_EDGE: Partial<Record<Gamemode, number>> = { ship: 150, ufo: 150, wave: 150, swing: 150, ball: 120, spider: 135 };
 
 /**
  * Half-size the band measures the player by. 15 for the 30-unit player and 9
@@ -104,34 +102,6 @@ function bandHalf(mode: Gamemode, mini: boolean): number {
   return mini ? half * 0.6 : half;
 }
 
-/**
- * How far the player's centre may go below and above the camera centre.
- * `null` means unconfined.
- *
- * **Measured from the 21 native macros** (`macros-main/`), not derived: every
- * frame of every real run was compared against the port's `cameraYCenter`, and
- * every place a run lies flat against the band gives the same answer —
- *
- *     ship -135 (flipped and dual: ±135)   ship mini -141
- *     ball -105 (flipped: ±105)            ball mini -111
- *     wave ±140 (dual, both edges)         wave mini -144
- *
- * so the band is **symmetric** and it is the *edge* that is fixed, the centre
- * stopping one half-size short of it. The older table (`+136`/`+106` above,
- * `135` below whatever the size) came from substituting PlayLayer constants and
- * disagrees with the game twice: a mini's floor sat 6 units high, and a flipped
- * player — whose gravity side is the *top* — rested one unit into the ceiling
- * (L9 x=9297, the flipped ball rolls at exactly +105, not +106).
- *
- * **The spider has the ball's kind of band** (edge 120, half-size 13.5, so ±106.5): Fingerdash's real run rests on exactly that, every macro still replays
- * frame-exact with it, and without it a press with no block above sent the spider
- * to y 1500, out through the top of the level (`spiderTeleport`'s fallback).
- * A free-mode spider (portal key 111) is unconfined, as before.
- *
- * Cube, robot and swing are unconfined. For the robot this is checked,
- * not assumed: real runs go from 225 below to 364 above the centre (L19/L20),
- * and giving it the ship's band ends L19's replay 1950 units early.
- */
 /**
  * The ground height a camera zoom other than 1 gives (`getScaledGroundHeight`,
  * m1 0x102afc): the full height h becomes floor(h / zoom / 30) · 30, so a
@@ -149,55 +119,20 @@ export function bandFor(mode: Gamemode, mini: boolean, zoom = 1): { below: numbe
   if (base === undefined) return null;
   const edge = scaledBandEdge(base, zoom);
   const reach = edge - bandHalf(mode, mini);
-  // The spider's ground pair is 270 apart (`getModeHeight`, win 0x211d50:
-  // 270 for every mode that is not a flier or a ball), with the floor where
-  // the 240 band puts it: Fingerdash's real spider rests 106.5 under the
-  // centre, and B (online 87175350, 84 %) hangs a spike 129 over and under
-  // its spider portal to kill whoever lands on either ground - one a 240 band
-  // never reaches.
-  if (mode === "spider") return { below: reach, above: scaledBandEdge(SPIDER_HEIGHT / 2, zoom) * 2 - edge - bandHalf(mode, mini) };
   return { below: reach, above: reach };
 }
 
-/**
- * Where the floor and ceiling a mode draws sit around the camera centre, or
- * null for a mode with the level floor alone. The fliers' pair is 300 apart
- * and the ball's 240, centred; the spider's is 270 apart (`getModeHeight`,
- * win 0x211d50) with its floor where the 240 band puts it, as `bandFor` has it.
- */
 export function groundPair(mode: Gamemode, centre: number, zoom = 1): { floor: number; ceiling: number } | null {
-  const base = mode === "swing" ? 150 : BAND_EDGE[mode];
+  const base = BAND_EDGE[mode];
   if (base === undefined) return null;
   const edge = scaledBandEdge(base, zoom);
-  const floor = Math.max(0, centre - edge);
-  if (mode === "spider") return { floor, ceiling: centre - edge + scaledBandEdge(SPIDER_HEIGHT / 2, zoom) * 2 };
-  return { floor, ceiling: centre + edge };
+  return { floor: Math.max(0, centre - edge), ceiling: centre + edge };
 }
 
-/**
- * The camera centre a gamemode portal installs. Below a mode-specific height
- * the game snaps to a fixed value, otherwise it quantises the portal's y to the
- * 30-unit grid.
- *
- * The spider takes the flying snap. The binary's camera-target function (the
- * unnamed code at m1 0xfd210, called from `switchToSpiderMode` m1 0xfd160 with
- * mode code 0x21) picks its threshold from the mode code (300, 240 or 270)
- * and takes the larger of two thresholds; the spider's only special step is a
- * gate that skips the 270 check (`cmp w21, #0x21` at 0xfd364). The spider's
- * floor (240 here, as for the ship) is not decoded: 270 is what the threshold
- * gives for mode 0x21. It does not change the portals in Fingerdash (y 225) or
- * level 3001 (y 285), whose heights are above 270. Cube, robot and swing inherit.
- */
 export function cameraCenterForPortal(mode: Gamemode, portalY: number): number | null {
-  const gdY = portalY + GD_Y_OFFSET;
-  switch (mode) {
-    case "ship": case "ufo": case "wave": case "spider":
-      return (gdY < 270 ? 240 : Math.floor(gdY / 30) * 30) - GD_Y_OFFSET;
-    case "ball":
-      return (gdY < 240 ? 210 : Math.floor(gdY / 30) * 30) - GD_Y_OFFSET;
-    default:
-      return null; // cube/robot/swing inherit the current centre
-  }
+  const half = BAND_EDGE[mode];
+  if (half === undefined) return null;
+  return half + Math.max(90, Math.floor((portalY + GD_Y_OFFSET - half) / 30) * 30) - GD_Y_OFFSET;
 }
 
 /**

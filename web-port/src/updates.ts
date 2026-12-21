@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21i",
+    date: "21 Dec 2026",
+    title: "Portals, orbs and corridors",
+    items: [
+      "Fixed collisions when changing size or mode beside a block, and when teleporting through a wall.",
+      "Overlapping orbs now activate switches first and use only one jump per press.",
+      "Swing and spider corridors line up with their portals. Retrying clears the previous attempt's floor and ceiling checks.",
+    ],
+  },
+  {
     id: "2026-12-21h",
     date: "21 Dec 2026",
     title: "Moving slopes",

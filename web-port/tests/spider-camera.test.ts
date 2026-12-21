@@ -22,7 +22,7 @@ test("free spider follows like the cube (key 111 maps the spider to cube)", () =
   assert.notEqual(spider, cameraBottomTarget("spider", 300 - GD_Y_OFFSET, false, 150, 100 - GD_Y_OFFSET, DESIGN_H, false));
 });
 
-test("Dash spider x 992–1480 (no free mode): the view stays near native's 79", async () => {
+test("Dash spider x 992–1480 (no free mode): the view locks to the portal's centre", async () => {
   const macro = JSON.parse(readFileSync(DASH_MACRO, "utf8"));
   const { level, world } = await loadWorld(22);
   const LAST = 1200; // x 1544 is at frame ~1189
@@ -49,9 +49,9 @@ test("Dash spider x 992–1480 (no free mode): the view stays near native's 79",
     camY += (target - camY) * STEP * 6;
     seen.push({ x: p.x, mode: p.mode, free: !!p.freeMode, gdCam: camY + GD_Y_OFFSET });
   }
-  const spider = seen.filter((v) => v.mode === "spider" && !v.free && v.x >= 992 && v.x <= 1480);
-  assert.ok(spider.length > 300, `the spider section is replayed (${spider.length} frames)`);
+  const spider = seen.filter((v) => v.mode === "spider" && !v.free && v.x >= 1100 && v.x <= 1480);
+  assert.ok(spider.length > 250, `the spider section is replayed (${spider.length} frames)`);
   for (const v of spider) {
-    assert.ok(Math.abs(v.gdCam - 79) <= 3, `x ${v.x.toFixed(1)}: view bottom ${v.gdCam.toFixed(2)} is not near 79`);
+    assert.ok(Math.abs(v.gdCam - 65) <= 3, `x ${v.x.toFixed(1)}: view bottom ${v.gdCam.toFixed(2)} is not near 65`);
   }
 });

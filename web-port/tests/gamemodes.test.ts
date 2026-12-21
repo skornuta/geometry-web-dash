@@ -762,19 +762,16 @@ test("a spider with nothing above it lands on the mode's ceiling, not the level'
   const world = { near: () => [] } as never;
   const band = bandFor("spider", false)!;
   assert.ok(band, "the spider has a floor and ceiling band like the ball");
-  // measured from Fingerdash's real run: the spider rests exactly 106.5 from the camera centre
-  // (a 120 edge less its half-size 13.5)
-  // and its ceiling is 270 over that floor, not 240 (B's spike over the spider portal)
-  assert.equal(band.above, 136.5);
-  assert.equal(band.below, 106.5);
+  assert.equal(band.above, 121.5);
+  assert.equal(band.below, 121.5);
   const up = playerAt("spider", { y: 240, cameraYCenter: 240 });
   spiderTeleport(up, world);
   assert.equal(up.gravityFlipped, true);
-  assert.equal(up.y, 240 + 136.5, "teleport up with no ceiling stops at the band's top");
+  assert.equal(up.y, 240 + 121.5, "teleport up with no ceiling stops at the band's top");
   const down = playerAt("spider", { y: 300, cameraYCenter: 240, gravityFlipped: true });
   spiderTeleport(down, world);
   assert.equal(down.gravityFlipped, false);
-  assert.equal(down.y, 240 - 106.5, "teleport down with no floor stops at the band's bottom");
+  assert.equal(down.y, 240 - 121.5, "teleport down with no floor stops at the band's bottom");
   // a free-mode spider has no band: it keeps the old far fallbacks rather than sticking
   const free = playerAt("spider", { y: 240, cameraYCenter: 240, freeMode: true });
   spiderTeleport(free, world);
@@ -799,12 +796,12 @@ test("a free-mode portal's camera settings (112 / 113 / 114) stay until another 
   assert.equal(p.camEasing, 30);
 });
 
-test("the spider draws a floor and a ceiling 270 apart, the floor where its band rests", async () => {
+test("the spider draws a floor and a ceiling 270 apart around its centre", async () => {
   const { groundPair, bandFor } = await import("../src/gd/camera.ts");
-  assert.deepEqual(groundPair("spider", 1080), { floor: 960, ceiling: 1230 });
+  assert.deepEqual(groundPair("spider", 1080), { floor: 945, ceiling: 1215 });
   // the drawn pair is the one the spider stands on and hangs from: its reach is the same short of each
   const band = bandFor("spider", false)!;
-  assert.equal((1080 - band.below) - 960, 1230 - (1080 + band.above));
+  assert.equal((1080 - band.below) - 945, 1215 - (1080 + band.above));
   assert.deepEqual(groundPair("ship", 1080), { floor: 930, ceiling: 1230 });
   assert.deepEqual(groundPair("ball", 1080), { floor: 960, ceiling: 1200 });
   assert.equal(groundPair("cube", 1080), null);

@@ -93,7 +93,7 @@ import { BACK_LIMB_TINT } from "../gd/anim.ts";
 import { actionForKey } from "../gd/keybinds.ts";
 import { animFrame, createAnimPlayer, kickAnim, limbAnimRate, stepAnim, type LimbMode } from "../gd/player-anim.ts";
 import {
-  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, holdsCameraY, settleOpeningCamera, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap, maxGameplayY,
+  CAMERA_LEAD, CAM_MIN_Y, GD_Y_OFFSET, VIEW_H, holdsCameraY, settleOpeningCamera, cameraBottomTarget, cameraLeftFor, followRate, dualCameraBottom, resolveView, setLevelHeightCap,
 } from "../gd/camera.ts";
 import { toWorld } from "../game/frame.ts";
 import {
@@ -104,7 +104,7 @@ import { EndSequence } from "../gd/endSequence.ts";
 import { GhostTrail, ghostIcon, type GhostPose } from "../gd/ghostTrail.ts";
 import { easedValue } from "../gd/easing.ts";
 import { groupAnchor, moveWithCamera, proximityVolume, type SongRequest, type Trigger } from "../gd/triggers.ts";
-import { groundPair, scaledBandEdge, stepViewStaticPair } from "../gd/camera.ts";
+import { groundPair, stepViewStaticPair } from "../gd/camera.ts";
 import type { CustomLevel } from "../gd/gmd.ts";
 import {
   createEndViewTextures, drawEndFlash, drawEndGhosts, drawEndPortal, drawEndScreen, drawEndWorld,
@@ -746,10 +746,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   }
   applyNong();
   const songOffset = headerFloat(scene.level, "kA13", 0);
-  // the camera's height cap (see `maxGameplayY`): flat, or with Dynamic
-  // Level Height (kA37) from the level's highest object (in GD space, +90)
-  setLevelHeightCap(maxGameplayY(/(?:^|,)kA37,1(?:,|$)/.test(scene.level.rawHeader),
-    scene.level.objects.reduce((m, o) => Math.max(m, o.y), -Infinity) + GD_Y_OFFSET));
+  setLevelHeightCap(sim.killHeight + GD_Y_OFFSET);
   let musicStarted = false;
   /** Song triggers' prepared requests (key 399) by channel, for a load-prep trigger (400) */
   const prepared = new Map<number, { url: string[]; q: SongRequest }>();
@@ -2998,20 +2995,15 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     // The grounds follow the band: in the flying modes they sit 150 either side
     // of the camera centre (a ball 120), and in a dual `updateDualGround`'s
     // edge; otherwise the ground is the level floor and there is no ceiling.
-    {
-      const flying = (m: string) => m === "ship" || m === "ufo" || m === "wave" || m === "swing";
-      const edge = player.freeMode ? 0 : sim.dual && player.dualEdge ? player.dualEdge
-        : flying(player.mode) ? scaledBandEdge(150, zoom) : player.mode === "ball" ? scaledBandEdge(120, zoom) : 0;
+    if (!sim.triggers?.rt.options.hideGround) {
+      const edge = sim.dual && player.dualEdge;
       const centre = sim.dual
         ? (player.cameraYCenter + sim.dual.player.cameraYCenter) / 2
         : player.cameraYCenter;
-      // Options trigger 161 hides the ground (`toggleGroundVisibility`)
-      // the spider's pair is not centred: 270 apart, from the 240 band's floor
-      const spider = !player.freeMode && !sim.dual && player.mode === "spider" ? groundPair("spider", centre, zoom) : null;
-      if (sim.triggers?.rt.options.hideGround) { /* hidden */ }
-      else if (spider) scene.drawGround(vX, vY, zvW, zvH, spider.floor, spider.ceiling);
-      else if (edge > 0) scene.drawGround(vX, vY, zvW, zvH, Math.max(0, centre - edge), centre + edge);
-      else scene.drawGround(vX, vY, zvW, zvH);
+      const pair = player.freeMode || player.bandless ? null : edge
+        ? { floor: Math.max(0, centre - edge), ceiling: centre + edge }
+        : groundPair(player.mode, centre, zoom);
+      scene.drawGround(vX, vY, zvW, zvH, pair?.floor, pair?.ceiling);
     }
     layerClose(13);
 

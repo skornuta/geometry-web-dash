@@ -522,11 +522,6 @@ function spiderLanding(p: PlayerState, world: WorldView, rt: TriggerRuntime | un
 
   // How far it looks. Sideways, or a cube or robot (off a spider orb or pad):
   // 3000 either way, no lower than the ground (win 0x39454d-0x3945c7).
-  // Otherwise the mode's own ceiling or floor: outside a free section the
-  // spider is confined to the same kind of band as the ball - measured from
-  // Fingerdash's real run, it rests exactly 106.5 from the camera centre (a
-  // 120 edge less its half-size 13.5). A free spider (portal key 111) and a
-  // player outside any band keep the far fallbacks.
   let lo = 0, hi = LEVEL_CEILING;
   const band = p.freeMode || p.bandless ? null : bandFor(p.mode, p.mini, rt?.zoom ?? 1);
   if (p.sideways || p.mode === "cube" || p.mode === "robot") {
