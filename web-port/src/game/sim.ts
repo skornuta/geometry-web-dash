@@ -1546,6 +1546,7 @@ function stepOneCore(
     stepCollisionBlocks(s);
   }
   if (player.flipAge !== undefined) player.flipAge += dt;
+  if (player.modeAge !== undefined) player.modeAge += dt;
   const rt = s.triggers?.rt;
   if (rt?.cameraStatic && s.triggers) followStaticCamera(s, rt.cameraStatic);
   if (rt?.rotations.length) {
@@ -1853,7 +1854,9 @@ function stepCore(
     // only the cube and the robot die here, the ball and spider are held
     // (win 0x213cd0-0x213d18), and the flip window is 0.2 s (0x622d18)
     const safeFlip = player.mode === "ball" || player.mode === "spider"
-      || (player.flipAge !== undefined && player.flipAge < 0.2);
+      || (player.flipAge !== undefined && player.flipAge < 0.2)
+      // ...or of a gamemode change (0x213d3b-0x213d87)
+      || (player.modeAge !== undefined && player.modeAge < 0.2);
     if (player.y > hi) {
       if (g < 0) {
         if (player.yVel >= 0) { player.y = hi; player.yVel = 0; grounded = true; }

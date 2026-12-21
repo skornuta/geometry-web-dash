@@ -500,12 +500,16 @@ export function spiderTeleport(p: PlayerState, world: WorldView, rt?: TriggerRun
     // front edge; Fingerdash f9961: it ignores a column behind it that
     // overlaps its box by 7.7 and flies on to the platform above. (This made
     // Fingerdash complete its real run.)
-    if (c.x + c.hw <= p.x || c.x - c.hw >= p.x + half) continue;
+    // (the column is 1 longer than the half-box and its ends count: `[cx, cx +
+    // w/2 + 1]` by `intersectsRect`, win 0x394807)
+    if (c.x + c.hw < p.x || c.x - c.hw > p.x + half + 1) continue;
     // the face the player ends up resting against (block bottom when rising)
     const surface = g > 0 ? c.y - c.hh : c.y + c.hh;
     const land = surface - g * half;
     const dist = (land - p.y) * g;
-    if (dist > 0.001 && dist < best) {
+    // a landing up to 10 short of where it stands still counts (win
+    // 0x394bcf-0x394c20)
+    if (dist >= -10 && dist < best) {
       best = dist;
       landY = land;
     }

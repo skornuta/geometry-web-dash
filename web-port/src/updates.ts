@@ -23,6 +23,8 @@ export const CHANGELOG: readonly UpdateEntry[] = [
       "Orbs and pads with Reverse set now turn you round.",
       "A UFO flap off a slope gets the slope's boost.",
       "Hazard boxes kill on an exactly touching edge, as in the game.",
+      "The spider reaches a ceiling that starts up to 1 unit ahead of it, and one it is already up to 10 units into.",
+      "In dual mode, hitting the edge within a fifth of a second of a gamemode portal no longer kills.",
     ],
   },
   {

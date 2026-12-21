@@ -132,6 +132,8 @@ export interface PlayerState extends CubeState {
    * arms another one.
    */
   usedCustomRing: boolean;
+  /** seconds since the last gamemode change (win +0x7d8, stamped by every mode toggle) */
+  modeAge?: number;
   /** the teleport orb's own once-per-press latch (win +0x98d) */
   usedTeleportRing?: boolean;
   /** `m_lastGroundObject` (+0x838) and `m_snapDifference` (+0x800) — see snapjump.ts */
@@ -281,6 +283,7 @@ export function setGamemode(p: PlayerState, mode: Gamemode, speed = 311.58) {
   // and off (win 0x39a575, 0x39a8bc, 0x39aba8, 0x39b018)
   const flier = (m: Gamemode) => m === "ship" || m === "ufo" || m === "swing" || m === "wave";
   if (entering && (flier(p.mode) || flier(mode))) p.onGround = false;
+  if (entering) p.modeAge = 0;
   p.mode = mode;
   // A gamemode portal does not end a dash: `stopDashing` (win 0x396650) is the
   // only writer of the dashing flag (+0x9e4) and no mode toggle calls it - its
