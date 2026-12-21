@@ -150,7 +150,7 @@ export async function compare(levelId, macro, { csv = null, shift = SHIFT } = {}
     const g = byFrame.get(f);
     if (f === PROBE) {
       const p = s.player, rt = s.triggers?.rt;
-      console.log(`probe f${f}: p2=${s.dual ? s.dual.player.x.toFixed(2) + "," + s.dual.player.y.toFixed(2) + (s.dual.player.gravityFlipped ? "F" : "") + " v" + s.dual.player.yVel.toFixed(1) : "-"} p1F=${s.player.gravityFlipped} player (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) ${p.mode} vy=${p.yVel.toFixed(2)} ground=${p.onGround} orb=${s.touchedOrb?.id} queued=${p.queuedHold} dead=${s.dead}:${s.deathCause?.reason}:${s.deathCause?.id} ended=${s.ended} used=${[...s.usedPortals].slice(-4)} sideways=${s.player.sideways} rot=${((s.player.shipRot ?? 0) * 57.3).toFixed(1)} mini=${s.player.mini} slopeT=${s.player.slopeTime?.toFixed?.(3)}`);
+      console.log(`probe f${f}: p2=${s.dual ? s.dual.player.x.toFixed(2) + "," + s.dual.player.y.toFixed(2) + (s.dual.player.gravityFlipped ? "F" : "") + " v" + s.dual.player.yVel.toFixed(1) : "-"} p1F=${s.player.gravityFlipped} player (${p.x.toFixed(2)}, ${p.y.toFixed(2)}) ${p.mode} vy=${p.yVel.toFixed(2)} ground=${p.onGround} orb=${s.touchedOrb?.id} queued=${p.queuedHold} dead=${s.dead}:${s.deathCause?.reason}:${s.deathCause?.id} ended=${s.ended} used=${[...s.usedPortals].slice(-4)} sideways=${s.player.sideways} rot=${s.player.rotation.toFixed(1)} mini=${s.player.mini} slopeT=${s.player.slopeTime?.toFixed?.(3)}`);
       for (const c of world.near({ x: p.x, y: p.y, hw: 60, hh: 60 }, rt)) {
         if (Math.abs(c.y - p.y) > 90) continue;
         console.log(`  ${c.kind} id=${c.id} (${c.x.toFixed(2)}, ${c.y.toFixed(2)}) ${c.hw}x${c.hh}${c.slope ? " slope " + JSON.stringify(c.slope) : ""} groups=${c.groups}`);

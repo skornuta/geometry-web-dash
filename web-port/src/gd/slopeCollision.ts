@@ -107,6 +107,8 @@ export interface SlopeHost {
   hitGround(p: SlopePlayer, o: SlopeObject): void;
   /** `updateSlopeRotation(dt)` */
   updateSlopeRotation(p: SlopePlayer, dt: number): void;
+  /** the ball's roll on a ramp, `r` its multiplier (win 0x390b17-0x390b5b); optional */
+  rollOnSlope?(p: SlopePlayer, r: number): void;
   /** the collision-group event (`m1 0x29e3d4`); optional */
   collisionEvent?(p: SlopePlayer, id: number, top: boolean): void;
 }
@@ -734,6 +736,7 @@ function claimSlope(h: SlopeHost, p: SlopePlayer, o: SlopeObject, dt: number, c:
           p.rotationSpeed = f(deg / f(k * factor));
           if (p.isSideways) p.rotationSpeed = -p.rotationSpeed;
           p.isRotating = true;
+          h.rollOnSlope?.(p, r);
           return;
         }
         h.updateSlopeRotation(p, dt4);

@@ -18,15 +18,16 @@ import {
 import { collidedWithSlopeInternal, slopeCoveredFaces, type SlopePlayer } from "../gd/slopeCollision.ts";
 import type { SlopeObject } from "../gd/slopeCollision.ts";
 import {
-  CollisionWorld, circleVsCircle, cornersHitCircle, nearSlope, obbTouches, touchesInObjectFrame, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
+  CollisionWorld, circleVsCircle, cornersHitCircle, nearSlope, obbTouches, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
   slopeGradient, slopeLaunchVelocity, slopeUphill, CLIP_INSET, SLOPE_KEEP_VEL, SPECIAL_BLOCKS,
   type Box, type Collider, type Interactive,
 } from "./collision.ts";
 import {
-  PLAYER_SIZE, MINI_SCALE, KILL_HEIGHT, snapRotation, gravitySign, flipGravity,
+  PLAYER_SIZE, MINI_SCALE, KILL_HEIGHT, gravitySign, flipGravity,
 } from "../gd/physics.ts";
 import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
+import { landRotation, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
   applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
@@ -282,41 +283,6 @@ function followStaticCamera(s: SimState, cam: NonNullable<TriggerRuntime["camera
   const k = cam.dur > 0 ? easedValue(Math.min(1, cam.t / cam.dur), cam.type, cam.rate) : 1;
   p.cameraYCenter = cam.from + (target.y - cam.from) * k;
   if (s.dual) s.dual.player.cameraYCenter = p.cameraYCenter;
-}
-
-/**
- * The ship's sprite angle (`updateShipRotation` m1 0x382970 →
- * `updateRotation(dt, r)` m1 0x37a590): it eases toward the angle of the
- * step's own movement by `t = min(m_playerSpeed x 0.175 x 0.5 x dt, dt)`,
- * dt in 60 Hz frames, and does not retarget when the move is tiny.
- * Used for the ship's box against tilted hazards: Hexagon Force f20740, the
- * real ship slips past a 48-degree spike its upright box clips by 0.93.
- */
-function easeShipRotation(p: PlayerState, dx: number, dy: number, dt: number, speed: number, modeMult = 0.5) {
-  // dt as the whole 60 Hz frame: the rotation is handed the frame's delta on
-  // every physics substep (the per-substep 0.25 eases 4x too slowly — it
-  // leaves Hexagon Force f20740's ship clipping the spike; 1.0 clears it,
-  // resync 33 -> 32). APPROXIMATION: inferred, not read from the caller.
-  // the wave fits the substep dt as decoded (Deadlocked f17894: the 45° solo
-  // portal is met while the wave is still turning); the ship needs 4x that
-  const frames = modeMult === 1 ? dt * 60 : 1;
-  if (dx * dx + dy * dy < 1.2 * frames * (dt * 60) ** 2) return;
-  const target = Math.atan2(dy, dx);
-  const row = SPEED_PHYSICS.find((r) => Math.abs(r.xVel * r.mult * 60 - speed) < 0.01) ?? SPEED_PHYSICS[1];
-  // The wave has its own rate in `updateShipRotation` (m1 0x382bb0): 0.25 per
-  // 60 Hz frame at normal size, 0.4 when mini (`[0x9a0] != 1`), a quarter of
-  // that while it slides on the ground (`[0x650]`, 0x382cbc) — not the ship's
-  // speed-scaled one. The turn is a slerp (m1 0x22515c) along the shorter arc.
-  // Theory of Everything 2 f20490 (native capture 2026-09-29): the mini wave
-  // must be most of the way round to its new path to miss portal 12.
-  const t = modeMult === 1
-    ? Math.min((p.mini ? 0.4 : 0.25) * (p.onGround ? 0.25 : 1) * frames, frames)
-    : Math.min(row.mult * 0.175 * modeMult * frames, frames);
-  const cur = p.shipRot ?? 0;
-  let d = target - cur;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d < -Math.PI) d += 2 * Math.PI;
-  p.shipRot = cur + d * t;
 }
 
 interface ForceBlock {
@@ -1249,7 +1215,7 @@ function fireTouchedOrb(
     spiderOrbJump(player, world, s.triggers?.rt, it.props);
     pushSpiderDash(root, slot, player, player.x, fromY);
     player.holdSpent = true;
-  } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
+  } else if (!activateOrb(it.id, player, s.run.speed, it.props, !player.freshPress)) return false;
   linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
   // the click went to the ring: a UFO does not flap on it as well. Under a
@@ -1646,22 +1612,41 @@ function stepOneCore(
   // min(1, warp)/240 (win 0x2377db: 1.0 @622c24, 1/240 @622be8). A warp above
   // 1 keeps the 1/240 step and the frame runs more of them (`timeWarpSteps`).
   if (rt) dt *= Math.min(1, rt.timeWarp);
+  // `m_playerSpeed` (+0x9f4); a ball takes its roll afresh when it changes
+  // (`updateTimeMod` win 0x3a1059-0x3a1099)
+  const rotSpeed = (SPEED_PHYSICS.find((r) => Math.abs(r.xVel * r.mult * 60 - s.run.speed) < 0.01) ?? SPEED_PHYSICS[1]).mult;
+  if (player.rotSpeed !== rotSpeed) {
+    player.rotSpeed = rotSpeed;
+    if (player.mode === "ball" && !player.dash) { stopRotation(player); runBallRotation(player, 1); }
+  }
+  const w = { x: player.x, y: player.y };
+  player.rotLanded = false;
   paySyncOffset(player, s.run.speed, dt);
   if (isIdentity(player)) {
     stepCore(s, world, dt, holding, onDual, skipTriggers, root);
-    applyQueuedReverse(player);
-    return;
+  } else {
+    const view = viewFor(world, player);
+    const l = toLocal(player, w.x, w.y);
+    player.x = l.x; player.y = l.y;
+    try {
+      stepCore(s, view, dt, holding, onDual, skipTriggers, root);
+    } finally {
+      const back = toWorld(player, player.x, player.y);
+      player.x = back.x; player.y = back.y;
+    }
   }
-  const view = viewFor(world, player);
-  const w = { x: player.x, y: player.y };
-  const l = toLocal(player, w.x, w.y);
-  player.x = l.x; player.y = l.y;
-  try {
-    stepCore(s, view, dt, holding, onDual, skipTriggers, root);
-  } finally {
-    const back = toWorld(player, player.x, player.y);
-    player.x = back.x; player.y = back.y;
-    applyQueuedReverse(player);
+  applyQueuedReverse(player);
+  // the node turns after the step's collisions (win 0x23866d), by the step in
+  // 60 Hz frames
+  if (!s.dead) {
+    // a portal met while the ball rests on a block comes before that block in
+    // the game's pass, so `hitGround` has the last word on the roll
+    if (player.rotLanded && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
+    updateRotation(player, dt * 60, {
+      dx: player.x - w.x, dy: player.y - w.y,
+      onSlope: !!player.ns?.isOnSlope, wasOnSlope: !!player.ns?.wasOnSlope,
+      slopeAngle: (player.ns?.slopeRotation ?? 0) * 57.295780181884766,
+    });
   }
 }
 
@@ -1715,7 +1700,7 @@ function stepCore(
   player.freshPress = false;
   // a player about to jump is not carried: `stepPlayer` must run first
   const wasOnGround = player.onGround;
-  const preX = player.x, preY = player.y;
+  const preY = player.y;
   const acted = stepPlayer(player, dt, run.speed, input);
   consumed = acted || consumed;
   // the jump's event (`updateJump`, win 0x38bf52 / 0x38c88d / 0x38c954): cube
@@ -1724,12 +1709,16 @@ function stepCore(
     const ev = JUMP_EVENT[player.mode];
     if (ev) gameEvent(s.triggers.rt, ev, 0, s === root ? 1 : 2);
   }
-  // the collision pass sees the angle from before this step's turn: the game
-  // turns the sprite after its collisions (ToE 2 f20490-20491, native capture)
-  const rotForPass = player.shipRot ?? 0;
-  if (player.mode === "ship" || player.mode === "wave") {
-    easeShipRotation(player, player.x - preX, player.y - preY, dt, run.speed, player.mode === "ship" ? 0.5 : 1);
-  } else player.shipRot = 0;
+  /**
+   * The player's box against a tilted object: the object's rect, then the two
+   * oriented boxes both ways (hazards win 0x214813-0x2148c8, the rest
+   * 0x214b09-0x214bc8). The player's turns with its node (`updateOrientedBox`
+   * win 0x1a1570 -> `getRotation`), which this pass still holds from before
+   * the step's own turn (win 0x23866d). Upright while the gameplay is turned.
+   */
+  const touchesTilted = (box: Box, o: Box & { obb?: Collider["obb"] }) =>
+    Math.abs(box.x - o.x) <= box.hw + o.hw && Math.abs(box.y - o.y) <= box.hh + o.hh
+      && obbTouches(box, -player.rotation * Math.PI / 180, o);
   // **The platform carries only a player who stays on it**: Dash f3105, an
   // upside-down cube jumps off a descending ceiling and the real jump is the
   // bare jump velocity, with none of the platform's 0.109 for that step.
@@ -1824,7 +1813,7 @@ function stepCore(
     else if (player.y > hi) {
       player.y = hi;
       if (player.yVel >= 0) player.yVel = 0;
-      if (player.gravityFlipped) player.onGround = true;
+      if (player.gravityFlipped) { player.onGround = true; landRotation(player, false, false); }
     }
     // **The floor is applied too, and leaving it off was a real bug.** An
     // earlier note here said the floor "blocks level 16's ship section outright
@@ -1841,12 +1830,14 @@ function stepCore(
     if (player.y < lo) {
       player.y = lo;
       player.yVel = 0;
-      if (!player.gravityFlipped) player.onGround = true;
+      if (!player.gravityFlipped) { player.onGround = true; landRotation(player, false, false); }
     }
   }
 
   // the player can only be "on ground" while something is under it
   let grounded = false;
+  /** landed on the level's ground plane, which the game tests before any object */
+  let onPlane = false;
   /** pushed along a ramp's wrong side this step (see `slopeBumpRide`) */
   let bumpRide = false;
   /** riding a ramp this step (drives the slope launch below) */
@@ -1876,6 +1867,7 @@ function stepCore(
       player.y = floorHalf;
       player.yVel = 0;
       grounded = true;
+      onPlane = true;
     }
   }
 
@@ -1997,7 +1989,7 @@ function stepCore(
   for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
     if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
         propFloat(it.props, P.Y, player.y) + propFloat(it.props, P.TELEPORT_Y_OFFSET, 0) !== player.y &&
-        (it.obb && player.mode === "wave" ? obbTouches(padBox, rotForPass, it) : touchesRect(padBox, it))) spawnTeleport = true;
+        (it.obb && !turned ? touchesTilted(padBox, it) : touchesRect(padBox, it))) spawnTeleport = true;
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
     if (it.id === 67 && !gravityPadFaces(it, player)) { padsRefused.add(it.index); continue; }
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
@@ -2066,7 +2058,7 @@ function stepCore(
     nativePreCollision(ns);
     const box = player.mode === "wave" ? 10 : player.mode === "spider" ? 30 * SPIDER_SIZE : 30;
     slopeView = slopePlayerView(player, ns, { dartSlide, hitHead, size: box * sizeScale, speed: run.speed, held: holding && !player.holdSpent });
-    const host = slopeHost(nativeOut);
+    const host = slopeHost(nativeOut, player);
     const cache = slopeCache(world);
     for (const c of near) {
       if (!c.slope || c.kind === "hazard") continue;
@@ -2255,8 +2247,7 @@ function stepCore(
   };
   for (const it of world.nearInteractives(pb0, s.triggers?.rt, true)) {
     if (!EARLY_PORTAL(it)) continue;
-    if (!(it.obb && player.mode === "wave" ? obbTouches(pb0, rotForPass, it)
-      : it.obb && it.kind === "speed" ? touchesInObjectFrame(pb0, it) : touchesRect(pb0, it))) continue;
+    if (!(it.obb && !turned ? touchesTilted(pb0, it) : touchesRect(pb0, it))) continue;
     firePortal(it, true);
     if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
   }
@@ -2267,7 +2258,7 @@ function stepCore(
   // tested against the player at the exit (0x214494, 0x2147c0).
   const teleporting = world.nearInteractives(pb0, s.triggers?.rt, true).some((it) =>
     (it.id === 747 || it.id === 2902) && it.kind === "portal" && !s.usedPortals.has(it.index)
-    && (it.obb && player.mode === "wave" ? obbTouches(pb0, rotForPass, it) : touchesRect(pb0, it)));
+    && (it.obb && !turned ? touchesTilted(pb0, it) : touchesRect(pb0, it)));
 
   // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
   // wave sliding onto D-blocked floor rests 5 above it, not 15
@@ -2455,9 +2446,7 @@ function stepCore(
   const hb: Box = { x: player.x, y: player.y, hw: modeHalf * debugFlags.hazardScale, hh: modeHalf * debugFlags.hazardScale };
   for (const c of teleporting ? [] : near) {
     if (c.kind !== "hazard") continue;
-    // the ship's box turns with it against a tilted hazard (see `easeShipRotation`)
-    const hit = c.obb && c.radius === undefined && player.mode === "ship" && player.shipRot
-      ? obbTouches(hb, player.shipRot, c) : hitsHazard(hb, c);
+    const hit = c.obb && c.radius === undefined && !turned ? touchesTilted(hb, c) : hitsHazard(hb, c);
     if (hit) { die(s, "hazard", c.id); return; }
   }
 
@@ -2516,8 +2505,10 @@ function stepCore(
     grounded = false;
   }
   if (grounded) {
-    if (!player.onGround && (player.mode === "cube" || player.mode === "robot")) {
-      player.rotation = snapRotation(player.rotation);
+    // (a pad that fired after this step's landing has already started its spin)
+    if (!(player.yVel * g > 0)) {
+      landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
+      player.rotLanded = !onPlane;
     }
     player.onGround = true;
     player.groundGrace = 0;
@@ -2626,20 +2617,7 @@ function stepCore(
     // dual portals — the latter's 4.9-5.8 fit contains the real 5). Resync
     // 49 -> 48: Blast Processing and Fingerdash gain, Deadlocked f867 and Dash
     // f20237 (mini/2.2 wave cases) do not — see BUGS.
-    // **A wave's rect turns with its path** when it meets a tilted object
-    // (`OBB2D` both ways): an upright square reaches a tilted portal sooner
-    // than one angled along the wave's diagonal. Fingerdash f15957 (its last
-    // fault) and Deadlocked's tilted portals; resync 37 -> 36.
-    // APPROXIMATION (A50): a tilted **speed** portal meets the player's rect
-    // taken in the portal's own frame (as if turned with it) — Deadlocked
-    // f8959, a mini ball reaches the 53° portal 201 two steps after the
-    // plain oriented test says; the same test for every tilted interactive
-    // costs three faults elsewhere (BUGS PHY-95)
-    const inside = it.obb && player.mode === "wave"
-      ? obbTouches(cur, rotForPass, it)
-      : it.obb && it.kind === "speed"
-        ? touchesInObjectFrame(cur, it)
-        : touchesRect(cur, it);
+    const inside = it.obb && !turned ? touchesTilted(cur, it) : touchesRect(cur, it);
     if (!inside) continue;
     // GJBaseGameLayer::gravBumpPlayer (m1 0x1006dc) rejects a blue pad
     // unless isFacingDown() matches the player's gravity. The facing test

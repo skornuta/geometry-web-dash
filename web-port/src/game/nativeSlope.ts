@@ -13,6 +13,7 @@
 import type { Collider } from "./collision.ts";
 import type { PlayerState } from "../gd/gamemodes.ts";
 import { RAW_VELOCITY, SPEED_PHYSICS, SPEEDS } from "../gd/physics.ts";
+import { boostRotation, runBallRotation, spinPlayer, stopRotation, turnToSlope } from "../gd/playerRotation.ts";
 import {
   round3, type Rect, type SlopeHost, type SlopeObject, type SlopePlayer,
 } from "../gd/slopeCollision.ts";
@@ -174,14 +175,15 @@ export interface SlopeOutcome {
   strips: Rect[];
 }
 
-export function slopeHost(out: SlopeOutcome): SlopeHost {
+export function slopeHost(out: SlopeOutcome, player?: PlayerState): SlopeHost {
   return {
     collideSolid(_p, _o, r) { out.strips.push(r); },
     destroyPlayer() { out.died = true; throw DIED; },
     // `hitGround` lands the player: velocity zeroed (the routine restores a
     // real rise afterwards), on the ground
     hitGround(p) { p.yVelocity = 0; p.isOnGround = true; out.grounded = true; },
-    updateSlopeRotation() { /* visual */ },
+    updateSlopeRotation(p, dt) { if (player) turnToSlope(player, dt, p.slopeRotation * 57.295780181884766); },
+    rollOnSlope(_p, r) { if (player) { stopRotation(player); runBallRotation(player, r); } },
   };
 }
 export const DIED = Symbol("died");
@@ -218,6 +220,7 @@ export function nativePostCollision(p: PlayerState, ns: NativeSlopeState, view: 
         p.onGround = false;
         ns.isOnGround2 = false;
         launched = true;
+        boostRotation(p);
       }
     } else {
       const fallAway = flip ? s0 > 0 : s0 < 0;
@@ -226,6 +229,8 @@ export function nativePostCollision(p: PlayerState, ns: NativeSlopeState, view: 
         const d0 = flip ? ns.currentSlopeYVelocity : -ns.currentSlopeYVelocity;
         view.yVelocity = round3(d0);
         p.onGround = false;
+        // win 0x38da9c-0x38db5e
+        spinPlayer(p);
       }
     }
     ns.slopeVelocity = 0;

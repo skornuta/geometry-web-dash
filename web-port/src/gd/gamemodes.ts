@@ -9,11 +9,12 @@
 // The cube branch is numerically identical to physics.ts `integrate()` when
 // the player is not mini (physics.test.ts pins that behaviour).
 import {
-  TERMINAL_VELOCITY, ROTATION_SPEED, RAW_VELOCITY, speedConstants, SPEEDS,
-  quantizeVelocity, advanceX, advanceY, gravitySign, flipGravity, snapRotation,
+  TERMINAL_VELOCITY, RAW_VELOCITY, speedConstants, SPEEDS,
+  quantizeVelocity, advanceX, advanceY, gravitySign, flipGravity,
   type CubeState,
 } from "./physics.ts";
 import { DEFAULT_CAMERA_Y_CENTER } from "./camera.ts";
+import { runBallRotation, spinPlayer, stopRotation } from "./playerRotation.ts";
 
 export type Gamemode =
   | "cube" | "ship" | "ball" | "ufo" | "wave" | "robot" | "spider" | "swing";
@@ -85,8 +86,20 @@ export interface PlayerState extends CubeState {
   slopeBumpLaunch?: boolean;
   /** the last bump held the player at the ramp's ledge */
   slopeBumpLedge?: boolean;
-  /** the ship's eased sprite angle, radians CCW (see `easeShipRotation`) */
-  shipRot?: number;
+  /** `m_rotationSpeed` (+0x720), degrees per second — see gd/playerRotation.ts */
+  rotRate?: number;
+  /** +0x728 and +0x729: a spin is running; the ball's switch spin */
+  rotating?: boolean;
+  rotating2?: boolean;
+  /** +0x668 and +0x724: the ball's roll has its own multiplier */
+  rotBall?: boolean;
+  rotMult?: number;
+  /** `m_isOnGround2` (+0xa0c), as the rotation reads it */
+  rotGround?: boolean;
+  /** `hitGround` ran this step */
+  rotLanded?: boolean;
+  /** `m_playerSpeed` (+0x9f4): 0.7, 0.9, 1.1, 1.3 or 1.6 */
+  rotSpeed?: number;
   /** `[0xa31]`: the game is in dual mode (see `dualSlow`) */
   inDual?: boolean;
   /**
@@ -290,6 +303,23 @@ export function setGamemode(p: PlayerState, mode: Gamemode, speed = 311.58) {
   const flier = (m: Gamemode) => m === "ship" || m === "ufo" || m === "swing" || m === "wave";
   if (entering && (flier(p.mode) || flier(mode))) p.onGround = false;
   if (entering) p.modeAge = 0;
+  if (entering) {
+    // every mode toggle stops the spin. Leaving the ball stands the icon up
+    // (`toggleRollMode` win 0x39b68b-0x39b6bf); the fliers' toggles, on and
+    // off, and entering the robot or spider zero it (win 0x39a534-0x39a56f,
+    // 0x39a87b, 0x39ab67, 0x39afd9, 0x39b78b-0x39b7aa, 0x39bb27-0x39bb4a)
+    stopRotation(p);
+    if (p.mode === "ball") p.rotation = p.gravityFlipped ? 180 : 0;
+    if (flier(p.mode) || flier(mode) || mode === "robot" || mode === "spider") p.rotation = 0;
+    if (flier(p.mode) || flier(mode)) p.rotGround = false;
+    // leaving a flier or the spider puts the cube back, spinning (win 0x39b2e0,
+    // from 0x39a7f1, 0x39aae1, 0x39ad60, 0x39b27f and 0x39bdd7); a spider that
+    // becomes a ball leaves rolling (Dash f2009)
+    if ((mode === "cube" && (flier(p.mode) || p.mode === "spider")) || (mode === "ball" && p.mode === "spider")) {
+      p.mode = mode;
+      spinPlayer(p, 1, false);
+    }
+  }
   p.mode = mode;
   // A gamemode portal does not end a dash: `stopDashing` (win 0x396650) is the
   // only writer of the dashing flag (+0x9e4) and no mode toggle calls it - its
@@ -303,11 +333,6 @@ export function setGamemode(p: PlayerState, mode: Gamemode, speed = 311.58) {
   // ...and so does entering a swing (Dash f3879: -42.4 -> -21.4 in the
   // time-warped native run)
   if (entering && (mode === "ship" || mode === "ufo" || mode === "swing")) p.yVel /= 2;
-  if (entering && mode === "ship") {
-    p.rotation = 0;
-  } else {
-    p.rotation = snapRotation(p.rotation);
-  }
 }
 
 /** terminal fall clamp (raw +/-15, i.e. 810 world) */
@@ -402,6 +427,8 @@ export function stopDash(p: PlayerState) {
   p.yVel = 0;
   p.dash = 0;
   p.dashEnding = false;
+  // `stopDashing` win 0x396c5e-0x396c95: the ball takes up its roll
+  if (p.mode === "ball") runBallRotation(p, 1);
 }
 
 /**
@@ -529,12 +556,15 @@ function stepCube(
     input.jumped = true;
     afterGravity = !input.pressed;
     if (!input.onOrb) { p.queuedHold = false; consumed = true; }
+    // win 0x38beca-0x38bee9
+    spinPlayer(p);
   }
   p.x = advanceX(p.x, speed * dt);
   if (!afterGravity) p.yVel = quantizeVelocity(p.yVel - speedConstants(speed).gravity * gMod(p) * dt * g);
   clampTerminal(p, g);
   p.y = advanceY(p.y, p.yVel * dt);
-  if (!p.onGround) p.rotation += ROTATION_SPEED * dt * g;
+  // a cube falling faster than 0.25 a frame starts to spin (win 0x38c358-0x38c40c)
+  if (p.yVel * g < -13.5 && !p.rotating && !p.ns?.isOnSlope) spinPlayer(p, 1, false);
   return consumed;
 }
 

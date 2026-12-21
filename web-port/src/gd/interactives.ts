@@ -7,6 +7,7 @@ import { P, propBool, propFloat, propInt } from "./props.ts";
 import { SPEEDS, MINI_SCALE, gravitySign, flipGravity, speedConstants, quantizeVelocity } from "./physics.ts";
 import { setGamemode, type Gamemode, type PlayerState } from "./gamemodes.ts";
 import { bandFor, cameraCenterForPortal } from "./camera.ts";
+import { rotationPerTick, runBallRotation2, spinPlayer, stopRotation } from "./playerRotation.ts";
 import type { TriggerRuntime } from "./triggers.ts";
 import type { WorldView } from "../game/frame.ts";
 import { PLAYER_HALF, type Box } from "../game/collision.ts";
@@ -107,8 +108,9 @@ export function applyPortal(
       // (ToE f3285, f11491; Electrodynamix f7032). The mode split is fitted.
       if ((groundLift || (p.mode !== "ufo" && p.mode !== "robot")) && p.mini && p.onGround) p.y += (15 - 15 * MINI_SCALE) * gravitySign(p);
       p.mini = false;
+      sizeRoll(p);
       break;
-    case 101: p.mini = true; break;
+    case 101: p.mini = true; sizeRoll(p); break;
     case 286: case 287: onDual?.(); break;
     // Teleport: the destination is **absolute**, measured from the *portal*, not
     // from the player — `getPortalTargetPos` returns
@@ -253,9 +255,34 @@ export function dashSlope(rotation: number, sideways: boolean, reversed: boolean
   return vy / Math.abs(vx) + 0; // no -0 for a flat dash
 }
 
+/** win 0x3a0cba-0x3a0cff: a rolling ball's rate is set afresh for its new size */
+function sizeRoll(p: PlayerState) {
+  if (p.mode === "ball" && p.rotating) spinPlayer(p, 1, false);
+}
+
+/** `ringJump` win 0x399520-0x399566 and 0x399920-0x39996b: the cube spins afresh, the ball takes its switch spin */
+function ringSpin(p: PlayerState) {
+  p.rotGround = false;
+  if (p.mode === "ball") runBallRotation2(p);
+  else spinPlayer(p);
+}
+
 export function activateOrb(
   id: number, p: PlayerState, speed: number = SPEEDS[1], props?: Map<number, string>,
+  /** the button was already down when the ring was met */
+  late = false,
 ): boolean {
+  // a ring met with the button already down fires inside the game's collision
+  // pass, before that tick's `updateRotation`; here it fires at the top of the
+  // next step, so the tick already turned at the old rate is turned again at
+  // the new one
+  const before = rotationPerTick(p);
+  const fired = ringJump(id, p, speed, props);
+  if (fired && late && !p.dash) p.rotation = Math.fround(p.rotation + rotationPerTick(p) - before);
+  return fired;
+}
+
+function ringJump(id: number, p: PlayerState, speed: number, props?: Map<number, string>): boolean {
   // The drop orb returns early in the original, *before* the mini and
   // ball/spider scaling, so it alone is an absolute speed.
   // `ringJump` also does `setIsOnGround(false)` for every ring
@@ -270,6 +297,7 @@ export function activateOrb(
     // `ringJump` win 0x399982: the drop ring (type 32) sets the launch flag
     // (+0x952) as the red ring does, so a flier leaves it past its speed cap
     p.noClamp = true;
+    ringSpin(p);
     return true;
   }
   if (id === 1704 || id === 1751) {
@@ -281,6 +309,10 @@ export function activateOrb(
     // win 0x395a7a-0x395a8c, `isFlipX`)
     const rot = props ? propFloat(props, P.ROTATION, 0) + (propBool(props, P.FLIP_X) ? 180 : 0) : 0;
     p.dashSlope = dashSlope(rot, p.sideways, p.reversed);
+    // `startDashing` win 0x39596c-0x395979 stops the spin; the node lies along
+    // the dash (the recordings' r: 0 on a level dash, 315 on a 45 degree climb)
+    stopRotation(p);
+    p.rotation = Math.fround(-Math.atan(p.dashSlope) * 180 / Math.PI);
     return true;
   }
   if (id === 3006) return false;                 // teleport orb: render only
@@ -323,6 +355,7 @@ export function activateOrb(
   // (0x3fe3333340000000); no other mode is scaled
   if (p.mode === "ball" || p.mode === "spider") p.yVel *= 0.7;
   else if (p.mode === "swing") p.yVel *= 0.6;
+  ringSpin(p);
 
   if (id === 84) flipGravity(p, !p.gravityFlipped);
   // **The red ring is a launch.** `ringJump` sets the launch flag (+0x952) for
@@ -416,6 +449,8 @@ export function activatePad(id: number, p: PlayerState) {
   // pad's launch with the (weaker) jump velocity — the pad looks like it barely
   // did anything when you hold the button over it.
   p.onGround = false;
+  // `propellPlayer` win 0x39f922-0x39f964
+  spinPlayer(p);
   if (id === 67) flipGravity(p, !p.gravityFlipped);
 }
 
