@@ -15,7 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
-    id: "2026-12-21i",
+    id: "2026-12-21l",
+    date: "21 Dec 2026",
+    title: "The level floor in free mode",
+    items: [
+      "With no corridor (free mode, or after a sideways section), any upside-down player that reaches the level floor dies, as in the game. Ship, UFO, swing, ball and wave used to survive it.",
+      "Inside a corridor the level floor is no longer checked at all, so an upside-down spider whose corridor floor is the level floor lives.",
+    ],
+  },
+  {
+    id: "2026-12-21k",
     date: "21 Dec 2026",
     title: "Gamemode and size portals, and several orbs at once",
     items: [
