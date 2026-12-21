@@ -1341,6 +1341,10 @@ function testedBefore(s: SimState, a: number, b: number): boolean {
   return a < b;
 }
 
+/** portals that change neither the player's mode nor its size, and are not teleports */
+const EARLY_PORTAL = (it: Interactive): boolean => (it.kind === "portal" || it.kind === "speed")
+  && it.id !== 747 && it.id !== 2902 && it.id !== 99 && it.id !== 101 && !GAMEMODE_PORTALS[it.id];
+
 /** `GJBaseGameLayer::flipGravity` (win 0x212b7b-0x212bd9) compares every mode flag but the wave's */
 function sameDualMode(a: PlayerState, b: PlayerState): boolean {
   const m = (p: PlayerState) => p.mode === "wave" ? "cube" : p.mode;
@@ -1773,7 +1777,7 @@ function stepCore(
   // counts into player 1's state
   if (input.jumped) root.jumps++;
 
-  const g = gravitySign(player);
+  let g = gravitySign(player);
   const sizeScale = player.mini ? MINI_SCALE : 1;
   // Landing still uses the full-size box (the cube's 30x30 is what snaps onto
   // block tops); the *hitbox* that kills shrinks per gamemode.
@@ -1991,13 +1995,17 @@ function stepCore(
   // first. Same rules as the main pass below, which then skips these.
   let spawnTeleport = false;
   const padsFired = new Set<number>();
+  /** gravity pads that faced the wrong way when the walk reached them */
+  const padsRefused = new Set<number>();
+  /** the first portal of the walk that turned gravity over */
+  let flippedAt = Infinity;
   const padBox: Box = player.mode === "wave" ? ib : b;
   for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
     if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
         propFloat(it.props, P.Y, player.y) + propFloat(it.props, P.TELEPORT_Y_OFFSET, 0) !== player.y &&
         (it.obb && player.mode === "wave" ? obbTouches(padBox, rotForPass, it) : touchesRect(padBox, it))) spawnTeleport = true;
     if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
-    if (it.id === 67 && !gravityPadFaces(it, player)) continue;
+    if (it.id === 67 && !gravityPadFaces(it, player)) { padsRefused.add(it.index); continue; }
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
       const wasFlipped = player.gravityFlipped;
       firePad(s, root, it, player, wasFlipped, world);
@@ -2138,6 +2146,104 @@ function stepCore(
       }
     }
   }
+
+  // **Portals that leave the player's box alone act inside the walk, before
+  // the solids are resolved** (`collisionCheckObjects`, win 0x214a57-0x214a7d:
+  // types 0 and 0x15 are only collected, at 0x215f33, and resolved after the
+  // walk, at 0x2144f0). Slopes are met in that walk too (0x215e73) and are
+  // all taken first here: Dash f5191, a speed portal crossed on a ramp's last
+  // step leaves that step's ramp on the old speed.
+  // APPROXIMATION: gamemode and size portals stay after the solids — the
+  // runs resolve that step's solids on the old box (ToE 2 f20491, Deadlocked
+  // f8504, and the `lift` cases below)
+  const wh = 5 * sizeScale, sh = 15 * SPIDER_SIZE * sizeScale;
+  const pb0: Box = player.mode === "wave" ? { x: b.x, y: b.y, hw: wh, hh: wh }
+    : player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : { ...b };
+  /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
+  let passBox: Box = pb0;
+  const startedWave = player.mode === "wave";
+  const firePortal = (it: Interactive, lift: boolean) => {
+    // once per portal per attempt
+    if (s.usedPortals.has(it.index)) return;
+    s.usedPortals.add(it.index);
+    // Dual (286) / solo (287). Only player 1 owns the partner — a partner
+    // crossing the same portal must not spawn a third player, which is
+    // why this is skipped for the partner's own pass.
+    if (!skipTriggers) {
+      if (it.id === 286 && !s.dual) { s.dual = spawnDual(s, it.y); note(s, "dual on"); }
+      else if (it.id === 287 && s.dual) { s.dual = undefined; note(s, "dual off"); }
+    }
+    const before = player.y;
+    const anchor = player.cameraYCenter;
+    const wasFlipped = player.gravityFlipped;
+    applyPortal(it.id, it.props, player, run, onDual, undefined, lift);
+    // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
+    if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
+    if (startedWave && passBox === pb0 && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
+      const half = 15 * (player.mini ? MINI_SCALE : 1) * (player.mode === "spider" ? SPIDER_SIZE : 1);
+      passBox = { x: b.x, y: b.y, hw: half, hh: half };
+    }
+    // **A dual keeps the pair on opposite gravity.** `GJBaseGameLayer::
+    // flipGravity` (m1 0xfd41c): when the flip changes the player and the
+    // two are in the same mode (and the level is not two-player, kA10),
+    // the other player gets `flipGravity(!flip)` too — halving included.
+    // Hexagon Force f13494: player 1 crosses a normal-gravity portal and
+    // the real player 2 flips (and halves) on the same frame.
+    // A gravity flip on a moving block turns that block into the
+    // ceiling that pushes the player (Dash f6857: a sideways ball riding
+    // group 300 flipped back by portal 81 is pushed off it at -1 raw,
+    // as a UFO under a descending block is — PHY-97)
+    if (player.gravityFlipped !== wasFlipped && s.ground) {
+      s.ceiling = { index: s.ground.index, y: s.ground.y, py: player.y, hw: b.hw, anyMode: true };
+      s.ground = null;
+    }
+    const partner = s === root ? root.dual : root;
+    // (not once an Options trigger has unlinked dual gravity, key 160:
+    // `flipGravity` win 0x212b3f reads layer+0x860 first)
+    if ((it.id === 10 || it.id === 11) && partner && player.gravityFlipped !== wasFlipped
+      && sameDualMode(partner.player, player) && !root.triggers?.rt.options.unlinkDualGravity) {
+      flipGravity(partner.player, !player.gravityFlipped);
+      // The partner then meets the portal on its own pass this frame
+      // and, being on the other gravity now, flips back — flipping player
+      // 1 back in turn. That is the real run: player 1 is halved twice
+      // (65.66 -> 32.83, leaving at 39.4 on f13495) and so is player 2.
+    }
+    // **Inside a dual, a gamemode portal does not move the band to its
+    // own centre**: `updateDualGround` works it out again on the dual
+    // portal's y, for the taller of the two modes (`dualAnchor`) — measured
+    // on level 16's dual ship (x=12800..13700): each player crosses its
+    // own ship portal (centres 450 and 330), yet the real player 1 flies
+    // exactly 255..525, which is 390 ± 135 with 390 the dual's anchor.
+    // Taking each portal's own centre put player 2's floor 60 units low
+    // and its ceiling in the middle of the corridor.
+    if (s.dual || root !== s) {
+      const other = s === root ? root.dual?.player : root.player;
+      if (other && GAMEMODE_PORTALS[it.id]) player.dualGroundless = other.dualGroundless = false;
+      if (player.dualPortalY !== undefined && other && GAMEMODE_PORTALS[it.id]) {
+        // `updateDualGround` on the mode change: both players' band moves
+        const c = dualAnchor(player.dualPortalY, player.mode, other.mode);
+        player.cameraYCenter = c;
+        other.cameraYCenter = c;
+      } else player.cameraYCenter = anchor;
+    }
+    // the view's centre inside a dual: a ball portal sets it with the dual's 270 height
+    // (`cameraCenterForDualBall`); any other mode change returns it to the dual's anchor
+    if (s === root && s.dual && GAMEMODE_PORTALS[it.id]) {
+      player.dualCamCentre = GAMEMODE_PORTALS[it.id] === "ball"
+        ? cameraCenterForDualBall(propFloat(it.props, P.Y, player.y)) : undefined;
+    }
+    if (it.id === 287) player.dualCamCentre = undefined;
+    note(s, `portal ${it.id}`
+      + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
+  };
+  for (const it of world.nearInteractives(pb0, s.triggers?.rt, true)) {
+    if (!EARLY_PORTAL(it)) continue;
+    if (!(it.obb && player.mode === "wave" ? obbTouches(pb0, rotForPass, it)
+      : it.obb && it.kind === "speed" ? touchesInObjectFrame(pb0, it) : touchesRect(pb0, it))) continue;
+    firePortal(it, true);
+    if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
+  }
+  g = gravitySign(player);
 
   // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
   // wave sliding onto D-blocked floor rests 5 above it, not 15
@@ -2461,12 +2567,8 @@ function stepCore(
   // (queried with the wave's real 10 x 10 x scale rect — see the
   // `toggleDartMode` note below; querying with the inner box never fetched the
   // objects only that rect reaches: Deadlocked f18783, ship portal #178)
-  const wh = 5 * (player.mini ? MINI_SCALE : 1);
-  // (and the spider its 27-wide one, `toggleSpiderMode`: Dash f9310, a spider
-  // meets the cube portal a frame after a 30 box would)
-  const sh = 15 * SPIDER_SIZE * (player.mini ? MINI_SCALE : 1);
-  const pb: Box = player.mode === "wave" ? { x: b.x, y: b.y, hw: wh, hh: wh }
-    : player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : b;
+  const pb: Box = { x: b.x, y: b.y, hw: pb0.hw, hh: pb0.hh };
+  passBox = pb0;
   let anyPad = false;
   let anyOrb = false;
   /** rebuilt from scratch each step, so leaving an interactive re-arms it */
@@ -2483,9 +2585,6 @@ function stepCore(
   // trigger ranges overlap both fire on the same step — two gravity flips that
   // cancel, which is why level 12's pair did nothing unless you clipped the
   // leading edge of the first one on its own.
-  /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
-  let passBox = pb;
-  const startedWave = player.mode === "wave";
   for (const it of world.nearInteractives(pb, s.triggers?.rt, true)) {
     const was = s.touching.has(it.index);
     // **The box is the one the pass started with**, whatever a portal earlier
@@ -2494,7 +2593,7 @@ function stepCore(
     // directions are in the runs: Geometrical Dominator f19315 (a wave's rect
     // meets the UFO and mini portals in one pass) and Dash f20236 (a cube's
     // box meets the wave portal and the size portal just past it).
-    let cur = it.kind === "speed" ? pb : passBox;
+    let cur = it.kind === "speed" || passBox === pb0 ? pb : passBox;
     // **The wave meets portals, orbs and pads with a 10 x 10 rect**, scaled
     // by the player's scale: `toggleDartMode` (m1 0x38cf84) sets the wave's
     // `m_width = m_height = 10` (+0x2fc/+0x300), and `collisionCheckObjects`
@@ -2524,6 +2623,8 @@ function stepCore(
     // (GameObject::isFacingDown, 0x4f9198). Reject before recording contact:
     // a co-located portal may change gravity while we're still inside it.
     if (it.kind === "pad" && it.id === 67 && !gravityPadFaces(it, player)) continue;
+    // (a pad the walk refused before a portal turned gravity stays refused this step)
+    if (padsRefused.has(it.index) && it.index < flippedAt) continue;
     nowTouching.add(it.index);
     switch (it.kind) {
       case "portal":
@@ -2535,86 +2636,13 @@ function stepCore(
         // never applies and you arrive at the destination still flipped — the
         // pads there then launch you *into* the floor.
         if (it.id === 747 || it.id === 2902) { teleports.push(it); break; }
-        // once per portal per attempt
-        if (!s.usedPortals.has(it.index)) {
-          s.usedPortals.add(it.index);
-          // Dual (286) / solo (287). Only player 1 owns the partner — a partner
-          // crossing the same portal must not spawn a third player, which is
-          // why this is skipped for the partner's own pass.
-          if (!skipTriggers) {
-            if (it.id === 286 && !s.dual) { s.dual = spawnDual(s, it.y); note(s, "dual on"); }
-            else if (it.id === 287 && s.dual) { s.dual = undefined; note(s, "dual off"); }
-          }
-          const before = player.y;
-          const anchor = player.cameraYCenter;
-          const wasFlipped = player.gravityFlipped;
-          // **A grounded player grows on the portal's frame only if the game
-          // reaches the portal before the block it stands on** (Dash f9310: a
-          // spider on block 8931 turns cube and the real one rises a step
-          // later, lifted by that block on the next pass; f1167 and f20734,
-          // portal first, rise at once)
-          const lift = !(player.onGround && zeroedBy && zeroedBy.index >= 0
-            && !testedBefore(s, it.obj, zeroedBy.index));
-          applyPortal(it.id, it.props, player, run, onDual, undefined, lift);
-          // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
-          if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
-          if (startedWave && passBox === pb && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
-            const half = 15 * (player.mini ? MINI_SCALE : 1) * (player.mode === "spider" ? SPIDER_SIZE : 1);
-            passBox = { x: pb.x, y: pb.y, hw: half, hh: half };
-          }
-          // **A dual keeps the pair on opposite gravity.** `GJBaseGameLayer::
-          // flipGravity` (m1 0xfd41c): when the flip changes the player and the
-          // two are in the same mode (and the level is not two-player, kA10),
-          // the other player gets `flipGravity(!flip)` too — halving included.
-          // Hexagon Force f13494: player 1 crosses a normal-gravity portal and
-          // the real player 2 flips (and halves) on the same frame.
-          // A gravity flip on a moving block turns that block into the
-          // ceiling that pushes the player (Dash f6857: a sideways ball riding
-          // group 300 flipped back by portal 81 is pushed off it at -1 raw,
-          // as a UFO under a descending block is — PHY-97)
-          if (player.gravityFlipped !== wasFlipped && s.ground) {
-            s.ceiling = { index: s.ground.index, y: s.ground.y, py: player.y, hw: b.hw, anyMode: true };
-            s.ground = null;
-          }
-          const partner = s === root ? root.dual : root;
-          // (not once an Options trigger has unlinked dual gravity, key 160:
-          // `flipGravity` win 0x212b3f reads layer+0x860 first)
-          if ((it.id === 10 || it.id === 11) && partner && player.gravityFlipped !== wasFlipped
-            && sameDualMode(partner.player, player) && !root.triggers?.rt.options.unlinkDualGravity) {
-            flipGravity(partner.player, !player.gravityFlipped);
-            // The partner then meets the portal on its own pass this frame
-            // and, being on the other gravity now, flips back — flipping player
-            // 1 back in turn. That is the real run: player 1 is halved twice
-            // (65.66 -> 32.83, leaving at 39.4 on f13495) and so is player 2.
-          }
-          // **Inside a dual, a gamemode portal does not move the band to its
-          // own centre**: `updateDualGround` works it out again on the dual
-          // portal's y, for the taller of the two modes (`dualAnchor`) — measured
-          // on level 16's dual ship (x=12800..13700): each player crosses its
-          // own ship portal (centres 450 and 330), yet the real player 1 flies
-          // exactly 255..525, which is 390 ± 135 with 390 the dual's anchor.
-          // Taking each portal's own centre put player 2's floor 60 units low
-          // and its ceiling in the middle of the corridor.
-          if (s.dual || root !== s) {
-            const other = s === root ? root.dual?.player : root.player;
-            if (other && GAMEMODE_PORTALS[it.id]) player.dualGroundless = other.dualGroundless = false;
-            if (player.dualPortalY !== undefined && other && GAMEMODE_PORTALS[it.id]) {
-              // `updateDualGround` on the mode change: both players' band moves
-              const c = dualAnchor(player.dualPortalY, player.mode, other.mode);
-              player.cameraYCenter = c;
-              other.cameraYCenter = c;
-            } else player.cameraYCenter = anchor;
-          }
-          // the view's centre inside a dual: a ball portal sets it with the dual's 270 height
-          // (`cameraCenterForDualBall`); any other mode change returns it to the dual's anchor
-          if (s === root && s.dual && GAMEMODE_PORTALS[it.id]) {
-            player.dualCamCentre = GAMEMODE_PORTALS[it.id] === "ball"
-              ? cameraCenterForDualBall(propFloat(it.props, P.Y, player.y)) : undefined;
-          }
-          if (it.id === 287) player.dualCamCentre = undefined;
-          note(s, `portal ${it.id}`
-            + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
-        }
+        // **A grounded player grows on the portal's frame only if the game
+        // reaches the portal before the block it stands on** (Dash f9310: a
+        // spider on block 8931 turns cube and the real one rises a step
+        // later, lifted by that block on the next pass; f1167 and f20734,
+        // portal first, rise at once)
+        if (!EARLY_PORTAL(it)) firePortal(it, !(player.onGround && zeroedBy && zeroedBy.index >= 0
+          && !testedBefore(s, it.obj, zeroedBy.index)));
         break;
       case "orb":
         // A ring this player has already activated is skipped before the

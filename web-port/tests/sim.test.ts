@@ -353,6 +353,27 @@ test("a rejected gravity pad remains eligible after a co-located portal flips gr
   assert.equal(s.player.yVel, -345.6);
 });
 
+test("a gravity portal turns the player over before that step's blocks are resolved", () => {
+  // `collisionCheckObjects` (win 0x140214960) acts on a portal as the walk
+  // meets it and only collects the solids (0x140215f33), which are resolved
+  // after the walk (0x1402144f0): a cube rising under a ceiling that crosses
+  // the portal lands on that ceiling in the same step, on its new gravity.
+  const world = worldOf([
+    { id: 11, x: 330, y: 300 },
+    { id: 1, x: 300, y: 330 }, { id: 1, x: 330, y: 330 },
+  ]);
+  const s = createSim(302, SPEEDS[1]);
+  s.player.y = 300;
+  s.player.onGround = false;
+  s.player.yVel = 300;
+  simStep(s, world, STEP, false);
+  assert.equal(s.dead, false);
+  assert.equal(s.player.gravityFlipped, true);
+  assert.equal(s.player.y, 300, "placed under the ceiling, not left 1.2 inside it");
+  assert.equal(s.player.yVel, 0);
+  assert.equal(s.player.onGround, true);
+});
+
 test("a pad releases the ground, so a held jump cannot weaken its launch", () => {
   // `propellPlayer` does `setIsOnGround(false)`. Without it the player counts as
   // grounded the next step, and the ordinary jump (603) overwrites the yellow
