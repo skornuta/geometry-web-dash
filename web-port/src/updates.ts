@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20a",
+    date: "20 Dec 2026",
+    title: "Fairer leaderboard checks",
+    items: [
+      "Runs on levels with random triggers are now checked against the same patterns you played.",
+      "A waiting best run is no longer replaced by a weaker one from another device.",
+    ],
+  },
+  {
     id: "2026-12-19a",
     date: "19 Dec 2026",
     title: "Clearer gravity flips",

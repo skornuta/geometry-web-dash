@@ -5,6 +5,8 @@ import { parseLevelString } from "../src/gd/level.ts";
 import { CollisionWorld } from "../src/game/collision.ts";
 import { replayRun, type RunEvent } from "../src/game/verifyRun.ts";
 import { buildTriggers, movableGroups } from "../src/gd/triggers.ts";
+import { createSim, simStep, STEP } from "../src/game/sim.ts";
+import { SPEEDS } from "../src/gd/physics.ts";
 
 async function load(body: string) {
   const level = await parseLevelString(`kS38,|;${body}1,1,2,3000,3,-1000;`);
@@ -58,4 +60,23 @@ test("a level's stars and difficulty are read from the level server's own answer
   assert.equal(metaFromDownload(answer({ 2: "x", 4: "d" }), 1)!.rank, 0, "unrated");
   assert.equal(metaFromDownload("-1", 1), null);
   assert.equal(metaFromDownload(answer({ 2: "no data" }), 1), null);
+});
+
+test("a random trigger replays from the run's seed", async () => {
+  const { level, world } = await load("1,1912,2,300,3,15,10,50,51,1,71,2;1,1049,2,2900,3,500,57,1,62,1,51,3;1,8,2,900,3,15,57,3;");
+  const ends = new Set<number>();
+  for (let seed = 1; seed < 2 ** 31; seed += 178956970) {
+    const r = replayRun(level, world, [], 240 * 60, 0, Infinity, seed);
+    assert.deepEqual(replayRun(level, world, [], 240 * 60, 0, Infinity, seed), r);
+    ends.add(r.percent);
+  }
+  assert.deepEqual([...ends].sort((a, b) => a - b).length, 2);
+  assert.ok(ends.has(100));
+  for (let i = 0; i < 6; i++) {
+    const live = createSim(0, SPEEDS[1], level);
+    live.triggers!.rt.rng = (live.triggers!.rt.rng + i * 715827883) | 0;
+    const seed = live.triggers!.rt.rng;
+    while (!live.dead && !live.ended) simStep(live, world, STEP, false);
+    assert.equal(replayRun(level, world, [], 240 * 60, 0, Infinity, seed).steps, live.steps);
+  }
 });

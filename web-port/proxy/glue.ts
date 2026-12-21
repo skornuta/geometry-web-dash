@@ -74,11 +74,11 @@ export function makeGlue(o: GlueOptions) {
     return metaFromDownload(await o.fetchLevelText(id), id);
   };
 
-  const verify = async (meta: LevelMeta, events: RunEvent[], steps: number, deadline = Infinity) => {
+  const verify = async (meta: LevelMeta, events: RunEvent[], steps: number, deadline = Infinity, seed?: number) => {
     const level = await decodeLevelString(meta.data);
     if (meta.kind === "main") level.mainLevelId = meta.id;
     const world = new CollisionWorld(level, o.frameSize, movableGroups(buildTriggers(level)));
-    const r = replayRun(level, world, events, steps, meta.kind === "main" ? meta.id : 0, deadline);
+    const r = replayRun(level, world, events, steps, meta.kind === "main" ? meta.id : 0, deadline, seed);
     return meta.coinsCount ? r : { ...r, coins: 0 };
   };
 

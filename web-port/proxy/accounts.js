@@ -260,7 +260,7 @@ async function storeScore(db, userId, key, s, now) {
   // a verified score is only replaced by a better verified one; a pending one by any better run
   if (old && old.percent >= s.percent && (old.verified || !s.verified)) return;
   if (old && old.verified && !s.verified) {
-    await db.prepare("UPDATE scores SET run = ? WHERE user_id = ? AND level_key = ?").bind(s.run ?? null, userId, key).run();
+    await db.prepare("UPDATE scores SET run = ? WHERE user_id = ? AND level_key = ? AND (run IS NULL OR COALESCE(json_extract(run, '$.percent'), 0) < ?)").bind(s.run ?? null, userId, key, s.percent).run();
     return;
   }
   const coins = Math.max(s.coins ?? 0, old?.verified ? old.coins : 0);
@@ -374,6 +374,7 @@ const routes = {
     const steps = body.steps;
     if (!Number.isInteger(steps) || steps < 1 || steps > MAX_STEPS) refuse(400, "That run cannot be read");
     const events = cleanEvents(body.events);
+    const seed = Number.isInteger(body.seed) && Math.abs(body.seed) <= 2 ** 31 ? body.seed : undefined;
     // the level's stars and difficulty come from the server's own copy, never from the page
     // (a relay that only stores runs may not be able to reach the level server
     // at all; the outside verifier then supplies them with its verdict)
@@ -383,7 +384,7 @@ const routes = {
     if (!meta) refuse(404, "That level could not be found");
     const key = levelKey(kind, id);
     // a checker that cannot be reached leaves the run waiting, not lost
-    const result = deps.verify ? await deps.verify(meta, events, steps).catch(() => null) : null;
+    const result = deps.verify ? await deps.verify(meta, events, steps, undefined, seed).catch(() => null) : null;
     if (result) {
       const percent = Math.max(0, Math.min(100, Math.floor(result.percent)));
       await storeScore(db, user.id, key, { percent, verified: true, stars: meta.stars, rank: meta.rank, name: meta.name, coins: result.coins ?? 0 }, now);
@@ -392,7 +393,7 @@ const routes = {
     const claimed = Math.max(0, Math.min(100, Math.floor(Number(body.percent) || 0)));
     await storeScore(db, user.id, key, {
       percent: claimed, verified: false, stars: meta.stars, rank: meta.rank, name: meta.name,
-      run: JSON.stringify({ kind, id, events, steps }),
+      run: JSON.stringify({ kind, id, events, steps, seed, percent: claimed }),
     }, now);
     return { percent: claimed, verified: false };
   },

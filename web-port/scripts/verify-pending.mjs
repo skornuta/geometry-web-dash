@@ -43,7 +43,7 @@ async function pass() {
         const meta = await glue.levelMeta(r.run.kind, r.run.id);
         if (!meta) { console.log(`${r.level}: level not available, left waiting`); continue; }
         found = { stars: meta.stars, rank: meta.rank, name: meta.name };
-        const result = await glue.verify(meta, r.run.events, r.run.steps);
+        const result = await glue.verify(meta, r.run.events, r.run.steps, undefined, r.run.seed);
         percent = result.percent;
         coins = result.coins;
       } catch (e) {

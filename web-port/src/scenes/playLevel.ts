@@ -856,7 +856,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     if (!sp) applyPortalsBefore(sim, world, startX);
     else if (gigaHack().smartStartPos) applySmartStart(sim, world, sp);
     checkpoints.clear();
-    runLog.reset();
+    runLog.reset(sim.triggers?.rt.rng);
     refreshCoinArt();
     resetFx();
     shake.reset();
@@ -1156,6 +1156,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   const drainEffects = (dt: number) => advancePresentation(dt, sim.effects.splice(0));
   /** this attempt's inputs, for the leaderboard's replay check (`gd/account.ts`) */
   const runLog = new RunRecorder();
+  runLog.seed = sim.triggers?.rt.rng ?? 0;
   /**
    * Send the attempt that just ended to the leaderboard. Only a clean,
    * normal-mode run from the start of the level goes: any Giga-Hack cheat in
@@ -1163,7 +1164,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
    */
   const sendRun = (percent: number) => {
     if (practice || cheated || safeMode() || !(scoredBase || onlineScored())) return;
-    void submitRun(custom?.onlineId ? "online" : "main", custom?.onlineId ?? levelNum, percent, runLog.events.slice(), sim.steps);
+    void submitRun(custom?.onlineId ? "online" : "main", custom?.onlineId ?? levelNum, percent, runLog.events.slice(), sim.steps, runLog.seed);
   };
   /** a press reached the sim since the hitbox trail's last entry */
   let trailClick = false;

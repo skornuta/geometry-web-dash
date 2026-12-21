@@ -39,8 +39,9 @@ export class ReplayTooLong extends Error {
  * `mainLevel` is the main level's number (its progress may run on a clock).
  * `deadline` (a `performance.now()` time) stops a replay that runs past it.
  */
-export function replayRun(level: Level, world: CollisionWorld, events: readonly RunEvent[], steps: number, mainLevel = 0, deadline = Infinity): RunResult {
+export function replayRun(level: Level, world: CollisionWorld, events: readonly RunEvent[], steps: number, mainLevel = 0, deadline = Infinity, seed?: number): RunResult {
   const s = createSim(0, SPEEDS[1], level);
+  if (seed !== undefined && s.triggers) s.triggers.rt.rng = seed | 0;
   const length = s.levelLength;
   const timestamp = LEVEL_TIMESTAMP.get(mainLevel) ?? 0;
   let holding = false, at = 0, best = 0;

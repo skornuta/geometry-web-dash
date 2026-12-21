@@ -139,8 +139,9 @@ export interface RunEvent { step: number; press?: boolean; hold?: boolean }
  */
 export class RunRecorder {
   events: RunEvent[] = [];
+  seed = 0;
   private held = false;
-  reset() { this.events = []; this.held = false; }
+  reset(seed = 0) { this.events = []; this.held = false; this.seed = seed; }
   press(step: number) { this.events.push({ step, press: true }); }
   hold(step: number, held: boolean) {
     if (held === this.held) return;
@@ -161,7 +162,7 @@ function sent(): Record<string, number> {
  * inputs and keeps the percentage they really reach. Never throws: a run that
  * cannot be sent is simply not on the board.
  */
-export async function submitRun(kind: "main" | "online", id: number, percent: number, events: RunEvent[], steps: number): Promise<void> {
+export async function submitRun(kind: "main" | "online", id: number, percent: number, events: RunEvent[], steps: number, seed = 0): Promise<void> {
   const s = session();
   if (!s) return;
   const key = `${s.name}:${kind[0]}${id}`;
@@ -169,7 +170,7 @@ export async function submitRun(kind: "main" | "online", id: number, percent: nu
   if (p <= Math.max(sent()[key] ?? 0, sending.get(key) ?? 0)) return;
   sending.set(key, p);
   try {
-    await api("POST", "/score", { kind, id, percent: p, events, steps }, true);
+    await api("POST", "/score", { kind, id, percent: p, events, steps, seed }, true);
     const done = sent();
     done[key] = Math.max(done[key] ?? 0, p);
     try { localStorage.setItem(SENT_KEY, JSON.stringify(done)); } catch { /* storage off */ }
