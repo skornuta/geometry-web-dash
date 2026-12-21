@@ -803,3 +803,15 @@ test("the spider draws a floor and a ceiling 270 apart, the floor where its band
   assert.deepEqual(groundPair("ball", 1080), { floor: 960, ceiling: 1200 });
   assert.equal(groundPair("cube", 1080), null);
 });
+
+test("a ship leaves a drop orb past its fall cap and eases back to it", () => {
+  const p = freshPlayer(0, 15);
+  p.mode = "ship"; p.y = 900; p.onGround = false; p.yVel = 100;
+  activateOrb(1330, p, SPEEDS[1]);
+  assert.equal(p.yVel, -756);
+  stepPlayer(p, 1 / 240, SPEEDS[1], { holding: false, onOrb: false });
+  assert.ok(p.yVel < -700 && p.yVel > -756);
+  for (let i = 0; i < 120; i++) stepPlayer(p, 1 / 240, SPEEDS[1], { holding: false, onOrb: false });
+  assert.equal(p.yVel, -345.6);
+  assert.equal(p.noClamp, false);
+});

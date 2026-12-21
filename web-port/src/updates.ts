@@ -15,6 +15,15 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20b",
+    date: "20 Dec 2026",
+    title: "Pads on slopes and black orbs",
+    items: [
+      "A pad touched on the same moment you land on a slope now launches you, instead of leaving you stuck to the slope (Nine Circles 24%).",
+      "Black orbs throw the ship, UFO and swing down past their normal top speed, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-20a",
     date: "20 Dec 2026",
     title: "Fairer leaderboard checks",

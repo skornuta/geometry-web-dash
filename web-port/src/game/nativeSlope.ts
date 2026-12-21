@@ -149,8 +149,9 @@ export function slopePlayerView(p: PlayerState, ns: NativeSlopeState, ctx: Slope
     vehicleSize: p.mini ? f(0.6) : 1,
     // APPROXIMATION A42: `m_isBoosted` (+0x9cc) is set by a jump, pad, ring or
     // boost and cleared by `updateJump` once the rise drops under 2 x gravity
-    // (m1 0x3777cc); taken here as "airborne and still rising that fast"
-    isBoosted: !p.onGround && p.yVel * g >= RISE_THRESHOLD,
+    // (m1 0x3777cc); taken here as "still rising that fast", grounded or not:
+    // a pad met on the step a slope is landed on keeps its launch
+    isBoosted: p.yVel * g >= RISE_THRESHOLD,
     get totalTime() { return ns.time; },
     platformerXVelocity: 0, isPlatformer: false,
     stateDartSlide: ctx.dartSlide ? 1 : 0, stateHitHead: ctx.hitHead ? 1 : 0,

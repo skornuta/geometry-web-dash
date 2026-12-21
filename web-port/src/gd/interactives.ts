@@ -261,6 +261,9 @@ export function activateOrb(
     // the clamp's 810. Not the spider's: f9450, its 891 drop is clamped to
     // 810 on the first step (the spider has its own update branch).
     p.skipClamp = p.mode !== "spider";
+    // `ringJump` win 0x399982: the drop ring (type 32) sets the launch flag
+    // (+0x952) as the red ring does, so a flier leaves it past its speed cap
+    p.noClamp = true;
     return true;
   }
   if (id === 1704 || id === 1751) {
@@ -310,7 +313,7 @@ export function activateOrb(
 
   if (id === 84) flipGravity(p, !p.gravityFlipped);
   // **The red ring is a launch.** `ringJump` sets the launch flag (+0x952) for
-  // object type 35 alone (win 0x39986b-0x39987a), and `updateJump` skips the
+  // object type 35 (win 0x39986b-0x39987a; the drop ring sets it in its own branch), and `updateJump` skips the
   // fliers' clamp while it is set (0x38ca9f), clearing it once the velocity is
   // back inside the limits (0x38c53e-0x38c59e): a swing leaves a red ring at
   // 9.257 raw, over its 8.0 cap, and keeps it until gravity has worn it down.
