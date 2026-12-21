@@ -123,6 +123,8 @@ export interface SlopeStepContext {
   /** the player's box size for the routine (`getObjectRect`) */
   size: number;
   speed: number;
+  /** the button is down and not yet spent (win +0x985, every read in the routine) */
+  held: boolean;
 }
 
 /** `PlayerObject` as the routine sees it, backed by the port's state */
@@ -139,7 +141,7 @@ export function slopePlayerView(p: PlayerState, ns: NativeSlopeState, ctx: Slope
     get yVelocity() { return p.yVel / RAW_VELOCITY; },
     set yVelocity(v: number) { p.yVel = v * RAW_VELOCITY; },
     get isOnGround() { return p.onGround; }, set isOnGround(v: boolean) { p.onGround = v; },
-    get jumpBuffered() { return p.queuedHold; }, set jumpBuffered(v: boolean) { p.queuedHold = v; },
+    get jumpBuffered() { return ctx.held; }, set jumpBuffered(_v: boolean) {},
     isShip: p.mode === "ship", isBird: p.mode === "ufo", isBall: p.mode === "ball", isDart: p.mode === "wave",
     isSwing: p.mode === "swing",
     isUpsideDown: p.gravityFlipped,
@@ -219,7 +221,7 @@ export function nativePostCollision(p: PlayerState, ns: NativeSlopeState, view: 
       }
     } else {
       const fallAway = flip ? s0 > 0 : s0 < 0;
-      if (fallAway && !boosted && !p.queuedHold && top === flip) {
+      if (fallAway && !boosted && !view.jumpBuffered && !p.queuedHold && top === flip) {
         ns.isOnGround2 = false;
         const d0 = flip ? ns.currentSlopeYVelocity : -ns.currentSlopeYVelocity;
         view.yVelocity = round3(d0);

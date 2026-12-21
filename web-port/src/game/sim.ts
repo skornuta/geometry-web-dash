@@ -2030,7 +2030,7 @@ function stepCore(
     ns.time += dt;
     nativePreCollision(ns);
     const box = player.mode === "wave" ? 10 : player.mode === "spider" ? 30 * SPIDER_SIZE : 30;
-    slopeView = slopePlayerView(player, ns, { dartSlide, hitHead, size: box * sizeScale, speed: run.speed });
+    slopeView = slopePlayerView(player, ns, { dartSlide, hitHead, size: box * sizeScale, speed: run.speed, held: holding && !player.holdSpent });
     const host = slopeHost(nativeOut);
     const cache = slopeCache(world);
     for (const c of near) {
