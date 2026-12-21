@@ -120,6 +120,8 @@ export interface PlayerState extends CubeState {
   pendingForce?: number;
   /** `[0x902]`: a launch has lifted the ship/UFO clamp (see `settleLaunch`) */
   noClamp?: boolean;
+  /** the game's boosted latch (win +0xa1c): a jump, ring, pad or slope launch raises it, `updateJump` drops it once the rise is under 2 x gravity */
+  boosted?: boolean;
   /** the native slope fields (`NATIVE_SLOPES`, see src/game/nativeSlope.ts) */
   /** a teleport moved the player this step (the band ceiling skips the next) */
   teleported?: boolean;
@@ -357,7 +359,9 @@ export function settleLaunch(p: PlayerState, g: number, size: number) {
   if (!p.noClamp) return;
   const { against, toward } = shipLimits(size);
   const v = p.yVel * g;
-  if (v < against && v > -toward) p.noClamp = false;
+  // win 0x38c51a: the fall limit is the float -6.4 (-6.4000001), so a flier
+  // sitting exactly on its fall cap is back inside
+  if (v < against && v >= -toward) p.noClamp = false;
 }
 
 function clampShip(p: PlayerState, g: number, size: number) {
@@ -374,14 +378,13 @@ function clampShip(p: PlayerState, g: number, size: number) {
 
 /**
  * End a dash-orb dash: releasing the button does this, and so does touching an
- * S block (1829). The gravity dash flips gravity as it ends.
+ * S block (1829).
  */
 export function stopDash(p: PlayerState) {
   // the dash's own climb does not carry on: Dash f10103, the native cube
   // released off a 45-degree dash starts its fall from rest (-0.048, one
   // step of gravity)
   p.yVel = 0;
-  if (p.dash === 2) flipGravity(p, !p.gravityFlipped);
   p.dash = 0;
   p.dashEnding = false;
 }
@@ -419,6 +422,11 @@ export function stepPlayer(p: PlayerState, dt: number, speed: number, input: Ste
   }
 
   const consumed = stepMode(p, dt, speed, input);
+  // `updateJump` win 0x38c154 / 0x38cb2f, on the test at 0x39a430
+  if (p.boosted) {
+    const g = gravitySign(p), rise = speedConstants(speed).rise;
+    if (p.kA32 || p.mode === "swing" ? p.yVel * g < rise : dualSlow(p, g, rise)) p.boosted = false;
+  }
   // the force vector lasts one update (`PlayerObject::update`, win 0x389f6f)
   p.pendingForce = 0;
   return consumed;
@@ -500,6 +508,7 @@ function stepCube(
   if (input.holding && !p.holdSpent && (p.onGround || p.groundGrace > 0) && (!(p.noAutoJump > 0) || p.queuedHold)) {
     p.groundGrace = 0;
     p.yVel = speedConstants(speed).jump * (p.mini ? MINI_VEL : 1) * g;
+    p.boosted = true;
     applySlopeBoost(p, g);
     p.onGround = false;
     input.jumped = true;
@@ -570,6 +579,7 @@ function stepRobot(
   const tookOff = input.holding && p.queuedHold && p.onGround;
   if (tookOff) {
     p.yVel = speedConstants(speed).jump * ROBOT_JUMP_MULT * (p.mini ? MINI_VEL : 1) * g;
+    p.boosted = true;
     applySlopeBoost(p, g);
     p.onGround = false;
     p.jumping = true;
@@ -639,24 +649,18 @@ function stepShip(p: PlayerState, dt: number, speed: number, input: StepInput): 
   // Dash sets it.
   const slow = p.kA32 ? p.yVel * g < riseRow.rise : dualSlow(p, g, riseRow.rise);
   // original per-frame accel: gravity * shipAccel * extraBoost / playerSize
-  const shipAccel = input.holding ? 1.0 : slow ? 0.8 : 1.2;
-  const extraBoost = input.holding && slow ? 0.5 : 0.4;
-  const accel = (sc.gravity * gMod(p) * shipAccel * extraBoost) / size;
-  // holding thrusts against gravity, releasing falls toward it
-  const dir = input.holding ? g : -g;
   settleLaunch(p, g, size);
+  // `updateJump` win 0x38c5b2-0x38c665. The pull is 0.8 of gravity, 1.2 when
+  // not held and rising fast; -1.0 (thrust) when held. **While the launch flag
+  // is up the button does not thrust**: the ship thrusts only while falling
+  // (Hexagon Force f8912-8917, a flipped ship off a ramp at 368.3 loses
+  // exactly 4.64 a step), and rising it is pulled back at 0.8 held or not.
+  let pull = (p.noClamp ? p.yVel * g < 0 : input.holding) ? -1.0 : 0.8;
+  if (!input.holding && !slow) pull = 1.2;
+  const extraBoost = input.holding && slow ? 0.5 : 0.4;
+  const accel = (sc.gravity * gMod(p) * pull * extraBoost) / size;
   p.x = advanceX(p.x, speed * dt);
-  if (p.noClamp) {
-    // **Past the cap after a launch the ship eases back to it** instead of
-    // being clamped: Hexagon Force f8912-8917, a flipped ship launched off a
-    // ramp at 368.3 loses exactly 4.64 a step (gravity x 1.0 x 0.4 / size,
-    // the `-1.0` multiplier in `updateJump` turning it round) until it is
-    // under 345.6, then clamps there as usual.
-    const back = (sc.gravity * gMod(p) * 1.0 * 0.4) / size;
-    p.yVel = quantizeVelocity(p.yVel - Math.sign(p.yVel) * back * dt);
-  } else {
-    p.yVel = quantizeVelocity(p.yVel + dir * accel * dt);
-  }
+  p.yVel = quantizeVelocity(p.yVel - g * accel * dt);
   clampShip(p, g, size);
   addForce(p);
   p.y = advanceY(p.y, p.yVel * dt);
@@ -770,6 +774,7 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
   if (input.holding && p.queuedHold && (p.onGround || p.groundGrace > 0)) {
     p.groundGrace = 0;
     p.yVel = speedConstants(speed).jump * (p.mini ? MINI_VEL : 1) * gravitySign(p);
+    p.boosted = true;
     applySlopeBoost(p, gravitySign(p));
     flipGravity(p, !p.gravityFlipped);
     p.yVel *= 0.6;

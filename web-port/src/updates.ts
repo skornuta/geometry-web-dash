@@ -15,6 +15,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-20c",
+    date: "20 Dec 2026",
+    title: "Gravity dash orbs, red pads and launched ships",
+    items: [
+      "The gravity dash orb now flips gravity when the dash starts, as in the game. It used to flip when the dash ended.",
+      "Red pads throw the ship, UFO and swing past their normal top speed.",
+      "A ship thrown past its top speed now slows down the way the game does, held or not.",
+      "Pads and orbs met on slopes now follow the game's own launch rule.",
+    ],
+  },
+  {
     id: "2026-12-20b",
     date: "20 Dec 2026",
     title: "Pads on slopes and black orbs",

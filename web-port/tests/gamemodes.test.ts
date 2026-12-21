@@ -815,3 +815,41 @@ test("a ship leaves a drop orb past its fall cap and eases back to it", () => {
   assert.equal(p.yVel, -345.6);
   assert.equal(p.noClamp, false);
 });
+
+test("the gravity dash orb flips gravity as the dash starts, not as it ends", () => {
+  const p = freshPlayer(0, 15);
+  p.y = 300; p.onGround = false;
+  activateOrb(1751, p, SPEEDS[1]);
+  assert.equal(p.gravityFlipped, true);
+  stepPlayer(p, 1 / 240, SPEEDS[1], { holding: false, onOrb: false });
+  assert.equal(p.dash, 0);
+  assert.equal(p.gravityFlipped, true);
+});
+
+test("a red pad launches a ship past its cap; a yellow pad does not", () => {
+  const red = freshPlayer(0, 15);
+  red.mode = "ship"; red.y = 300; red.onGround = false;
+  activatePad(1332, red);
+  const launch = red.yVel;
+  assert.ok(launch > 432);
+  stepPlayer(red, 1 / 240, SPEEDS[1], { holding: true, onOrb: false });
+  assert.ok(red.yVel > 432 && red.yVel < launch);
+  const yellow = freshPlayer(0, 15);
+  yellow.mode = "ship"; yellow.y = 300; yellow.onGround = false; yellow.noClamp = true;
+  activatePad(35, yellow);
+  assert.equal(yellow.noClamp, false);
+  stepPlayer(yellow, 1 / 240, SPEEDS[1], { holding: true, onOrb: false });
+  assert.equal(yellow.yVel, 432);
+});
+
+test("a launched ship is not thrust by the button while it rises", () => {
+  const step = (holding: boolean) => {
+    const p = freshPlayer(0, 15);
+    p.mode = "ship"; p.y = 300; p.onGround = false; p.yVel = 600; p.noClamp = true;
+    stepPlayer(p, 1 / 240, SPEEDS[1], { holding, onOrb: false });
+    return 600 - p.yVel;
+  };
+  const held = step(true), free = step(false);
+  assert.ok(held > 0 && free > held);
+  assert.ok(Math.abs(free / held - 1.5) < 0.01);
+});

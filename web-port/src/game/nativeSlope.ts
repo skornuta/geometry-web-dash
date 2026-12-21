@@ -12,7 +12,7 @@
 // from GD's by a constant in y. The step is 1/240 s = dt 0.25 (60 Hz frames).
 import type { Collider } from "./collision.ts";
 import type { PlayerState } from "../gd/gamemodes.ts";
-import { RAW_VELOCITY, SPEED_PHYSICS, SPEEDS, RISE_THRESHOLD } from "../gd/physics.ts";
+import { RAW_VELOCITY, SPEED_PHYSICS, SPEEDS } from "../gd/physics.ts";
 import {
   round3, type Rect, type SlopeHost, type SlopeObject, type SlopePlayer,
 } from "../gd/slopeCollision.ts";
@@ -128,7 +128,6 @@ export interface SlopeStepContext {
 /** `PlayerObject` as the routine sees it, backed by the port's state */
 export function slopePlayerView(p: PlayerState, ns: NativeSlopeState, ctx: SlopeStepContext): SlopePlayer {
   const row = SPEED_PHYSICS[Math.max(0, (SPEEDS as readonly number[]).indexOf(ctx.speed))] ?? SPEED_PHYSICS[1];
-  const g = p.gravityFlipped ? -1 : 1;
   const view = {
     get x() { return p.x; }, set x(v: number) { p.x = v; },
     get y() { return p.y; }, set y(v: number) { p.y = v; },
@@ -147,11 +146,8 @@ export function slopePlayerView(p: PlayerState, ns: NativeSlopeState, ctx: Slope
     isGoingLeft: false, isSideways: false,
     isDashing: p.dash !== 0,
     vehicleSize: p.mini ? f(0.6) : 1,
-    // APPROXIMATION A42: `m_isBoosted` (+0x9cc) is set by a jump, pad, ring or
-    // boost and cleared by `updateJump` once the rise drops under 2 x gravity
-    // (m1 0x3777cc); taken here as "still rising that fast", grounded or not:
-    // a pad met on the step a slope is landed on keeps its launch
-    isBoosted: p.yVel * g >= RISE_THRESHOLD,
+    // the boosted latch (win +0xa1c)
+    isBoosted: p.boosted === true,
     get totalTime() { return ns.time; },
     platformerXVelocity: 0, isPlatformer: false,
     stateDartSlide: ctx.dartSlide ? 1 : 0, stateHitHead: ctx.hitHead ? 1 : 0,

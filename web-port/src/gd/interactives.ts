@@ -161,6 +161,8 @@ function teleportExit(p: PlayerState, props: Map<number, string>) {
   if (!propBool(props, P.TELEPORT_STATIC_FORCE)) return;
   const force = propFloat(props, P.TELEPORT_FORCE, 0);
   const additive = propBool(props, P.TELEPORT_FORCE_ADDITIVE);
+  // `teleportPlayer` win 0x2104b4 / 0x21057a: the force is a launch
+  p.noClamp = force !== 0 || additive;
   if (force === 0 && !additive) { p.yVel = 0; return; }
   const a = (180 - propFloat(props, P.ROTATION, 0)) * Math.PI / 180;
   const v = force * 54 * (p.sideways ? Math.cos(a) : Math.sin(a));
@@ -267,6 +269,9 @@ export function activateOrb(
     return true;
   }
   if (id === 1704 || id === 1751) {
+    // the gravity dash ring (type 38) flips before the dash starts
+    // (`ringJump` win 0x3990e7 -> `flipGravity`, then `startDashing` 0x3991d5)
+    if (id === 1751) flipGravity(p, !p.gravityFlipped);
     p.dash = id === 1704 ? 1 : 2;
     p.dashSlope = dashSlope(props ? propFloat(props, P.ROTATION, 0) : 0, p.sideways, p.reversed);
     return true;
@@ -300,6 +305,7 @@ export function activateOrb(
   // gives 616.68 u/s (11.420032 * 54) where the 1x constant gave 603.72.
   p.yVel = speedConstants(speed).jump * mult * gravitySign(p) * (p.mini ? 0.8 : 1);
   p.onGround = false;
+  p.boosted = true;
   // The launch lands on the 0.001-raw grid like every velocity (Geometrical
   // Dominator f10805: a robot on a pink orb leaves at 8.222 raw, not 8.22242)
   // — *before* the ball/spider 0.7, which is applied to the rounded value:
@@ -380,9 +386,14 @@ export function activatePad(id: number, p: PlayerState) {
   // until its next own jump. Without it — every classic level — a robot that
   // hits a pad mid-jump keeps floating on its old charge: the editor text calls
   // it "robot jumps being bugged on slopes and/or pads". (Dash sets it.)
-  if (p.fixRobotJump) p.jumping = false;
+  if (p.fixRobotJump && id !== 67) p.jumping = false;
   const force = padForce(id, p);
   if (force === undefined) return;
+  // `bumpPlayer` win 0x39f81e-0x39f831: a pad drops the launch flag (+0x952)
+  // and the red pad (type 34) raises it, so a flier leaves it past its cap.
+  // The gravity pad goes straight to `propellPlayer` (0x2159e0) and leaves it
+  if (id !== 67) p.noClamp = id === 1332;
+  p.boosted = true;
   // `propellPlayer` +136..+208 sends ball, spider AND swing to +304, which
   // multiplies the launch by the double 0x3fe3333340000000 = 0.6 before the
   // animation hook. Removing this costs the sweep 8 levels — measured.

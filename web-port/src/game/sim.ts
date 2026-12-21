@@ -2294,7 +2294,7 @@ function stepCore(
   // is 312 u/s, an apex of ~17 units — a small hop, which matches. Taking the
   // clamped reading; revisit if a cleaner decompilation turns up.
   if (nativeOn && ns && slopeView) {
-    if (nativePostCollision(player, ns, slopeView)) player.noClamp = true;
+    if (nativePostCollision(player, ns, slopeView)) player.noClamp = player.boosted = true;
     // what `updateJump`'s slope boost reads next step (see applySlopeBoost)
     player.slopeVelocity = ns.slopeVelocity * RAW_VELOCITY;
     player.slopeTime = ns.isOnSlope || ns.wasOnSlope ? ns.time - ns.slopeStartTime : 0;
