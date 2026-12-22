@@ -971,10 +971,30 @@ function die(s: SimState, reason: string, id: number) {
  * pair of block ids that overlaps, and hand the enter/exit edges to the
  * registered collision triggers.
  *
- * `GJBaseGameLayer::updateCollisionBlocks` (m1 `0x102f6c`) runs once per step
- * and `checkCollisionBlocks` (`0x103718`) is a plain AABB test of the two
- * objects' rects, so that is what this is.
+ * `GJBaseGameLayer::updateCollisionBlocks` (win 0x2187d0) runs once per step.
+ * `checkCollisionBlocks` (win 0x218ec0) rejects a pair whose upright rects are
+ * apart (0x218faa-0x218fe2) and, when either has an oriented box (`[0x2e8]`),
+ * also asks that the boxes overlap on each other's axes (0x218fed-0x21902a).
+ * A player's block always has one, turned as the player is: 0x2185a0 copies
+ * the position, rotation and size over and sets the flag (0x218674-0x21867b).
  */
+/** a box's corners, turned `rot` degrees clockwise (`updateOrientedBox` win 0x1a1570: the angle is -rot * float(pi / 180)) */
+function boxCorners(x: number, y: number, hw: number, hh: number, rot: number): number[] {
+  const a = Math.fround(-rot * 0.01745329238474369), c = Math.cos(a), n = Math.sin(a);
+  const xx = c * hw, xy = n * hw, yx = -n * hh, yy = c * hh;
+  return [x - xx - yx, y - xy - yy, x + xx - yx, y + xy - yy, x + xx + yx, y + xy + yy, x - xx + yx, y - xy + yy];
+}
+/** `OBB2D::overlaps1Way` (win 0x6e130): `b`'s corners against the two sides of `a` that leave its first corner */
+function overlapsOneWay(a: number[], b: number[]): boolean {
+  for (const k of [2, 6]) {
+    const ex = a[k] - a[0], ey = a[k + 1] - a[1], l = ex * ex + ey * ey;
+    const origin = (a[0] * ex + a[1] * ey) / l;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < 8; i += 2) { const t = (b[i] * ex + b[i + 1] * ey) / l; if (t < lo) lo = t; if (t > hi) hi = t; }
+    if (lo > 1 + origin || hi < origin) return false;
+  }
+  return true;
+}
 function stepCollisionBlocks(s: SimState) {
   const t = s.triggers;
   if (!t || !t.blocks.length || (!t.rt.collisions.length && !t.rt.wantPairs)) return;
@@ -989,13 +1009,13 @@ function stepCollisionBlocks(s: SimState) {
       dx += gs.dx; dy += gs.dy;
       if (!gs.enabled) hidden = true;
     }
-    return { b, x: b.x + dx, y: b.y + dy, hidden };
+    return { b, x: b.x + dx, y: b.y + dy, hidden, rot: b.rot };
   });
   // the players are blocks too, ids 10000 and 10001 (collision triggers'
   // "P1" / "P2"), each with its own hitbox
   const asBlock = (p: PlayerState, block: number) => {
     const h = HALF0 * (p.mini ? MINI_SCALE : 1);
-    live.push({ b: { block, x: p.x, y: p.y, hw: h, hh: h, dynamic: false, groups: [] }, x: p.x, y: p.y, hidden: false });
+    live.push({ b: { block, x: p.x, y: p.y, hw: h, hh: h, dynamic: false, groups: [] }, x: p.x, y: p.y, hidden: false, rot: p.rotation });
   };
   asBlock(s.player, PLAYER1_BLOCK);
   if (s.dual) asBlock(s.dual.player, PLAYER2_BLOCK);
@@ -1011,6 +1031,10 @@ function stepCollisionBlocks(s: SimState) {
         && B.b.block !== PLAYER1_BLOCK && B.b.block !== PLAYER2_BLOCK) continue;
       if (Math.abs(A.x - B.x) > A.b.hw + B.b.hw) continue;
       if (Math.abs(A.y - B.y) > A.b.hh + B.b.hh) continue;
+      if (A.rot !== undefined || B.rot !== undefined) {
+        const a = boxCorners(A.x, A.y, A.b.hw, A.b.hh, A.rot ?? 0), b = boxCorners(B.x, B.y, B.b.hw, B.b.hh, B.rot ?? 0);
+        if (!overlapsOneWay(a, b) || !overlapsOneWay(b, a)) continue;
+      }
       now.add(pairKey(A.b.block, B.b.block));
     }
   }

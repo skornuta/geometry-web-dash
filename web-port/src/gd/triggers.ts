@@ -1981,6 +1981,11 @@ export interface CollisionBlock {
   hh: number;
   dynamic: boolean;
   groups: number[];
+  /**
+   * Degrees clockwise when the block has an oriented box (`[0x2e8]`), which is
+   * when its rotation, truncated, is no multiple of 90 (win 0x1a1763-0x1a179f).
+   */
+  rot?: number;
 }
 
 export function buildCollisionBlocks(level: Level): CollisionBlock[] {
@@ -1990,11 +1995,15 @@ export function buildCollisionBlocks(level: Level): CollisionBlock[] {
     const scale = propFloat(o.props, P.SCALE, 1);
     const sx = o.props.has(128) ? propFloat(o.props, 128, 1) : scale;
     const sy = o.props.has(129) ? propFloat(o.props, 129, 1) : scale;
+    // the rect is the upright one, its sides swapped for a quarter turn
+    // (`[0x390]`, set by `setRotation` 0x197f00-0x197f3e; 0x197795)
+    const rot = propFloat(o.props, P.ROTATION, 0), side = Math.abs(rot) === 90 || Math.abs(rot) === 270;
     out.push({
       block: propInt(o.props, P.ITEM_ID, 0),
-      x: o.x, y: o.y, hw: 15 * sx, hh: 15 * sy,
+      x: o.x, y: o.y, hw: 15 * (side ? sy : sx), hh: 15 * (side ? sx : sy),
       dynamic: propBool(o.props, P.DYNAMIC_BLOCK),
       groups: parseGroups(o),
+      rot: Math.trunc(rot) % 90 !== 0 ? rot : undefined,
     });
   }
   return out;
