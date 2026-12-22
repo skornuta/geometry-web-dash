@@ -1952,26 +1952,35 @@ function stepCore(
   if (player.inDual && player.dualEdge && !turned && !isFlyingMode(player.mode)) {
     const hi = player.cameraYCenter + player.dualEdge - half;
     const lo = player.cameraYCenter - player.dualEdge + half;
-    // only the cube and the robot die here, the ball and spider are held
-    // (win 0x213cd0-0x213d18), and the flip window is 0.2 s (0x622d18)
-    const safeFlip = player.mode === "ball" || player.mode === "spider"
-      || (player.hitHeadT ?? 0) > 1
-      || (player.flipAge !== undefined && player.flipAge < 0.2)
+    // only the cube and the robot die here (win 0x213cd0-0x213d18): the
+    // ball, the spider and a player under an H block are put on the line and,
+    // moving into it, run `hitGround` (0x213dea-0x213e50, 0x214090-0x214109)
+    const held = player.mode === "ball" || player.mode === "spider" || (player.hitHeadT ?? 0) > 1;
+    const hitHead = () => {
+      if (player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
+      player.yVel = 0;
+    };
+    // the flip window is 0.2 s (0x622d18)
+    const safeFlip = (player.flipAge !== undefined && player.flipAge < 0.2)
       // ...or of a gamemode change (0x213d3b-0x213d87)
       || (player.modeAge !== undefined && player.modeAge < 0.2);
+    // caught in the window the cube is stopped and off the ground (0x213dd3-0x213de1)
+    const caught = () => { player.yVel = 0; player.onGround = false; };
     if (player.y > hi + reach && rode) over = "ceiling";
     else if (player.y > hi) {
       if (g < 0) {
         if (player.yVel >= 0) { player.y = hi; player.yVel = 0; grounded = true; }
-      } else if (!safeFlip) over = "ceiling";
-      else { player.y = hi; player.yVel = 0; }
+      } else if (held) { player.y = hi; if (player.yVel > 0) hitHead(); }
+      else if (!safeFlip) over = "ceiling";
+      else { player.y = hi; caught(); }
       if (!over) endRide();
     }
     if (player.y < lo - reach && rode) over = "ceiling-floor";
     else if (player.y <= lo) {
       if (g > 0) { if (player.yVel <= 0) { player.y = lo; player.yVel = 0; grounded = true; } }
+      else if (held) { player.y = lo; if (player.yVel < 0) hitHead(); }
       else if (!safeFlip) over = "ceiling-floor";
-      else { player.y = lo; player.yVel = 0; }
+      else { player.y = lo; caught(); }
       if (!over) endRide();
     }
   }

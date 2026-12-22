@@ -342,3 +342,28 @@ test("a band line is a collision surface: a block pressing a ship onto the band'
   assert.equal(press(188, "kA31,1").dead, false, "23 of 30 left: over 0.7");
   assert.equal(press(180, "").dead, false, "only with the level's squeeze option");
 });
+
+test("held at a dual's ceiling, a player moving into it runs hitGround; one moving away keeps its velocity (0x213dea-0x213e50)", () => {
+  const at = (yVel: number) => {
+    const objs = [{ id: 286, x: 300, y: 135 }, { id: 1, x: 9000, y: 15 }];
+    for (let x = 330; x < 700; x += 30) objs.push({ id: 1859, x, y: 255 });
+    const level = levelOf(objs), world = worldOf(level);
+    const s = createSim(285, SPEEDS[1], level);
+    s.player.y = 135; s.player.onGround = false;
+    for (let i = 0; i < Math.round(0.4 / STEP) && !(s.dual && s.player.modeAge! >= 0.2 && s.player.x > 380); i++) simStep(s, world, STEP, false);
+    assert.ok(s.dual, "in a dual");
+    // (the first step is the one that touches the H block)
+    for (const v of [0, yVel]) {
+      s.player.y = 256; s.player.yVel = v; s.player.onGround = false; s.player.flipAge = undefined;
+      simStep(s, world, STEP, false);
+    }
+    return s.player;
+  };
+  const slow = at(100);
+  assert.deepEqual([slow.y, slow.yVel, slow.onGround], [255, 0, true], "in at 100 <= 270: on the ground");
+  const fast = at(400);
+  assert.deepEqual([fast.y, fast.yVel, fast.onGround], [255, 0, false], "in at 400: stopped only");
+  const away = at(-100);
+  assert.equal(away.y, 255);
+  assert.ok(away.yVel <= -100, "falling away: placed on the line, the velocity kept");
+});
