@@ -2554,7 +2554,7 @@ function stepCore(
     }
     return false;
   };
-  if (!teleporting && resolveSolids(staleBox ? lastCollectedFirst(solids) : solids)) return;
+  if (!teleporting && resolveSolids(lastCollectedFirst(solids))) return;
 
   // The cube's landing snap. The original runs it once per colliding object,
   // from inside `collidedWithObjectInternal`, and the last call is the one that
