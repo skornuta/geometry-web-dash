@@ -2101,16 +2101,16 @@ function stepCore(
   const padsRefused = new Set<number>();
   /** the first portal of the walk that turned gravity over */
   let flippedAt = Infinity;
-  const padBox: Box = player.mode === "wave" ? ib : b;
+  const padBox = (): Box => boxMode === "wave" ? ib : b;
   /** the pads, rings and portals around the player, for the walk below */
   const around = world.nearInteractives(b, s.triggers?.rt, true);
   for (const it of around) {
     if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
         propFloat(it.props, P.Y, player.y) + propFloat(it.props, P.TELEPORT_Y_OFFSET, 0) !== player.y &&
-        (it.obb && !turned ? touchesTilted(padBox, it) : touchesRect(padBox, it))) spawnTeleport = true;
+        (it.obb && !turned ? touchesTilted(padBox(), it) : touchesRect(padBox(), it))) spawnTeleport = true;
   }
   const walkPad = (it: Interactive) => {
-    if (!touchesRect(padBox, it)) return;
+    if (!touchesRect(padBox(), it)) return;
     if (it.id === 67 && !gravityPadFaces(it, player)) { padsRefused.add(it.index); return; }
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
       const wasFlipped = player.gravityFlipped;
@@ -2378,6 +2378,17 @@ function stepCore(
     note(s, `portal ${it.id}`
       + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
   };
+  const waveBox: Box = { x: player.x, y: player.y, hw: 5 * sizeScale, hh: 5 * sizeScale };
+  let staleBox = false;
+  const refreshBox = () => {
+    staleBox = false;
+    boxMode = player.mode;
+    sizeScale = player.mini ? MINI_SCALE : 1;
+    half = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : 1);
+    modeHalf = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : hitboxScale(boxMode));
+    b.hw = b.hh = half;
+    waveBox.hw = waveBox.hh = 5 * sizeScale;
+  };
   const walkPortal = (it: Interactive) => {
     // **A tilted object is met with the player's oriented box as well**
     // (win 0x214b67-0x214bc8), which has its own mark (+0x369, set with the
@@ -2410,7 +2421,18 @@ function stepCore(
   }
   walk.sort((p, q) => p.sec - q.sec || p.obj - q.obj);
   let legacyDone = nativeOn;
+  let column = -1;
   for (const w of walk) {
+    // each column's walk reads the player's rect again (win 0x2149b8), which
+    // is worked out anew once a mode toggle's turn has marked it
+    if (w.sec !== column) {
+      column = w.sec;
+      if (rectMarked && (boxMode !== player.mode || sizeScale !== (player.mini ? MINI_SCALE : 1))) {
+        refreshBox();
+        ib.hw = ib.hh = modeHalf;
+        pb0.hw = pb0.hh = boxMode === "wave" ? 5 * sizeScale : b.hw;
+      }
+    }
     if (w.c) {
       if (walkSlope) { if (walkSlope(w.c)) return; }
       else if (!legacyDone) { legacyDone = true; if (legacySlopes()) return; }
@@ -2441,17 +2463,8 @@ function stepCore(
   // at once); ToE f16051 (that block resolved first: a step later).
   // the wave's own 10 x 10 x scale rect (`toggleDartMode`): Dash f20713, a
   // wave sliding onto D-blocked floor rests 5 above it, not 15
-  const waveBox: Box = { x: player.x, y: player.y, hw: 5 * sizeScale, hh: 5 * sizeScale };
-  let staleBox = boxMode !== player.mode || sizeScale !== (player.mini ? MINI_SCALE : 1);
-  const refreshBox = () => {
-    staleBox = false;
-    boxMode = player.mode;
-    sizeScale = player.mini ? MINI_SCALE : 1;
-    half = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : 1);
-    modeHalf = HALF0 * sizeScale * (boxMode === "spider" ? SPIDER_SIZE : hitboxScale(boxMode));
-    b.hw = b.hh = half;
-    waveBox.hw = waveBox.hh = 5 * sizeScale;
-  };
+  waveBox.x = player.x; waveBox.y = player.y;
+  staleBox = boxMode !== player.mode || sizeScale !== (player.mini ? MINI_SCALE : 1);
   if (rectMarked) refreshBox();
   // **A teleport met in the walk moves the player before the solids and the
   // hazards are tested** (`teleportPlayer` at win 0x21557a, the walk's rect

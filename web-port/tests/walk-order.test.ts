@@ -15,7 +15,7 @@ function worldOf(objs: { id: number; x: number; y: number; props?: Map<number, s
     objects: objs.map((o) => ({ ...o, props: o.props ?? new Map<number, string>() })),
   } as unknown as Level;
   const sizes: Record<number, { w: number; h: number }> = {
-    1: { w: 30, h: 30 }, 8: { w: 30, h: 30 }, 11: { w: 34.5, h: 77 }, 35: { w: 25, h: 4 }, 36: { w: 36, h: 36 },
+    1: { w: 30, h: 30 }, 8: { w: 30, h: 30 }, 12: { w: 34, h: 86 }, 11: { w: 34.5, h: 77 }, 35: { w: 25, h: 4 }, 36: { w: 36, h: 36 },
     143: { w: 30, h: 30 }, 1594: { w: 36, h: 36 },
   };
   return new CollisionWorld(level, (id) => sizes[id] ?? null);
@@ -124,4 +124,18 @@ test("a UFO goes into a breakable block's underside and breaks it with its inner
   s.player.mode = "ship"; s.player.y = 73; s.player.yVel = 300; s.player.onGround = false;
   simStep(s, world, STEP, true);
   assert.equal(s.player.y, 70);
+});
+
+test("a later column of the walk reads the rect a mode portal's turn has marked", () => {
+  // win 0x2149b8: a tilted wave turned cube keeps the wave's rect for the
+  // rest of the portal's column and meets the next column with the cube's
+  const run = (padX: number) => {
+    const s = createSim(197, SPEEDS[1]);
+    s.player.mode = "wave"; s.player.y = 100; s.player.onGround = false; s.player.rotation = 30;
+    simStep(s, worldOf([{ id: 12, x: 190, y: 100 }, { id: 35, x: padX, y: 88 }]), STEP, false);
+    assert.equal(s.player.mode, "cube");
+    return s.player.yVel;
+  };
+  assert.ok(run(205) > 400, "the pad in the next column is inside the cube's rect");
+  assert.ok(run(195) < 0, "the pad after the portal in its own column is outside the wave's");
 });
