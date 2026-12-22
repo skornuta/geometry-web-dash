@@ -5,7 +5,7 @@ import { freshPlayer, type PlayerState } from "../src/gd/gamemodes.ts";
 import { spiderTeleport } from "../src/gd/interactives.ts";
 import type { Collider } from "../src/game/collision.ts";
 
-/** a free spider at (100, 100): half-size 13.5, nothing above it short of 1500 */
+/** a free-mode spider at (100, 100): half-size 13.5, sent 3000 with nothing above it (layer+0x311, win 0x394488) */
 const spider = (over: Partial<PlayerState> = {}): PlayerState =>
   ({ ...freshPlayer(100, 100), mode: "spider", freeMode: true, ...over });
 let n = 0;
@@ -15,7 +15,7 @@ const land = (p: PlayerState, ...cs: Collider[]) => {
   spiderTeleport(p, { near: () => cs } as never);
   return p.y;
 };
-const TOP = 1500 - 13.5;
+const TOP = 100 + 3000 - 13.5;
 
 test("spider jump: a reversed player's column is the strip beyond its front edge (0x394807)", () => {
   const ahead = box("solid", 115, 145, 200, 230), over = box("solid", 90, 112, 300, 330);

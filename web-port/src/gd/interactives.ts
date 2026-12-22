@@ -10,7 +10,7 @@ import { bandFor, cameraCenterForPortal } from "./camera.ts";
 import { runBallRotation2, spinPlayer, stopRotation } from "./playerRotation.ts";
 import type { TriggerRuntime } from "./triggers.ts";
 import type { WorldView } from "../game/frame.ts";
-import { PLAYER_HALF, type Box } from "../game/collision.ts";
+import { PLAYER_HALF, obbTouches, rectHitsCircle, type Box } from "../game/collision.ts";
 import { slopeObjectFor } from "../game/nativeSlope.ts";
 import { isCeilingSlope, slopeYPos } from "./slopeCollision.ts";
 
@@ -447,8 +447,8 @@ export function activatePad(id: number, p: PlayerState) {
 /** how far a sideways player, or a cube or robot, is sent with nothing in the way (win 0x1406235a0) */
 export const SPIDER_REACH = 3000;
 /**
- * APPROXIMATION (tunable): fallback ceiling when a free spider finds nothing
- * above it. The ground plane (y = 0) is the downward fallback.
+ * APPROXIMATION (tunable): fallback ceiling when a spider with no band finds
+ * nothing above it. The ground plane (y = 0) is the downward fallback.
  */
 export const LEVEL_CEILING = 1500;
 
@@ -512,6 +512,8 @@ export function spiderTeleport(p: PlayerState, world: WorldView, rt?: TriggerRun
   // player drops 0.254 first: -54 plus one ball gravity step.
   p.yVel = -54 * gravitySign(p);
   p.onGround = false;
+  // and the button is dropped, whoever called (win 0x39505e)
+  p.holdSpent = true;
 }
 
 /**
@@ -525,11 +527,12 @@ function spiderLanding(p: PlayerState, world: WorldView, rt: TriggerRuntime | un
   // 15 under the ceiling, not the spider's 13.5
   const half = PLAYER_HALF * size * (p.mode === "spider" ? SPIDER_SIZE : 1);
 
-  // How far it looks. Sideways, or a cube or robot (off a spider orb or pad):
-  // 3000 either way, no lower than the ground (win 0x39454d-0x3945c7).
+  // How far it looks. Sideways, in free mode (layer+0x311, win 0x394488), or a
+  // cube or robot (off a spider orb or pad): 3000 either way, no lower than
+  // the ground (win 0x39454d-0x3945c7).
   let lo = 0, hi = LEVEL_CEILING;
   const band = p.freeMode || p.bandless ? null : bandFor(p.mode, p.mini, rt?.zoom ?? 1);
-  if (p.sideways || p.mode === "cube" || p.mode === "robot") {
+  if (p.sideways || p.freeMode || p.mode === "cube" || p.mode === "robot") {
     lo = Math.max(0, p.y - SPIDER_REACH); hi = p.y + SPIDER_REACH;
   } else if (band) {
     lo = p.cameraYCenter - band.below - half; hi = p.cameraYCenter + band.above + half;
@@ -547,8 +550,13 @@ function spiderLanding(p: PlayerState, world: WorldView, rt: TriggerRuntime | un
   const all = world.near({ x: p.x, y: (y0 + y1) / 2, hw: 2 * half + 5, hh: Math.max(0, (y1 - y0) / 2) }, rt);
   // The damaging objects in a strip 8 x the player's size wide down the middle
   // of its box (`damagingObjectsInRect`, win 0x3948c4; 0x39445a, 0x39474e-0x39477b).
-  // APPROXIMATION: the hazard's box is its collider's bounds.
-  const hazards = all.filter((c) => c.kind === "hazard" && within(c, p.x - 4 * size, p.x + 4 * size)).sort(order);
+  // A round one is met as a circle, nearest point of the strip closer than its
+  // radius (0x211a0e-0x211bf6); any other by its rect (0x211ce4), and a turned
+  // one by the two oriented boxes as well (0x211d17, 0x211d2a).
+  const strip = { x: p.x, y: (y0 + y1) / 2, hw: 4 * size, hh: Math.max(0, (y1 - y0) / 2) };
+  const hazards = all.filter((c) => c.kind === "hazard" && (c.radius !== undefined
+    ? rectHitsCircle(strip, c.x, c.y, c.radius)
+    : within(c, p.x - 4 * size, p.x + 4 * size) && (!c.obb || obbTouches(strip, 0, c)))).sort(order);
   const hazardY = hazards.length ? hazards[0].y - (hazards[0].oy ?? 0) : 0;
   // **The column runs from the spider's centre to 1 past its front edge**, ends
   // included (win 0x39478e-0x3947ec). Dash f776: the real spider flips onto a

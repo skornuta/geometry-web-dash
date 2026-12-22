@@ -1226,7 +1226,9 @@ function fireTouchedOrb(
     pushSpiderDash(root, slot, player, player.x, fromY);
     player.holdSpent = true;
   } else if (!activateOrb(it.id, player, s.run.speed, it.props)) return false;
-  linkDualGravity(s, root, player, wasFlipped);
+  // the spider orb turns its own player only: the player's `flipGravity` (win
+  // 0x399035) and `spiderTestJump` (0x39903d), never the layer's
+  if (it.id !== 3004) linkDualGravity(s, root, player, wasFlipped);
   player.queuedHold = false;
   // the click went to the ring: a UFO does not flap on it as well. Under a
   // gravity ring the flap pointed the other way and undid the ring's launch,
