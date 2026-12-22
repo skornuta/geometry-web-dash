@@ -34,3 +34,25 @@ test("the solids are resolved last collected first", () => {
   assert.equal(run([step, floor]), 54, "the floor, listed last, is resolved first");
   assert.equal(run([floor, step]), 45, "the step, listed last, is resolved first and is out of reach");
 });
+
+test("a pad and a portal act in the order the walk meets them", () => {
+  const pad = { id: 35, x: 150, y: 2 }, portal = { id: 11, x: 150, y: 30 };
+  const run = (objs: typeof pad[]) => {
+    const s = createSim(149, SPEEDS[1]);
+    simStep(s, worldOf(objs), STEP, false);
+    return s.player;
+  };
+  const padFirst = run([pad, portal]), portalFirst = run([portal, pad]);
+  assert.equal(padFirst.gravityFlipped, true);
+  assert.equal(portalFirst.gravityFlipped, true);
+  assert.ok(padFirst.yVel > 0, `the pad fired the right way up, then the portal halved it: ${padFirst.yVel}`);
+  assert.ok(portalFirst.yVel < 0, `the pad fired on a flipped player: ${portalFirst.yVel}`);
+});
+
+test("an object in an earlier column is met first whatever its place in the level", () => {
+  // the portal's column (0) comes before the pad's (1)
+  const pad = { id: 35, x: 105, y: 2 }, portal = { id: 11, x: 95, y: 30 };
+  const s = createSim(99, SPEEDS[1]);
+  simStep(s, worldOf([pad, portal]), STEP, false);
+  assert.ok(s.player.yVel < 0, `the pad fired on a flipped player: ${s.player.yVel}`);
+});

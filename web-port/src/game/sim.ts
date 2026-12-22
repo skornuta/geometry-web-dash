@@ -18,7 +18,7 @@ import {
 import { collidedWithSlopeInternal, slopeCoveredFaces, type SlopePlayer } from "../gd/slopeCollision.ts";
 import type { SlopeObject } from "../gd/slopeCollision.ts";
 import {
-  CollisionWorld, circleVsCircle, cornersHitCircle, nearSlope, obbTouches, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
+  CollisionWorld, circleVsCircle, cornersHitCircle, nearSlope, obbTouches, objectSection, overlaps, hitsHazard, touchesRect, hitsSlopeWall, resolveSolid, resolveSlope,
   slopeGradient, slopeLaunchVelocity, slopeUphill, CLIP_INSET, SLOPE_KEEP_VEL, SPECIAL_BLOCKS,
   type Box, type Collider, type Interactive,
 } from "./collision.ts";
@@ -27,7 +27,7 @@ import {
 } from "../gd/physics.ts";
 import { bandEdges, bandFor, bandReach, cameraCenterForDualBall, holdsCameraY, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
-import { handOffRotation, landRotation, reverseRotation, spinPlayer, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
+import { handOffRotation, landRotation, reverseRotation, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
   applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
@@ -1300,23 +1300,14 @@ function carryOnGround(s: SimState, world: WorldView, rt: TriggerRuntime | undef
  * for the reversal. When sideways does not change the velocity is left alone.
  */
 /**
- * Whether `collisionCheckObjects` (m1 0xfea44) tests object `a` before `b`:
- * it walks x-sections, then y-sections, 100 units each (`[0x3488]`,
- * `[0x348c]` = 0.01, m1 0xeb400 / 0x128800), then each bucket in
- * `m_uniqueID` order, which follows the level order.
+ * Where the walk of `checkCollisions` meets an object: the 100-unit column it
+ * is filed under (win 0x21425c-0x21443c; one row outside platformer,
+ * 0x23ae0a), the Extended Collision list after every column (0x21444e).
+ * Within one the objects go by creation number (+0x39c, the comparator at
+ * 0x205210), which follows the level's order.
  */
-function testedBefore(s: SimState, a: number, b: number): boolean {
-  const lv = s.triggers?.level;
-  const ao = lv?.objects[a], bo = lv?.objects[b];
-  if (!ao || !bo) return a < b;
-  const ax = Math.floor(ao.x / 100), bx = Math.floor(bo.x / 100);
-  if (ax !== bx) return ax < bx;
-  // APPROXIMATION (A47): the game sets the y size only when a level setting
-  // asks for it (m1 0x128800 via 0xe17ac, flags +0x155/+0x1c5); taken as on
-  // everywhere, in level coordinates (replay-neutral outside Dash)
-  const ay = Math.floor(ao.y / 100), by = Math.floor(bo.y / 100);
-  if (ay !== by) return ay < by;
-  return a < b;
+function walkColumn(o: { x: number; sec?: number; ox?: number; sox?: number }): number {
+  return o.sec === undefined ? Infinity : objectSection(o.x - (o.ox ?? o.sox ?? 0));
 }
 
 /** portals that act inside the walk, where they are met: all but the teleports */
@@ -2091,48 +2082,42 @@ function stepCore(
   const padsRefused = new Set<number>();
   /** the first portal of the walk that turned gravity over */
   let flippedAt = Infinity;
-  /** the pad whose launch started this step's spin (`propellPlayer` win 0x39f922-0x39f964) */
-  let padSpun = -1;
   const padBox: Box = player.mode === "wave" ? ib : b;
-  for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
+  /** the pads, rings and portals around the player, for the walk below */
+  const around = world.nearInteractives(b, s.triggers?.rt, true);
+  for (const it of around) {
     if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
         propFloat(it.props, P.Y, player.y) + propFloat(it.props, P.TELEPORT_Y_OFFSET, 0) !== player.y &&
         (it.obb && !turned ? touchesTilted(padBox, it) : touchesRect(padBox, it))) spawnTeleport = true;
-    if (it.kind !== "pad" || !touchesRect(padBox, it)) continue;
-    if (it.id === 67 && !gravityPadFaces(it, player)) { padsRefused.add(it.index); continue; }
+  }
+  const walkPad = (it: Interactive) => {
+    if (!touchesRect(padBox, it)) return;
+    if (it.id === 67 && !gravityPadFaces(it, player)) { padsRefused.add(it.index); return; }
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
       const wasFlipped = player.gravityFlipped;
       firePad(s, root, it, player, wasFlipped, world);
-      if (it.id !== 67 && it.id !== 3005) padSpun = it.obj;
       spendPad(s, it);
       note(s, `pad ${it.id}`);
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
     }
     padsFired.add(it.index);
-  }
+  };
 
   // **A ring fires in the step that touches it** for a cube, ball, robot or
   // spider with a press still buffered: `playerTouchedRing` (win 0x217e40)
   // calls `ringJump` inside the walk unless the player is a ship, UFO, wave
   // or swing (0x217ef7-0x217f2d), lowest object first, before the solids.
-  if (player.queuedHold && !s.dead && (player.mode === "cube" || player.mode === "ball"
-    || player.mode === "robot" || player.mode === "spider")) {
+  const ringMode = player.mode === "cube" || player.mode === "ball" || player.mode === "robot" || player.mode === "spider";
+  const walkRing = (it: Interactive) => {
+    if (!player.queuedHold || s.dead || !ringMode || s.usedOrbs.has(it.index)) return;
     const sh = 15 * SPIDER_SIZE * sizeScale;
-    const ob: Box = player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : b;
-    const rings = world.nearInteractives(ob, s.triggers?.rt, true)
-      .filter((it) => it.kind === "orb" && !s.usedOrbs.has(it.index) && touchesRect(ob, it))
-      .sort((p, q) => p.index - q.index);
-    for (const it of rings) {
-      if (!player.queuedHold) break;
-      s.touchedOrb = it;
-      fireTouchedOrb(s, true, root, world);
-    }
-    if (rings.length) {
-      s.touchedOrb = null;
-      g = gravitySign(player);
-      b.x = ib.x = player.x; b.y = ib.y = player.y;
-    }
-  }
+    if (!touchesRect(player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : b, it)) return;
+    s.touchedOrb = it;
+    fireTouchedOrb(s, true, root, world);
+    s.touchedOrb = null;
+    g = gravitySign(player);
+    b.x = ib.x = player.x; b.y = ib.y = player.y;
+  };
 
   // Two passes: **slopes first**, then flat solids.
   //
@@ -2154,8 +2139,11 @@ function stepCore(
   // `collidedWithSlope`, the ride-end launch in `postCollision` (below).
   const nativeOn = NATIVE_SLOPES && !turned;
   let ns = player.ns;
-  let slopeView: SlopePlayer | null = null;
+  let slopeView = null as SlopePlayer | null;
   const nativeOut: SlopeOutcome = { died: false, grounded: false, strips: [] };
+  /** offer one slope to the routine as the walk meets it; true when it killed the player */
+  let walkSlope: ((c: Collider) => boolean) | null = null;
+  let slopesDone = () => {};
   if (nativeOn) {
     ns = player.ns ??= newNativeSlopeState();
     // `m_gameModeChangedTime`: the port's portals run after this pass, so a
@@ -2166,33 +2154,40 @@ function stepCore(
     ns.time += dt;
     nativePreCollision(ns);
     const box = player.mode === "wave" ? 10 : player.mode === "spider" ? 30 * SPIDER_SIZE : 30;
-    slopeView = slopePlayerView(player, ns, { dartSlide, hitHead, size: box * sizeScale, speed: run.speed, held: holding && !player.holdSpent });
+    const size = box * sizeScale, state = ns;
+    // (the routine reads the player as the walk has left it when it reaches the first slope)
+    const view = () => slopeView ??= slopePlayerView(player, state, { dartSlide, hitHead, size, speed: run.speed, held: holding && !player.holdSpent });
     const host = slopeHost(nativeOut, player);
     const cache = slopeCache(world);
     const was = ns.slopePos;
     if (was.size) ns.slopePos = new Map();
-    for (const c of near) {
-      if (!c.slope || c.kind === "hazard") continue;
-      const prev = world.isDynamic(c.index) ? slopeLastPosition(ns, was, c) : undefined;
+    walkSlope = (c: Collider) => {
+      const prev = world.isDynamic(c.index) ? slopeLastPosition(state, was, c) : undefined;
       try {
-        collidedWithSlopeInternal(host, slopeView, slopeObjectFor(c, cache, prev), NATIVE_DT, false);
+        collidedWithSlopeInternal(host, view(), slopeObjectFor(c, cache, prev), NATIVE_DT, false);
       } catch (e) { if (e !== DIED) throw e; }
-      if (nativeOut.died) { die(s, "slope", c.id); return; }
-    }
-    b.y = player.y;
-    if (ns.isOnSlope) {
-      onSlope = true;
-      if (nativeOut.grounded) { grounded = true; floorAt = player.y - g * half; }
-      else if (ns.upsideDownSlope) ceilAt = player.y + g * half;
-    }
+      if (nativeOut.died) { die(s, "slope", c.id); return true; }
+      // the walk's rect is read again after a slope (win 0x215e78)
+      b.y = ib.y = player.y;
+      return false;
+    };
+    slopesDone = () => {
+      view();
+      if (state.isOnSlope) {
+        onSlope = true;
+        if (nativeOut.grounded) { grounded = true; floorAt = player.y - g * half; }
+        else if (state.upsideDownSlope) ceilAt = player.y + g * half;
+      }
+    };
   }
-  for (const c of nativeOn ? [] : near) {
+  const legacySlopes = (): boolean => {
+  for (const c of near) {
     // hazards are tested after every solid has been resolved — see below
     if (c.kind === "hazard") continue;
     // The wave dies on every solid it touches, a ramp's vertical side included
     // — `resolveSlope` only models the hypotenuse, which let it fly through.
     if (c.slope && player.mode === "wave" && hitsSlopeWall(ib, c, near)) {
-      die(s, "wave-solid", c.id); return;
+      die(s, "wave-solid", c.id); return true;
     }
     // a rider handed from one ramp to the next (not the wave, which slides)
     // A flier pushed along the wrong side of a ramp is handed from tile to
@@ -2219,7 +2214,7 @@ function stepCore(
     const launchVel = uphill ? slopeLaunchVelocity(c, run.speed, player.mode) * g : 0;
     const r = resolveSlope(player.x, player.y, player.yVel, c, g, slopeScale, slopeBump,
       player.slopeTime > 0, rideVel, handoff, run.speed);
-    if (r.result === "death") { die(s, "slope", c.id); return; }
+    if (r.result === "death") { die(s, "slope", c.id); return true; }
     // Two ramps in one step: the higher placement wins. Hexagon Force f6383,
     // on a staircase of 45° tiles the next tile lifts the cube to its line
     // (166.04) and the tile it is leaving must not then snap it back down to
@@ -2267,6 +2262,8 @@ function stepCore(
       }
     }
   }
+  return false;
+  };
 
   // **Portals act inside the walk, before the solids are resolved**
   // (`collisionCheckObjects`, win 0x214a57-0x214a7d: types 0 and 0x15 are
@@ -2297,7 +2294,6 @@ function stepCore(
     const before = player.y;
     const anchor = player.cameraYCenter;
     const wasFlipped = player.gravityFlipped;
-    const mode0 = player.mode;
     // every mode toggle that changes state calls `setRotation(0)` (win
     // 0x39a56f, 0x39a8b6, 0x39aba2, 0x39b012, 0x39b7aa, 0x39bb4a), which marks
     // the rect when the rotation is not already that (0x197e16-0x197e2d); a
@@ -2307,9 +2303,8 @@ function stepCore(
     if (GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== player.mode
       && (player.reversed || player.sideways || Math.abs(player.rotation) > 1e-6)) rectMarked = true;
     applyPortal(it.id, it.props, player, run, onDual, undefined, false);
-    // a mode toggle ends on `stopRotation` (the ball's: win 0x39b6af-0x39b6bf),
-    // so a pad the game's pass tests after this portal spins the mode it leaves
-    if (padSpun >= 0 && player.mode !== mode0 && testedBefore(s, it.obj, padSpun)) spinPlayer(player);
+    // (a mode toggle ends on `stopRotation`, the ball's: win 0x39b6af-0x39b6bf;
+    // a pad the walk meets after this portal spins the mode it leaves)
     // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
     if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
     if (startedWave && passBox === pb0 && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
@@ -2369,13 +2364,40 @@ function stepCore(
     note(s, `portal ${it.id}`
       + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
   };
-  for (const it of world.nearInteractives(pb0, s.triggers?.rt, true)) {
-    if (!WALK_PORTAL(it)) continue;
+  const walkPortal = (it: Interactive) => {
     const cur = it.kind === "speed" ? pb0 : passBox;
-    if (!(it.obb && !turned ? touchesTilted(cur, it) : touchesRect(cur, it))) continue;
+    if (!(it.obb && !turned ? touchesTilted(cur, it) : touchesRect(cur, it))) return;
     firePortal(it);
     if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
+  };
+  // **One walk, in the game's order** (`walkColumn`; each column sorted at
+  // win 0x2143a6): each pad, ring, portal and slope acts where it is met (the
+  // jump table at 0x215fe0).
+  const walk: { sec: number; obj: number; it?: Interactive; c?: Collider }[] = [];
+  for (const it of around) {
+    if (it.kind === "pad" || it.kind === "orb" || WALK_PORTAL(it)) {
+      walk.push({ sec: walkColumn(it), obj: it.obj, it });
+    }
   }
+  for (const c of near) {
+    if (c.slope && c.kind !== "hazard") walk.push({ sec: walkColumn(c), obj: c.index, c });
+  }
+  walk.sort((p, q) => p.sec - q.sec || p.obj - q.obj);
+  let legacyDone = nativeOn;
+  for (const w of walk) {
+    if (w.c) {
+      if (walkSlope) { if (walkSlope(w.c)) return; }
+      else if (!legacyDone) { legacyDone = true; if (legacySlopes()) return; }
+      pb0.x = b.x; pb0.y = b.y;
+      if (passBox !== pb0) { passBox.x = b.x; passBox.y = b.y; }
+    } else if (w.it!.kind === "pad") walkPad(w.it!);
+    else if (w.it!.kind === "orb") {
+      walkRing(w.it!);
+      pb0.x = b.x; pb0.y = b.y;
+      if (passBox !== pb0) { passBox.x = b.x; passBox.y = b.y; }
+    } else walkPortal(w.it!);
+  }
+  slopesDone();
   g = gravitySign(player);
   // the mode flags are read live by the solid pass (win 0x391c11-0x391c33)
   flier = player.mode === "ship" || player.mode === "ufo" || player.mode === "swing";
@@ -2419,7 +2441,7 @@ function stepCore(
   // (the solids are resolved last collected first, win 0x2144f0-0x2144fd,
   // each against the rect read again after the one before, 0x21468c)
   const lastCollectedFirst = (list: readonly Collider[]) => [...list].sort((p, q) =>
-    p.index < 0 || q.index < 0 ? (p.index < 0 ? 1 : 0) - (q.index < 0 ? 1 : 0) : testedBefore(s, q.index, p.index) ? -1 : 1);
+    p.index < 0 || q.index < 0 ? (p.index < 0 ? 1 : 0) - (q.index < 0 ? 1 : 0) : walkColumn(q) - walkColumn(p) || q.index - p.index);
   /** resolve these solids in turn; true when one of them ended the step */
   const resolveSolids = (list: readonly Collider[]): boolean => {
     for (const c of list) {
@@ -2583,7 +2605,7 @@ function stepCore(
     // order, and over the 21 recorded runs reverse order costs 378 divergences
     // against 440 for forward order and 398 for right-to-left. Revisit if the
     // section build order ever gets decoded.
-    list.sort((p, q) => q.index - p.index);
+    list.sort((p, q) => walkColumn(q) - walkColumn(p) || q.index - p.index);
     const speedIndex = (SPEEDS as readonly number[]).indexOf(run.speed);
     for (const c of list) {
       // **Both blocks where they are now.** The game keeps a pointer to the
