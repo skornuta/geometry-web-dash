@@ -404,3 +404,15 @@ export function progressPercent(playerX: number, length: number, steps: number, 
   const p = timestamp > 0 ? (steps / timestamp) * 100 : length > 0 ? (playerX / length) * 100 : 0;
   return Math.min(100, Math.max(0, p));
 }
+
+/**
+ * `PlayLayer::destroyPlayer`'s wait before the level restarts: 1.0 s
+ * (win 0x622c24), never less than the Options trigger's respawn time
+ * (`maxss`, 0x3b4275-0x3b427d), and at least 1.4 s when the death is a new
+ * best or pays a reward (0x3b439d, 0x622cd8).
+ */
+export const RESPAWN_DELAY = 1.0;
+export const RESPAWN_DELAY_NEW_BEST = 1.4;
+export function respawnWait(triggerTime = 0, newBest = false): number {
+  return Math.max(RESPAWN_DELAY, triggerTime, newBest ? RESPAWN_DELAY_NEW_BEST : 0);
+}

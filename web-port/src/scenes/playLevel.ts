@@ -37,7 +37,7 @@ import {
   NEW_BEST_FRAME, NEW_BEST_LABEL_SCALE, NEW_BEST_LABEL_Y, NEW_BEST_Y,
   deathPercent, newBestLabel, newBestScale, shouldShowNewBest,
 } from "../gd/newBest.ts";
-import { circleWaveAt, LEVEL_TIMESTAMP, progressPercent, type CircleWaveSpec } from "../gd/levelEnd.ts";
+import { circleWaveAt, LEVEL_TIMESTAMP, progressPercent, respawnWait, type CircleWaveSpec } from "../gd/levelEnd.ts";
 import { OBJECT_DEFS } from "../gd/objects.ts";
 import { onlineProgress, recordOnlineProgress } from "../gd/onlineProgress.ts";
 import { awardOrbs, mainLevelOrbs, onlineLevelOrbs } from "../gd/currency.ts";
@@ -129,16 +129,14 @@ function hitboxSpin(p: { mode: string; rotation: number }): number {
   return p.mode === "cube" || p.mode === "ball" ? (-p.rotation * Math.PI) / 180 : 0;
 }
 
-/** how long the cube stays dead before the level restarts */
-const RESPAWN_DELAY = 0.8;
 /** Giga-Hack Instant Respawn skips the wait */
 /** Giga-Hack No Camera Zoom: zoom triggers are ignored */
 const ghZoom = (zoom: number | undefined) => gigaHack().noCameraZoom ? 1 : zoom ?? 1;
-/** Giga-Hack first, then an Options trigger's respawn time (2899 keys 573/574), then the game's 0.8 s */
+/** Giga-Hack first, then `destroyPlayer`'s wait (an Options trigger's respawn time, 2899 keys 573/574, can only lengthen it) */
 /** `playSpiderDashEffect`'s animation: frames 1-8, `CCAnimation` delay 0.04 */
 const SPIDER_DASH_FRAMES = 8, SPIDER_DASH_DELAY = 0.04;
-const respawnDelay = (levelTime = 0) => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds
-  : levelTime > 0 ? levelTime : RESPAWN_DELAY;
+const respawnDelay = (levelTime = 0, newBest = false) => gigaHack().instantRespawn ? 0 : gigaHack().respawnTime ? gigaHack().respawnSeconds
+  : respawnWait(levelTime, newBest);
 /** practice mode's on-screen checkpoint buttons, in design units from the screen's centre (see the HUD block) */
 const CHECKPOINT_BTN_Y = -120.6;
 const CHECKPOINT_PLACE_X = -28.2;
@@ -585,6 +583,8 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let deathPlayed = false;
   /** the "New Best" popup (`PlayLayer::showNewBest`): seconds since it appeared */
   let newBest: { t: number; percent: number; orbs: number } | null = null;
+  /** this death was a new best: `destroyPlayer` waits at least 1.4 s (win 0x3b439d) */
+  let newBestDeath = false;
   /** practice mode is toggled from the pause menu, or started with `?practice=1` */
   let practice = params.get("practice") === "1";
   track("level_start", { level: levelLabel(levelNum, custom), practice });
@@ -1254,7 +1254,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let pressUnseen = false;
   let releaseAfterStep = false;
   const press = () => {
-    if (sim.dead && deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime)) retryRequested = true;
+    if (sim.dead && deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime, newBestDeath)) retryRequested = true;
     if (!sim.dead && !paused && !completed) {
       const nowMs = performance.now();
       info.clicks.push(nowMs);
@@ -1922,7 +1922,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
     } else if (sim.dead) {
       deadFor += frame;
       // `Auto-Retry` off: the player restarts with a press once the death has played out
-      if (deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime) && (save.settings().autoRetry || retryRequested)) {
+      if (deadFor >= respawnDelay(sim.triggers?.rt.options.respawnTime, newBestDeath) && (save.settings().autoRetry || retryRequested)) {
         retryRequested = false;
         if (practice && checkpoints.length) respawnAtCheckpoint();
         else reset();
@@ -2006,6 +2006,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
         percent: percentNow(), savedBest: bestStats().normal, practice,
       })) {
         const pct = deathPercent(percentNow());
+        newBestDeath = true;
         // `destroyPlayer` -> `awardCurrencyForLevel`: the new stretch pays its orbs
         const orbs = awardOrbs(orbKey, orbBase, pct);
         if (!gh.noNewBest) newBest = { t: 0, percent: pct, orbs };
@@ -2039,7 +2040,7 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
       if (!opts?.audioOnDeath) audio.stopMusic();
       if (!opts?.noDeathSFX) void audio.playSfx(SFX.death);
     }
-    if (!sim.dead) deathPlayed = false;
+    if (!sim.dead) deathPlayed = newBestDeath = false;
 
     renderer.resize();
     // GD switches between fixed-height and fixed-width by aspect ratio, so the
