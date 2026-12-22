@@ -149,7 +149,7 @@ test("collision pair keys stay exact and distinct for large block ids", () => {
   }
 });
 
-test("Time Warp (1935) scales the clock; a delayed spawn's move starts at once", async () => {
+test("Time Warp (1935) scales the clock; a delayed spawn's move has a first step like any other", async () => {
   const { buildTriggers, createRuntime, updateTriggers, groupState } = await import("../src/gd/triggers.ts");
   const level = {
     colors: new Map(), bgColorChannel: 0, groundColorChannel: 0,
@@ -166,7 +166,11 @@ test("Time Warp (1935) scales the clock; a delayed spawn's move starts at once",
   updateTriggers(rt, list, 30, 0);
   assert.equal(rt.timeWarp, 0.2, "Dash x=4535: the clock runs at 0.2");
   updateTriggers(rt, list, 30, 0.1);  // the spawn comes due...
-  assert.ok(groupState(rt, 5).dy > 0, "...and its move has already started this step");
+  // every command is made with its first-step flag set and that step adds no
+  // time (win 0x257845, 0x25792e-0x25793e), a spawned one included
+  assert.equal(groupState(rt, 5).dy, 0, "...and its move's first step moves nothing");
+  updateTriggers(rt, list, 30, 0.1);
+  assert.ok(groupState(rt, 5).dy > 0, "the next one does");
 });
 
 test("a Time Warp above 1 keeps the 1/240 step and asks for more steps; below 1 shortens the step (win 0x2377db)", async () => {

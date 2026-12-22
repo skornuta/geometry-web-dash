@@ -72,14 +72,16 @@ test("delayed spawns come due oldest first", () => {
 });
 
 test("a chained delay counts from when the spawn before it was due, not from the step it ran on", () => {
-  // 0.005 s then 0.005 s: due at 0.010 s from the first step (step 0 is t = 1/240).
-  // Counted from the step the first ran on (2/240 after) it would land a step later.
+  // 0.005 s then 0.005 s: due 0.010 s after the step that passed the first. The
+  // queue's clock starts at 0 and gains a dt on that same step's update
+  // (0x261cee-0x261d13, 0x261e29), so the first is due on step 1, 0.00333 s over.
+  // Counted from the step the first ran on it would land a step later.
   const seen: number[] = [];
   play(
     "1,1268,2,10,3,0,51,1,63,0.005;1,1268,2,0,3,0,57,1,62,1,51,2,63,0.005;" + count(2, 1),
     6, (rt) => seen.push(itemCount(rt, 1)));
-  // due at t0 + 0.010: the first step whose clock reaches it is t0 + 3/240 (0.0125)
-  assert.equal(seen.indexOf(1), 3, `steps: ${seen}`);
+  // the first step whose clock reaches 0.010 is the third (0.0125)
+  assert.equal(seen.indexOf(1), 2, `steps: ${seen}`);
 });
 
 test("a delayed spawn loop that passes through another trigger keeps running", () => {
@@ -93,7 +95,7 @@ test("a delayed spawn loop that passes through another trigger keeps running", (
     "1,3609,2,0,3,0,57,1,62,1,87,1,80,1,95,2,51,2,71,2;" + count(1, 1, ",87,1") +
     "1,1268,2,0,3,0,57,2,62,1,87,1,51,1,63,0.0001;",
     6, (rt) => seen.push(itemCount(rt, 1)), "kA40,1,kS38,|");
-  assert.deepEqual(seen, [0, 1, 2, 3, 4, 5], "once a step, every step");
+  assert.deepEqual(seen, [1, 2, 3, 4, 5, 6], "once a step, every step");
 });
 
 test("a spawn that runs at once hands on what is left of the overshoot, not all of it", () => {
@@ -105,5 +107,26 @@ test("a spawn that runs at once hands on what is left of the overshoot, not all 
     "1,1268,2,10,3,0,51,1,63,0.005;1,1268,2,0,3,0,57,1,62,1,51,2,63,0.002;" +
     "1,1268,2,0,3,0,57,2,62,1,51,3,63,0.003;" + count(3, 1),
     6, (rt) => seen.push(itemCount(rt, 1)));
-  assert.equal(seen.indexOf(1), 3, `steps: ${seen}`);
+  assert.equal(seen.indexOf(1), 2, `steps: ${seen}`);
+});
+
+test("a delayed spawn from a passed trigger is due delay / dt updates on, counting the one that passed it", () => {
+  // `updateSpawnTriggers` (win 0x261da0) runs at the head of the tick after the
+  // one whose `checkSpawnObjects` queued the spawn with elapsed 0, and both
+  // sides are float32: 12 steps of float(1/240) are already past float(0.05)
+  const seen: number[] = [];
+  play("1,1268,2,10,3,0,51,1,63,0.05;" + count(1, 1), 14, (rt) => seen.push(itemCount(rt, 1)));
+  assert.equal(seen.indexOf(1), 11, `steps: ${seen}`);
+});
+
+test("a spawn's clock is its own, whatever the level's clock reads when it starts", () => {
+  // 0.025 s is 6 steps from any start; compared as absolute doubles it was 7 from most
+  for (const lead of [1, 2, 3, 5, 8]) {
+    const level = parseLevelString("kS38,|;1,1268,2,10,3,0,51,1,63,0.025;" + count(1, 1));
+    const list = buildTriggers(level), rt = createRuntime(level);
+    for (let i = 0; i < lead; i++) updateTriggers(rt, list, 0, DT, 0);
+    let n = 0;
+    while (itemCount(rt, 1) === 0 && n < 20) { updateTriggers(rt, list, 1000, DT, 0); n++; }
+    assert.equal(n, 6, `after ${lead} steps`);
+  }
 });

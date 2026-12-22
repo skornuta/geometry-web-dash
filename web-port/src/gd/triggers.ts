@@ -1149,9 +1149,14 @@ export interface TriggerRuntime {
   tweens: Tween[];
   /** player 1's rotation this step, degrees clockwise, for a follow-mode Rotate trigger aimed at the player (set by the sim) */
   playerRot?: number;
-  /** spawn-trigger activations still counting down */
+  /**
+   * Spawn-trigger activations still counting down (`GJEffectManager`'s queue,
+   * win 0x261cb0): `t` starts at 0 and gains each step's float32 dt, and the
+   * spawn is due once it reaches `dur`, the delay as a float32
+   * (`updateSpawnTriggers` 0x261e29-0x261e45).
+   */
   pending: {
-    at: number; group: number; src?: number[]; ctl?: number; paused?: boolean; delayed?: boolean; remap?: ReadonlyMap<number, number>;
+    t: number; dur: number; group: number; src?: number[]; ctl?: number; paused?: boolean; remap?: ReadonlyMap<number, number>;
     /** the spawning trigger's index, part of the loop guard's key under 2.2 changes */
     uid?: number;
     /** an ordered spawn's members go one by one: fire just this trigger (`group` is its source) */
@@ -1179,7 +1184,7 @@ export interface TriggerRuntime {
   uid22: boolean;
   /** the trigger list and player position of the running update — not snapshot state */
   lastTriggerX?: number;
-  ctx?: { list: Trigger[]; x: number; y: number; base?: number; uid22: boolean };
+  ctx?: { list: Trigger[]; x: number; y: number; over?: number; uid22: boolean };
   /** seconds since the attempt began, for spawn delays */
   time: number;
   /**
@@ -4112,29 +4117,30 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
       // `spawnGroup`), otherwise it joins the queue (`0x261cb0`).
       const group = propInt(t.props, P.TARGET_GROUP_ID, -1);
       if (group <= 0) return;
-      let delay = propFloat(t.props, P.SPAWN_DELAY, 0);
-      const variation = propFloat(t.props, 556, 0);
-      if (variation !== 0) delay = Math.max(0, delay + (rand01(rt) * 2 - 1) * variation);
-      const base = rt.ctx?.base ?? rt.time;
+      let delay = Math.fround(propFloat(t.props, P.SPAWN_DELAY, 0));
+      const variation = Math.fround(propFloat(t.props, 556, 0));
+      if (variation !== 0) delay = Math.max(0, Math.fround(Math.fround(Math.fround(Math.fround(rand01(rt)) * 2 - 1) * variation) + delay));
+      // what is left to wait, as a float32 (0x4b92a0-0x4b92ba)
+      const left = Math.fround(delay - (rt.ctx?.over ?? 0));
       const item = {
         group, src: t.groups.length ? t.groups : undefined, ctl: propInt(t.props, 534, 0) || undefined, uid: t.index,
         remap: childRemap(t),
         ordered: propBool(t.props, P.SPAWN_ORDERED) || undefined,
       };
-      if (base + delay <= rt.time && rt.ctx) {
+      if (left <= 0 && rt.ctx) {
         // what is left of the overshoot goes on to the group (`−(delay −
         // overshoot)` as `spawnGroup`'s time argument, 0x4b92c3-0x4b92db)
-        const ctx = rt.ctx, was = ctx.base;
-        if (was !== undefined) ctx.base = was + delay;
+        const ctx = rt.ctx, was = ctx.over;
+        ctx.over = -left;
         spawnNow(rt, item);
-        ctx.base = was;
-      } else rt.pending.push({ ...item, at: base + delay, delayed: delay > 0 || undefined });
+        ctx.over = was;
+      } else rt.pending.push({ ...item, t: 0, dur: left });
       return;
     }
   }
 }
 
-type SpawnItem = Omit<TriggerRuntime["pending"][number], "at">;
+type SpawnItem = Omit<TriggerRuntime["pending"][number], "t" | "dur">;
 
 /** the spawn-triggered triggers of each group, in list order */
 const spawnMembers = new WeakMap<Trigger[], Map<number, Trigger[]>>();
@@ -4168,10 +4174,10 @@ function spawnOne(rt: TriggerRuntime, t: Trigger, remap: ReadonlyMap<number, num
   // `xorps xmm3` at 0x4a7d24). Without this a spawn loop that passes through
   // one — spawn 0.0001 s -> instant collision -> the same spawn — ran its
   // second round inside the step, was dropped by the guard, and died.
-  const ctx = rt.ctx, was = ctx?.base;
-  if (ctx && t.id !== 1268) ctx.base = undefined;
+  const ctx = rt.ctx, was = ctx?.over;
+  if (ctx && t.id !== 1268) ctx.over = undefined;
   fire(rt, remap ? remapped(t, remap) : t, x, y);
-  if (ctx) ctx.base = was;
+  if (ctx) ctx.over = was;
 }
 
 /**
@@ -4182,7 +4188,7 @@ function spawnOne(rt: TriggerRuntime, t: Trigger, remap: ReadonlyMap<number, num
  */
 function spawnNow(rt: TriggerRuntime, item: SpawnItem) {
   const ctx = rt.ctx;
-  if (!ctx) { rt.pending.push({ ...item, at: rt.time }); return; }
+  if (!ctx) { rt.pending.push({ ...item, t: 0, dur: 0 }); return; }
   const { group, remap, ordered, src, only } = item;
   if (only) { spawnOne(rt, only, remap, ctx.x, ctx.y); return; }
   if (group <= 0 || !groupState(rt, group).enabled) return;
@@ -4202,16 +4208,16 @@ function spawnNow(rt: TriggerRuntime, item: SpawnItem) {
     // orb's sepia flash and the trigger 150 units on that ends it, 0.48 s
     // apart in the 2.2 playthrough (45 %); fired together, the end cancelled it.
     const sorted = [...members].sort((a, b) => a.x - b.x);
-    const x0 = sorted.length ? sorted[0].x : 0, base = ctx.base ?? rt.time;
+    const x0 = sorted.length ? Math.fround(sorted[0].x) : 0, was = ctx.over;
     for (const t of sorted) {
-      const wait = (t.x - x0) / 311.58;
-      if (wait > 0) rt.pending.push({ at: base + wait, group, src, delayed: true, remap, only: t });
+      // float32 x, the float32 311.58 as a double, less the overshoot (0x21aedb-0x21aef0)
+      const wait = t === sorted[0] ? 0 : Math.fround(Math.fround(Math.fround(t.x) - x0) / Math.fround(311.58) - (was ?? 0));
+      if (wait > 0) rt.pending.push({ t: 0, dur: wait, group, src, remap, only: t });
       else {
         // one that is already due is spawned with no overshoot (`xorps xmm2`, 0x21af06)
-        const was = ctx.base;
-        ctx.base = undefined;
+        ctx.over = undefined;
         spawnOne(rt, t, remap, ctx.x, ctx.y);
-        ctx.base = was;
+        ctx.over = was;
       }
     }
     return;
@@ -4601,32 +4607,31 @@ export function updateTriggers(
 
   // Spawns that have come due, oldest first, and only those queued before this
   // pass (`GJEffectManager::updateSpawnTriggers`, win 0x261da0: the count is
-  // taken at entry, 0x261dcd-0x261df6, and the loop runs forward).
+  // taken at entry, 0x261dcd-0x261df6, and the loop runs forward). The game
+  // runs this first in a tick and tests the position triggers last
+  // (`checkSpawnObjects`), which is `firePassed` at the head of the next
+  // update here: a spawn it queues counts this step's dt already.
   if (rt.pending.length) {
-    const due: TriggerRuntime["pending"] = [], wait: TriggerRuntime["pending"] = [];
+    const due: TriggerRuntime["pending"] = [], wait: TriggerRuntime["pending"] = [], fdt = Math.fround(dt);
     for (const p of rt.pending) {
-      // a paused spawn's delay stands still
-      if (p.paused) { p.at += dt; wait.push(p); continue; }
-      (p.at > rt.time ? wait : due).push(p);
+      // a paused spawn's delay stands still (0x261e1f)
+      if (p.paused) { wait.push(p); continue; }
+      p.t += fdt;
+      (p.t >= p.dur ? due : wait).push(p);
     }
     rt.pending = wait;
     rt.stopped = [];
     for (const p of due) {
       // a stop trigger fired by an earlier one may have dropped this one
       if (p.src && rt.stopped?.some((g) => p.src!.includes(g))) continue;
-      const before = rt.tweens.length;
       // what it overshot its delay by is handed on (`elapsed − duration`,
-      // 0x261e5a): a spawn trigger it reaches counts its own delay from the
-      // moment this one was due, not from this step
-      ctx.base = p.delayed ? p.at : undefined;
+      // 0x261e5a): a spawn trigger it reaches takes it off its own delay
+      // (`[0x778]`, stored for id 1268 alone, 0x21b0e5-0x21b0fc). Nothing else
+      // sees it: an action a spawn starts has its first step like any other
+      // (`[0x1b0]`, set at 0x257845 and tested at 0x25792e).
+      ctx.over = p.dur > 0 ? p.t - p.dur : undefined;
       spawnNow(rt, p);
-      ctx.base = undefined;
-      // **A spawn that waited out a delay starts its actions at once**, unlike
-      // everything else (see the `started` note below): Dash f3062, group 233's
-      // descent — spawned 0.211 s after its rise — moves on the very frame it is
-      // due in the native run, while the rise (a zero-delay spawn from a touch
-      // trigger) moves a step late, like every position-triggered move.
-      if (p.delayed) for (let k = before; k < rt.tweens.length; k++) rt.tweens[k].started = true;
+      ctx.over = undefined;
     }
     rt.stopped = undefined;
   }
@@ -4764,7 +4769,7 @@ export function updateTriggers(
           if (!(seg.i >= j || (seg.i === j - 1 && q?.prox && seg.e > 0.95))) break;
           w.fired = j;
           // APPROXIMATION: the delay is taken as seconds from the arrival
-          if (q) rt.pending.push({ at: rt.time + Math.max(0, q.delay), group: q.group, delayed: q.delay > 0 || undefined });
+          if (q) rt.pending.push({ t: 0, dur: Math.max(0, q.delay), group: q.group });
         }
       }
       const s = groupState(rt, w.group);
