@@ -1571,6 +1571,7 @@ function stepOneCore(
     // playerY matters for move triggers that lock to the player (key 59)
     s.triggers.rt.dualActive = !!s.dual;
     s.triggers.rt.playerRot = player.rotation;
+    s.triggers.rt.playerSideways = player.sideways;
     updateTriggers(s.triggers.rt, s.triggers.list, player.x, dt * Math.min(1, s.triggers.rt.timeWarp), player.y, !!s.teleportedStep);
     s.teleportedStep = false;
     // the blocks have just moved with their groups, so the collision triggers

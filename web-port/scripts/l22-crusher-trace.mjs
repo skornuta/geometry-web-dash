@@ -20,7 +20,6 @@ if (sim.triggers) {
     sim.triggers.rt.next++;
   }
   sim.triggers.rt.channel = 0;
-  sim.triggers.rt.dir = 4;
 }
 sim.player.sideways = false;
 sim.player.y = 400;

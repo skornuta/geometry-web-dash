@@ -122,6 +122,8 @@ export interface Trigger {
    * only while their channel is the active one — see `updateTriggers`.
    */
   channel: number;
+  /** key 115, ORD (`[0x6fc]`): the first key the x list is sorted by */
+  ord: number;
   /** groups this trigger belongs to, so a spawn trigger can find it */
   groups: number[];
   /**
@@ -943,18 +945,20 @@ export interface TriggerRuntime {
   groups: Map<number, GroupState>;
   /** counts the times `groups` was emptied and refilled: its entries are the same objects until then */
   groupsGen?: number;
-  /** index of the next unfired position trigger (the list is sorted by x) */
+  /** channel 0's cursor: index of its next unpassed position trigger in the sorted list */
   next: number;
   /** the active trigger channel (key 170); a Rotate Gameplay trigger changes it */
   channel: number;
   /**
-   * The player's direction of travel, as a Rotate Gameplay trigger's key 167:
-   * 1 up, 2 down, 3 left, 4 right (the level's normal). Position triggers fire
-   * once the player has passed them *in this direction*.
+   * The channels whose position triggers are passed backwards (`[0x388]`): set
+   * by the Rotate Gameplay trigger that switches to the channel, when its move
+   * direction (key 167) is down or left (win 0x2181ef-0x218217).
    */
-  dir: number;
-  /** position triggers fired outside the plain rightward x sweep, by index */
-  fired: Set<number>;
+  flipped: Set<number>;
+  /** the other channels' cursors (`[0x348]`), each into its own sorted list */
+  cursors: Map<number, number>;
+  /** player 1 moves along y (`[0x9c3]`), which `checkSpawnObjects` tests the triggers on (set by the sim) */
+  playerSideways?: boolean;
   /** Rotate Gameplay activations for the sim to apply, oldest first */
   rotations: RotateRequest[];
   /** Gravity triggers (2066) fired this step, for the sim to hand to the players */
@@ -1907,19 +1911,56 @@ export function buildTriggers(level: Level): Trigger[] {
       hw: 15 * sx, hh: 15 * sy,
       spawnTriggered: propBool(o.props, P.SPAWN_TRIGGERED),
       channel: propInt(o.props, P.TRIGGER_CHANNEL, 0),
+      ord: propInt(o.props, 115, 0),
       groups: parseGroups(o),
       ...d,
       // the same fields for a copy whose ids a spawn remap has swapped
       rederive: (props) => deriveTrigger({ ...self, props }),
     });
   }
-  // `orderSpawnObjects` (win 0x245d70, comparator 0x324c80): by
-  // trunc(x) as a float, then creation order, which is file order
-  // (Array.prototype.sort is stable). APPROXIMATION: ORD (key 115), the
-  // primary key there, and the per-channel blocking cursor are not modelled.
-  out.sort((a, b) => Math.trunc(Math.fround(a.x)) - Math.trunc(Math.fround(b.x)));
+  // `orderSpawnObjects` (win 0x245d70 -> 0x32d6b0): each channel's x list is
+  // sorted by ORD, then trunc(ORD + x) as a float, then creation order, which
+  // is file order (comparator 0x324c80; Array.prototype.sort is stable). A
+  // channel that a passed-type Rotate Gameplay trigger switches to is sorted
+  // along the way that trigger's object faces instead — the first such trigger
+  // decides (0x32d710-0x32d756): ORD - x for left (0x324d20), ORD + y for up
+  // (0x324dc0), ORD - y for down (0x324e60).
+  const inX = (t: Trigger) => !t.spawnTriggered && !t.touch;
+  const facing = new Map<number, number>();
+  for (const t of out) {
+    if (t.id !== 2900 || !inX(t) || !propBool(t.props, P.ROTATE_CHANGE_CHANNEL)) continue;
+    const ch = propInt(t.props, P.ROTATE_TARGET_CHANNEL, 0);
+    if (!facing.has(ch)) facing.set(ch, objectDirection(t.props));
+  }
+  const key = (t: Trigger, dir: number) => Math.trunc(Math.fround(
+    dir === 1 ? t.ord + Math.fround(t.y) : dir === 2 ? t.ord - Math.fround(t.y) : dir === 3 ? t.ord - Math.fround(t.x) : t.ord + Math.fround(t.x)));
+  const by = (dir: number) => (a: Trigger, b: Trigger) => a.ord - b.ord || key(a, dir) - key(b, dir);
+  out.sort(by(4));
+  // the one list holds every channel's: a channel sorted another way keeps its slots
+  for (const [ch, dir] of facing) {
+    if (dir === 4) continue;
+    const slots: number[] = [];
+    out.forEach((t, i) => { if (t.channel === ch && inX(t)) slots.push(i); });
+    const sorted = slots.map((i) => out[i]).sort(by(dir));
+    slots.forEach((i, k) => { out[i] = sorted[k]; });
+  }
   out.forEach((t, i) => { t.index = i; });
   return out;
+}
+
+/**
+ * The way an object faces as `GameObject::getObjectDirection` has it (win
+ * 0x19c520, from the orientation `0x19c2c0` works out): right as placed, the
+ * rotation (key 6, truncated, mod 360) turning it clockwise and a flip in x
+ * reversing it; any other angle reads as right. 1 up, 2 down, 3 left, 4 right.
+ */
+function objectDirection(props: Map<number, string>): number {
+  const r = Math.trunc(propFloat(props, P.ROTATION, 0)) % 360, flip = propBool(props, P.FLIP_X);
+  if (r === 0) return flip ? 3 : 4;
+  if (Math.abs(r) === 180) return flip ? 4 : 3;
+  if (r === 90 || r === -270) return flip ? 1 : 2;
+  if (r === -90 || r === 270) return flip ? 2 : 1;
+  return 4;
 }
 
 /**
@@ -2007,7 +2048,7 @@ function has22Changes(level: Level): boolean {
 export function createRuntime(level: Level): TriggerRuntime {
   const rt: TriggerRuntime = {
     colors: new Map(), groups: new Map(), next: 0, tweens: [], pending: [], activated: new Set(), spawnGuard: new Set(), uid22: has22Changes(level), time: 0,
-    channel: 0, dir: 4, fired: new Set(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, yRing: { acc: 0, idx: 0, buf: new Array(200).fill(0) }, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
+    channel: 0, flipped: new Set(), cursors: new Map(), rotations: [], gravityMods: [], camModes: [], timeWarp: 1, cameraStatic: null, viewStatic: null, viewStaticOther: null, endHit: false, controlsOff: [false, false], bgIndex: null, groundIndex: null, mgIndex: null, mgOffsetY: 0, camEdges: [0, 0, 0, 0], particleSpawns: [], areaTints: [], areaFx: [], advFollow: [], advPhys: new Map(), advTick: 0, eventListeners: new Map(), eventFired: new Map(), rng: (Date.now() ^ 0x5bd1e995) | 0, seq: new Map(), timers: new Map(), timeEvents: [], points: 0, yRing: { acc: 0, idx: 0, buf: new Array(200).fill(0) }, zoom: 1, camOffset: { x: 0, y: 0 }, camAngle: 0, camAngleTarget: 0, gradients: new Map(), shader: freshShaderState(), shaderZ: [1, 15], ghost: false, playerHidden: false, options: freshOptions(), bgEffectOff: false,
     playerColors: [{ r: 125, g: 255, b: 0 }, { r: 0, g: 255, b: 255 }],
     shake: { strength: 0, remaining: 0, interval: 0 }, pulses: [], pulseIndex: new Map(), groupPulseIndex: new Map(),
     items: new Map(), persistItems: new Set(), persistTimers: new Set(), counters: [], collisions: [], collidingPairs: new Set(), touchActions: [], touchHeld: false, teleports: [], songs: [], resets: [], jumpCut: [false, false], slideStop: [false, false], wantPairs: level.objects.some((o) => o.id === 3609), bgSpeed: null, mgSpeed: null, gameplayOffset: null,
@@ -2029,8 +2070,8 @@ export function resetRuntime(rt: TriggerRuntime, level: Level) {
   rt.lastTriggerX = undefined;
   rt.next = 0;
   rt.channel = 0;
-  rt.dir = 4;
-  rt.fired.clear();
+  rt.flipped.clear();
+  rt.cursors.clear();
   rt.rotations.length = 0;
   rt.gravityMods.length = 0;
   rt.camModes.length = 0;
@@ -2125,9 +2166,8 @@ export function restoreRuntime(rt: TriggerRuntime, snap: TriggerRuntime) {
   rt.lastTriggerX = snap.lastTriggerX;
   rt.next = snap.next;
   rt.channel = snap.channel;
-  rt.dir = snap.dir;
-  rt.fired.clear();
-  for (const i of snap.fired) rt.fired.add(i);
+  rt.flipped = new Set(snap.flipped);
+  rt.cursors = new Map(snap.cursors);
   rt.rotations.length = 0;
   rt.gravityMods.length = 0;
   rt.camModes.length = 0;
@@ -2209,7 +2249,7 @@ export function cloneRuntime(rt: TriggerRuntime): TriggerRuntime {
   for (const [k, v] of rt.groups) groups.set(k, { ...v });
   const out: TriggerRuntime = {
     colors, groups, lastTriggerX: rt.lastTriggerX, next: rt.next, time: rt.time,
-    channel: rt.channel, dir: rt.dir, fired: new Set(rt.fired),
+    channel: rt.channel, flipped: new Set(rt.flipped), cursors: new Map(rt.cursors), playerSideways: rt.playerSideways,
     rotations: rt.rotations.map((r) => ({ ...r })), gravityMods: [], camModes: [], timeWarp: rt.timeWarp,
     cameraStatic: rt.cameraStatic && { ...rt.cameraStatic }, viewStatic: rt.viewStatic && { ...rt.viewStatic }, viewStaticOther: rt.viewStaticOther && { ...rt.viewStaticOther }, endHit: rt.endHit, endBy: rt.endBy, ghost: rt.ghost, playerHidden: rt.playerHidden, options: { ...rt.options }, bgEffectOff: rt.bgEffectOff, controlsOff: [...rt.controlsOff], bgIndex: rt.bgIndex, groundIndex: rt.groundIndex, mgIndex: rt.mgIndex, mgOffsetY: rt.mgOffsetY, camEdges: [...rt.camEdges], particleSpawns: [], areaTints: rt.areaTints.map((a) => ({ ...a })), areaFx: rt.areaFx.slice(), rng: rt.rng, timers: new Map([...rt.timers].map(([k, v]) => [k, { ...v }])), timeEvents: rt.timeEvents.map((e) => ({ ...e })), points: rt.points, yRing: { ...rt.yRing, buf: rt.yRing.buf.slice() }, seq: new Map([...rt.seq].map(([k, v]) => [k, { ...v }])), zoom: rt.zoom,
     camOffset: { ...rt.camOffset }, camAngle: rt.camAngle, camAngleTarget: rt.camAngleTarget,
@@ -2999,10 +3039,12 @@ function fire(rt: TriggerRuntime, t: Trigger, playerX: number, playerY: number) 
         modY: propFloat(t.props, P.ROTATE_VELOCITY_MOD_Y, 0),
         noLaunch: propBool(t.props, P.ROTATE_NO_LAUNCH),
       });
-      rt.dir = move;
     }
     if (propBool(t.props, P.ROTATE_CHANGE_CHANNEL)) {
       rt.channel = propInt(t.props, P.ROTATE_TARGET_CHANNEL, 0);
+      // the channel's triggers are passed backwards when the move is down or left (win 0x2181ef-0x218217)
+      const move = propInt(t.props, P.ROTATE_MOVE_DIR, 4);
+      if (move === 2 || move === 3) rt.flipped.add(rt.channel); else rt.flipped.delete(rt.channel);
     }
     return;
   }
@@ -4371,17 +4413,7 @@ function touchList(triggers: Trigger[]): Trigger[] {
  * `buildTriggers`; everything at or behind `playerX` that has not fired yet
  * fires now.
  */
-/** has the player passed (x, y) in the direction of travel `dir`? */
-function passed(dir: number, x: number, y: number, px: number, py: number): boolean {
-  switch (dir) {
-    case 1: return y <= py;
-    case 2: return y >= py;
-    case 3: return x >= px;
-    default: return x <= px;
-  }
-}
-
-/** position triggers per channel, in x order, built once per trigger list */
+/** each channel's x list, in its sorted order, built once per trigger list */
 const byChannel = new WeakMap<Trigger[], Map<number, Trigger[]>>();
 function channelList(triggers: Trigger[], channel: number): Trigger[] {
   let m = byChannel.get(triggers);
@@ -4408,8 +4440,13 @@ function channelList(triggers: Trigger[], channel: number): Trigger[] {
  * descending player's y reaches 135 (f1816, 134.32) — 89 units from it in y,
  * so neither an x test nor a touch could have fired it.
  *
- * The plain case (channel 0, travelling right) keeps the x-sorted sweep; any
- * other is a scan of the active channel's unfired triggers.
+ * `GJBaseGameLayer::checkSpawnObjects` (win 0x21a8f0): the active channel's
+ * list is walked from its cursor and stops at the first trigger not yet passed
+ * (0x21aa1f), so a trigger sorted later never fires before an earlier one. The
+ * test is on x, or on y while the player is sideways (`[0x9c3]`, 0x21aa4e),
+ * as float32, and is turned round by the channel's flag alone — the player's
+ * reverse state is not read (0x21aa57-0x21aac6). The channel is read again
+ * after every trigger (0x21ab74 -> 0x21a960).
  */
 /**
  * A trigger in a toggled-off group is disabled like any other object in it and
@@ -4423,32 +4460,25 @@ function inDisabledGroup(rt: TriggerRuntime, t: Trigger): boolean {
   return false;
 }
 
-function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number, previousX: number) {
-  if (rt.channel === 0 && rt.dir === 4) {
-    while (rt.next < triggers.length && triggers[rt.next].x <= playerX) {
-      const t = triggers[rt.next++];
-      // A touch trigger is not fired by being passed — `playerTouchedTrigger`
-      // (m1 `0x1009c8`) fires it from the collision pass instead, which the sim
-      // drives through `fireTouchTriggers`.
-      if (t.spawnTriggered || t.touch || t.channel !== 0 || rt.fired.has(t.index)) continue;
-      if (inDisabledGroup(rt, t)) continue;
-      fire(rt, t, playerX, playerY);
-      // a Rotate Gameplay trigger may have turned the player: stop sweeping
-      if (rt.channel !== 0 || rt.dir !== 4) break;
-    }
-    return;
-  }
-  for (const t of channelList(triggers, rt.channel)) {
-    if (rt.fired.has(t.index)) continue;
-    // channel 0's sweep already fired everything before its cursor
-    if (t.channel === 0 && t.index < rt.next) continue;
-    if (rt.channel === 0 && rt.dir === 3 && t.x > previousX) break;
-    if (!passed(rt.dir, t.x, t.y, playerX, playerY)) continue;
-    rt.fired.add(t.index);
+function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number) {
+  const px = Math.fround(playerX), py = Math.fround(playerY);
+  let sideways = !!rt.playerSideways;
+  for (;;) {
+    const ch = rt.channel, list = ch === 0 ? triggers : channelList(triggers, ch);
+    let cur = ch === 0 ? rt.next : rt.cursors.get(ch) ?? 0;
+    // channel 0's cursor runs over the whole list, past what is not in its x list
+    if (ch === 0) while (cur < list.length && (list[cur].spawnTriggered || list[cur].touch || list[cur].channel !== 0)) cur++;
+    const t = list[cur];
+    const at = t && Math.fround(sideways ? t.y : t.x), p = sideways ? py : px;
+    const hit = t && (rt.flipped.has(ch) ? at >= p : p >= at);
+    if (ch === 0) rt.next = hit ? cur + 1 : cur; else if (hit) rt.cursors.set(ch, cur + 1);
+    if (!hit) return;
+    // one in a group that is off is passed over, not fired (`[0x28e]`, 0x21aad8)
     if (inDisabledGroup(rt, t)) continue;
-    const ch = rt.channel, dir = rt.dir;
+    const turns = rt.rotations.length;
     fire(rt, t, playerX, playerY);
-    if (rt.channel !== ch || rt.dir !== dir) break;
+    // a Rotate Gameplay trigger has turned the player before the next test
+    if (rt.rotations.length > turns) { const g = rt.rotations[rt.rotations.length - 1].ground; sideways = g === 3 || g === 4; }
   }
 }
 
@@ -4513,7 +4543,6 @@ export function updateTriggers(
     if (r.acc >= Math.fround(0.01)) { r.acc = Math.fround(r.acc - Math.fround(0.01)); r.idx++; }
     r.buf[r.idx % 200] = Math.fround(playerY);
   }
-  const previousX = rt.lastTriggerX ?? playerX;
   rt.lastTriggerX = playerX;
   const ctx: NonNullable<TriggerRuntime["ctx"]> = rt.ctx = { list: triggers, x: playerX, y: playerY, uid22: rt.uid22 };
   stepTimers(rt, dt);
@@ -4546,7 +4575,7 @@ export function updateTriggers(
     }
   }
 
-  firePassed(rt, triggers, playerX, playerY, previousX);
+  firePassed(rt, triggers, playerX, playerY);
 
   // Spawns that have come due, oldest first, and only those queued before this
   // pass (`GJEffectManager::updateSpawnTriggers`, win 0x261da0: the count is

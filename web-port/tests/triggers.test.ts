@@ -455,7 +455,6 @@ test("Dash (Level 22) crusher ceiling (group 265) descends and holds flat at -12
       sim.triggers.rt.next++;
     }
     sim.triggers.rt.channel = 0;
-    sim.triggers.rt.dir = 4;
   }
   sim.player.sideways = false;
   sim.player.y = 400;
