@@ -236,3 +236,24 @@ test("in free mode the level floor kills every flipped mode; with a band it is t
   // the default centre's band floor is the level's: the ship rests 15 over it
   assert.equal(fall("ship", false).player.y, 15);
 });
+
+test("a teleport's step skips the whole band, the floor as the ceiling (0x213c2f)", () => {
+  const level = far(), world = worldOf(level);
+  const at = (y: number, teleported: boolean) => {
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.mode = "ship"; s.player.cameraYCenter = 300; s.player.y = y; s.player.yVel = 0; s.player.onGround = false;
+    s.player.teleported = teleported;
+    simStep(s, world, STEP, false);
+    return s.player;
+  };
+  assert.equal(at(100, false).y, 165);
+  assert.ok(at(100, true).y < 101, "left under the floor");
+  assert.equal(at(500, false).y, 435);
+  assert.ok(at(500, true).y > 499, "left over the ceiling");
+  assert.equal(at(100, true).teleported, false);
+  // the flag does not outlive its step in a mode without a band
+  const s = createSim(0, SPEEDS[1], level);
+  s.player.teleported = true;
+  simStep(s, world, STEP, false);
+  assert.equal(s.player.teleported, false);
+});

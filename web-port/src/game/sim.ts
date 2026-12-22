@@ -1833,14 +1833,17 @@ function stepCore(
   const rode = player.ns?.isOnSlope === true;
   const reach = player.mode === "wave" ? 10 : half / sizeScale;
   const endRide = () => { if (player.ns) player.ns.isOnSlope = false; };
-  if (band) {
+  // the flag is read and dropped whatever the mode (win 0x21384e-0x213856),
+  // and a teleport's step skips the whole band, its floor too (0x213c2f)
+  const teleported = player.teleported === true;
+  player.teleported = false;
+  if (band && !teleported) {
     const hi = player.cameraYCenter + band.above;
     const hitGround = () => {
       if (player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
       player.yVel = 0;
     };
-    if (player.teleported) player.teleported = false;
-    else if (player.y > hi + reach && rode) over = "ceiling";
+    if (player.y > hi + reach && rode) over = "ceiling";
     else if (player.y > hi) {
       player.y = hi;
       if (player.yVel > 0) {
