@@ -1672,3 +1672,36 @@ test("a dual cube spawned during a landing inherits the resolved height and velo
   assert.equal(s.dual.player.y, 135);
   assert.ok(s.dual.player.yVel === 0);
 });
+
+test("a dual start puts player 2 on player 1, the other way up and off the ground", () => {
+  // `setupLevelStart` (win 0x212220): gravity, reverse, rotated, dual
+  // (`toggleDualMode` 0x2168d0: 0x3a04f7 position, 0x216a14 gravity, 0x216a2b
+  // velocity, 0x216a4a ground), then mini and the gamemode for both players
+  const level = { rawHeader: "kA8,1,kA3,1,kA2,1", colors: new Map(), objects: [] } as unknown as Level;
+  const s = createSim(0, SPEEDS[1], level);
+  assert.ok(s.dual);
+  const a = s.player, b = s.dual.player;
+  assert.equal(b.x, a.x);
+  assert.equal(b.y, a.y);
+  assert.equal(b.gravityFlipped, !a.gravityFlipped);
+  assert.equal(b.onGround, false);
+  assert.equal(a.mini, true);
+  assert.equal(b.mini, true);
+  assert.equal(a.mode, "ship");
+  assert.equal(b.mode, "ship");
+  simStep(s, worldOf([]), STEP, false);
+  assert.equal(s.dead, false);
+  assert.ok(b.y > a.y, "player 2 falls upwards from there");
+});
+
+test("a dual portal's player 2 starts off the ground", () => {
+  const world = worldOf([{ id: 1, x: 300, y: 105 }, { id: 286, x: 300, y: 135 }]);
+  const s = createSim(299, SPEEDS[1]);
+  s.player.y = 135; s.player.onGround = true;
+  simStep(s, world, STEP, false);
+  assert.ok(s.dual);
+  assert.equal(s.dual.player.y, s.player.y);
+  assert.equal(s.dual.player.gravityFlipped, true);
+  assert.equal(s.player.onGround, true);
+  assert.equal(s.dual.player.onGround, false, "win 0x216a4a");
+});

@@ -495,36 +495,35 @@ export function chosenStartPos(level: Level): StartPos | undefined {
  */
 function applySettings(s: SimState, st: Settings, fromStartPos: boolean) {
   const p = s.player;
-  if (st.speed >= 1 && st.speed <= 4) s.run.speed = START_SPEED[st.speed];
   const none = new Map<number, string>();
-  if (st.mini) {
-    applyPortal(101, none, p, s.run);
-    // keep its underside on the ground it starts on
-    if (!fromStartPos) p.y -= 15 - 15 * MINI_SCALE;
-  }
-  const mode = st.platformer && (st.mode === 4 || st.mode === 7) ? 0 : st.mode;
-  const portal = START_MODE_PORTAL[mode];
-  if (portal && portal !== 12) applyPortal(portal, none, p, s.run);
   if (st.flipped) applyPortal(11, none, p, s.run);
   if (st.reverse) p.reversed = true;
   if (st.rotated) p.sideways = true;
   if (st.mirrored) s.run.mirrored = true;
   if (st.dual) {
+    // `toggleDualMode` (win 0x212296): player 2 starts on player 1, the other
+    // way up and off the ground, as at a portal
     s.dual = spawnDual(s, p.y);
-    // APPROXIMATION: a portal's partner starts on player 1 in mid-air; here
-    // player 1 stands on the ground, where a flipped partner would be inside
-    // the floor. It starts one player-height up instead and rises from there.
-    s.dual.player.y += PLAYER_SIZE * (p.mini ? MINI_SCALE : 1) * gravitySign(p);
-    s.dual.player.onGround = false;
     p.dualGroundless = s.dual.player.dualGroundless = true;
   }
+  // mini, then the gamemode, go to both players (win 0x2122ac-0x2122cb, 0x212365...)
+  const mode = st.platformer && (st.mode === 4 || st.mode === 7) ? 0 : st.mode;
+  const portal = START_MODE_PORTAL[mode];
+  for (const q of s.dual ? [p, s.dual.player] : [p]) {
+    if (st.mini) {
+      applyPortal(101, none, q, s.run);
+      // keep its underside on the ground it starts on
+      if (!fromStartPos) q.y -= 15 - 15 * MINI_SCALE;
+    }
+    if (portal && portal !== 12) applyPortal(portal, none, q, s.run);
+  }
+  if (st.speed >= 1 && st.speed <= 4) s.run.speed = START_SPEED[st.speed];
 }
 
 function applyStartSettings(s: SimState) {
   const level = s.triggers?.level;
   if (!level) return;
   const settings = startSettings(level);
-  applySettings(s, settings, false);
   // Spawn Group (kA36, LevelSettingsObject +0x1c4). `GJBaseGameLayer::resetPlayer`
   // (win 0x2120b0): with no start position, a group above 0 puts the player on
   // `tryGetObject(group)` (win 0x224590): the group's parent (key 274), else a
@@ -539,6 +538,8 @@ function applyStartSettings(s: SimState) {
       if (settings.platformer) s.player.x = obj.x;
     }
   }
+  // after `resetPlayer` has placed the player (win 0x2e0307, 0x2e034c)
+  applySettings(s, settings, false);
 }
 function headerInt(level: Level, key: string): number {
   const m = new RegExp(`(?:^|,)${key},(-?\\d+)(?:,|$)`).exec(level.rawHeader);
@@ -1092,6 +1093,9 @@ function spawnDual(s: SimState, portalY: number): SimState {
       ...p,
       gravityFlipped: !p.gravityFlipped,
       yVel: -p.yVel,
+      // off the ground (win 0x216a4a, 0x216a54)
+      onGround: false,
+      rotGround: false,
       // its own `PlayerObject`: never share player 1's slope state
       // (a fresh state measures the same: 21 either way)
       ns: p.ns && cloneNativeSlope(p.ns),
