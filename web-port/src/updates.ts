@@ -15,6 +15,22 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21p",
+    date: "21 Dec 2026",
+    title: "One collision pass in the game's order, and trigger timing",
+    items: [
+      "Pads, orbs, portals and slopes are now handled in a single pass in the game's own order (by column, then by the order objects were placed), instead of in separate groups.",
+      "Blocks are resolved in the game's order on every step.",
+      "A UFO breaks a breakable block from below instead of bumping it.",
+      "The inner box that decides whether you are crushed no longer shrinks when you are mini.",
+      "Orbs with Claim Touch fire alone and use up the click.",
+      "Delayed spawn triggers fire on the right step; they used to be one step late.",
+      "An end trigger no longer ends the level the moment you start running in reverse.",
+      "Collision triggers use your icon's rotation and the rotation of collision blocks.",
+      "Triggers with an Order value fire in that order.",
+    ],
+  },
+  {
     id: "2026-12-21o",
     date: "21 Dec 2026",
     title: "Respawn, checkpoints and the end of a level",
