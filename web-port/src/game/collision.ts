@@ -1181,18 +1181,21 @@ export type SolidResult =
  * Resolve one overlapping solid.
  * `g` is the gravity sign (+1 normal, -1 flipped). Returns what happened; the
  * caller applies it. `landY` is where the player's centre should go on
- * "land"/"bump". `sizeScale` shrinks the player boxes for mini mode; `bump`
+ * "land"/"bump". `sizeScale` shrinks the player boxes for mini mode;
+ * `innerScale` is the inner box's own, which the game takes from the mode's
+ * width alone (`getObjectRect(0.3, 0.3)`, win 0x393646 -> 0x1976c0: +0x2fc x
+ * 0.3, without the mini scale at +0x394 the cached rect has); `bump`
  * (ship/UFO) turns rising into a block's underside into a ceiling slide
  * instead of a death.
  */
 export function resolveSolid(
   px: number, py: number, yVel: number, c: Collider, g = 1,
-  inset = CLIP_INSET, sizeScale = 1, bump = false, moving = false, prevY = py,
+  inset = CLIP_INSET, sizeScale = 1, bump = false, moving = false, prevY = py, innerScale = sizeScale,
 ): { result: SolidResult; landY: number } {
   const top = c.y + c.hh;
   const bottom = c.y - c.hh;
   const half = PLAYER_HALF * sizeScale;
-  const innerHalf = PLAYER_INNER_HALF * sizeScale;
+  const innerHalf = PLAYER_INNER_HALF * innerScale;
   // the surface the player lands on, and the leading edge that must clear it
   const surface = g > 0 ? top : bottom;
   const falling = yVel * g <= 0;

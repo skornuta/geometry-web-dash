@@ -89,3 +89,17 @@ test("a Claim Touch ring is not fired by a press buffered before it is reached",
   simStep(s, worldOf([{ id: 36, x: 150, y: 100, props: new Map([[445, "1"]]) }]), STEP, true);
   assert.equal(s.usedOrbs.size, 0);
 });
+
+test("a mini player's inner box is not shrunk with it", () => {
+  // `getObjectRect(0.3, 0.3)` (win 0x393646 -> 0x1976c0) is 0.3 of the mode's
+  // width, 9 across for a cube of either size: 19.1 from the block's centre
+  // is inside 15 + 4.5 and outside 15 + 4.5 x 0.6
+  const s = createSim(129.6, SPEEDS[1]);
+  s.player.mini = true; s.player.y = 9;
+  simStep(s, worldOf([{ id: 1, x: 150, y: 15 }]), STEP, false);
+  assert.equal(s.dead, true);
+  const t = createSim(127.6, SPEEDS[1]);
+  t.player.mini = true; t.player.y = 9;
+  simStep(t, worldOf([{ id: 1, x: 150, y: 15 }]), STEP, false);
+  assert.equal(t.dead, false, "touching with the outer box alone");
+});

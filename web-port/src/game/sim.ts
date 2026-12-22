@@ -2475,7 +2475,8 @@ function stepCore(
         if (c.passable) continue;
         // the death test is the 0.3 inner rect of the wave's own 10 x 10 box,
         // as for every mode (`getObjectRect(0.3, 0.3)`, win 0x393646)
-        const wb: Box = { x: player.x, y: player.y, hw: modeHalf * 0.3, hh: modeHalf * 0.3 };
+        // (not scaled with a mini: 0x1976c0 takes the width, +0x2fc, alone)
+        const wb: Box = { x: player.x, y: player.y, hw: 1.5, hh: 1.5 };
         if (!overlaps(wb, c)) continue;
         die(s, "wave-solid", c.id);
         if (s.dead || !noclipSlide) return true;
@@ -2485,7 +2486,8 @@ function stepCore(
       const wave = player.mode === "wave";
       let { result, landY } = resolveSolid(
         player.x, player.y, player.yVel, c, g, wave ? 6 : inset, sizeScale * (boxMode === "spider" ? SPIDER_SIZE : boxMode === "wave" ? 1 / 3 : 1),
-        bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY);
+        bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY,
+        player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1);
       if (c.passable && result !== "land") continue;
       // **A sliding wave's edge has 6 units of give**, now or one step back.
       // `collidedWithObjectInternal` measures the edge that meets the block
