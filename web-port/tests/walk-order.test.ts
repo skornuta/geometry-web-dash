@@ -103,3 +103,25 @@ test("a mini player's inner box is not shrunk with it", () => {
   simStep(t, worldOf([{ id: 1, x: 150, y: 15 }]), STEP, false);
   assert.equal(t.dead, false, "touching with the outer box alone");
 });
+
+test("a UFO goes into a breakable block's underside and breaks it with its inner box", () => {
+  // win 0x392b6e-0x392bc6 (0x3924af-0x3924fa upside down): no head bump
+  const world = worldOf([{ id: 143, x: 150, y: 100 }]);
+  for (const flip of [false, true]) {
+    const s = createSim(140, SPEEDS[1]);
+    s.player.mode = "ufo"; s.player.gravityFlipped = flip;
+    s.player.y = 73; s.player.yVel = 300; s.player.onGround = false;
+    simStep(s, world, STEP, false);
+    assert.ok(s.player.y > 73, `not stopped under it: ${s.player.y}`);
+    assert.equal(s.destroyed.size, 0, "the outer box alone does not break it");
+    for (let i = 0; i < 12 && !s.destroyed.size; i++) simStep(s, world, STEP, false);
+    assert.equal(s.dead, false);
+    assert.equal(s.destroyed.size, 1);
+    assert.ok(s.player.y > 80.5, `broken from ${s.player.y}`);
+  }
+  // a ship is stopped under it
+  const s = createSim(140, SPEEDS[1]);
+  s.player.mode = "ship"; s.player.y = 73; s.player.yVel = 300; s.player.onGround = false;
+  simStep(s, world, STEP, true);
+  assert.equal(s.player.y, 70);
+});

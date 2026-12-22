@@ -2489,6 +2489,19 @@ function stepCore(
         bump || hitHead || flipOnHit || wave, world.isDynamic(c.index), preY,
         player.mode === "spider" ? SPIDER_SIZE : wave ? 1 / 3 : 1);
       if (c.passable && result !== "land") continue;
+      // **A UFO neither lands on nor bumps the underside of a breakable
+      // block**: it breaks it once its inner rect is in it, and until then
+      // the block is not there (`collidedWithObjectInternal`, upside down in
+      // the landing branch win 0x3924af-0x3924fa, the right way up in the
+      // head branch 0x392b6e-0x392bc6; the other breaks, 0x392840 and
+      // 0x392e67, are platformer's)
+      if (c.breakable && player.mode === "ufo" && result === (g > 0 ? "bump" : "land")) {
+        if (Math.abs(player.x - c.x) < 4.5 + c.hw && Math.abs(player.y - c.y) < 4.5 + c.hh) {
+          s.destroyed.add(c.index);
+          note(s, `broke id${c.id}`);
+        }
+        continue;
+      }
       // **A sliding wave's edge has 6 units of give**, now or one step back.
       // `collidedWithObjectInternal` measures the edge that meets the block
       // pushed 6 into it for a ship, UFO, wave or swing (10 for the others; win
