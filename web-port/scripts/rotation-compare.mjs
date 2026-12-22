@@ -5,6 +5,7 @@
 //   node scripts/rotation-compare.mjs            # every macro, per-mode table
 //   node scripts/rotation-compare.mjs 14 --list=20   # first 20 misses of a level
 //   node scripts/rotation-compare.mjs 14 --csv=out.csv
+//   node scripts/rotation-compare.mjs --runs         # the first frame of every run of misses, per level
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadWorld } from "./headless.mjs";
@@ -21,6 +22,7 @@ const only = args.find((a) => !a.startsWith("--"));
 const TOL = parseFloat(flag("tol", "0.5"));
 const LIST = parseInt(flag("list", "0"), 10);
 const csvOut = flag("csv", null);
+const RUNS = args.includes("--runs");
 
 /** the two angles' distance on the circle, degrees */
 export const angleGap = (a, b) => {
@@ -28,7 +30,7 @@ export const angleGap = (a, b) => {
   return Math.abs(d);
 };
 
-export async function compareRotation(levelId, macro, { csv = null, list = 0 } = {}) {
+export async function compareRotation(levelId, macro, { csv = null, list = 0, runs = false } = {}) {
   const { level, world } = await loadWorld(levelId);
   const fixes = macro.frameFixes;
   const lastFrame = fixes[fixes.length - 1].frame;
@@ -46,7 +48,8 @@ export async function compareRotation(levelId, macro, { csv = null, list = 0 } =
   /** mode -> { n, ok, max } */
   const modes = {};
   const rows = csv ? ["frame,mode,x,y,vy,onGround,flags,rot,r,gap"] : null;
-  let listed = 0;
+  let listed = 0, run = null;
+  const endRun = () => { if (run) console.log(`${run.line} (${run.n} frames)`); run = null; };
   if (press[1]) simPress(s, world);
   for (let f = 1; f <= lastFrame; f++) {
     simStep(s, world, STEP, !!held[f]);
@@ -56,18 +59,20 @@ export async function compareRotation(levelId, macro, { csv = null, list = 0 } =
     if (!g) continue;
     const p = s.player;
     // off the recording's path the rotation says nothing
-    if (Math.abs(p.y + 90 - g.y) > 1 || Math.abs(p.x - g.x) > 8) continue;
+    if (Math.abs(p.y + 90 - g.y) > 1 || Math.abs(p.x - g.x) > 8) { endRun(); continue; }
     const gap = angleGap(p.rotation, g.r ?? 0);
     const key = p.dash ? "dash" : p.mode;
     const m = (modes[key] ??= { n: 0, ok: 0, max: 0, sum: 0 });
     m.n++; m.sum += gap;
-    if (gap <= TOL) m.ok++; else if (listed < list) {
-      listed++;
-      console.log(`  f${f} ${key} x=${p.x.toFixed(1)} y=${(p.y + 90).toFixed(1)} vy=${p.yVel.toFixed(1)} ground=${p.onGround ? 1 : 0}${p.gravityFlipped ? " F" : ""}${p.mini ? " mini" : ""} port=${p.rotation.toFixed(3)} real=${(g.r ?? 0).toFixed(3)}`);
+    const line = () => `  f${f} ${key} x=${p.x.toFixed(1)} y=${(p.y + 90).toFixed(1)} vy=${p.yVel.toFixed(1)} ground=${p.onGround ? 1 : 0}${p.gravityFlipped ? " F" : ""}${p.mini ? " mini" : ""} port=${p.rotation.toFixed(3)} real=${(g.r ?? 0).toFixed(3)}`;
+    if (gap <= TOL) { m.ok++; endRun(); } else {
+      if (runs) { if (run) run.n++; else run = { line: line(), n: 1 }; }
+      if (listed < list) { listed++; console.log(line()); }
     }
     if (gap > m.max) m.max = gap;
     if (rows) rows.push(`${f},${key},${p.x.toFixed(3)},${(p.y + 90).toFixed(3)},${p.yVel.toFixed(3)},${p.onGround ? 1 : 0},${p.gravityFlipped ? "F" : ""}${p.mini ? "m" : ""}${p.reversed ? "R" : ""}${p.sideways ? "S" : ""},${p.rotation.toFixed(4)},${(g.r ?? 0).toFixed(4)},${gap.toFixed(4)}`);
   }
+  endRun();
   if (rows) writeFileSync(csv, rows.join("\n"));
   return modes;
 }
@@ -77,7 +82,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const f of readdirSync(MACROS).filter((n) => n.endsWith(".json")).sort()) {
     const macro = JSON.parse(readFileSync(join(MACROS, f), "utf8"));
     if (only && String(macro.level.id) !== only) continue;
-    const modes = await compareRotation(macro.level.id, macro, { csv: only ? csvOut : null, list: only ? LIST : 0 });
+    const modes = await compareRotation(macro.level.id, macro, { csv: only ? csvOut : null, list: only ? LIST : 0, runs: RUNS });
     console.log(`L${String(macro.level.id).padStart(2)} ${macro.level.name.padEnd(24)} ` + Object.entries(modes)
       .map(([k, m]) => `${k} ${(100 * m.ok / m.n).toFixed(1)}%`).join("  "));
     for (const [k, m] of Object.entries(modes)) {

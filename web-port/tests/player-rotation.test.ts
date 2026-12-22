@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { type Level } from "../src/gd/level.ts";
 import { CollisionWorld } from "../src/game/collision.ts";
 import { createSim, simPress, simStep, STEP } from "../src/game/sim.ts";
-import { setGamemode } from "../src/gd/gamemodes.ts";
+import { freshPlayer, setGamemode } from "../src/gd/gamemodes.ts";
+import { handOffRotation, reverseRotation, runBallRotation2, turnToSlope, updateRotation } from "../src/gd/playerRotation.ts";
 import { activateOrb } from "../src/gd/interactives.ts";
 
 const obj = (id: number, x: number, y: number, props: [number, string][] = []) => ({ id, x, y, props: new Map<number, string>(props) });
@@ -86,4 +87,77 @@ test("a cube leaving a dash keeps the last complete spin frame", () => {
   simStep(s, world, STEP, false);
   near(s.player.rotation, 320);
   assert.equal(s.player.dashSpinTime, undefined);
+});
+
+test("only the ship turns to a ramp at half rate", () => {
+  // `updateRotation(dt, target)` win 0x3912ae-0x3912dd, 0x391378-0x3913e0
+  const turn = (mode: "ship" | "swing" | "wave" | "ufo") => {
+    const p = freshPlayer(0, 0);
+    p.mode = mode;
+    turnToSlope(p, 0.25, 45);
+    return p.rotation;
+  };
+  near(turn("swing"), 45 * 0.9 * 0.175 * 0.25, 0.01);
+  near(turn("wave"), turn("swing"));
+  near(turn("ufo"), turn("swing"));
+  near(turn("ship"), turn("swing") / 2, 0.01);
+});
+
+test("a ramp's angle is a float before the cube picks its quarter turn", () => {
+  // win 0x391069-0x391079: pi/4 as a float, times 57.29578, is 45 exactly, so
+  // an upright cube is as near to 45 as to -45 and keeps the ramp's own
+  const p = freshPlayer(0, 0);
+  updateRotation(p, 0.25, { dx: 1, dy: 0, onSlope: true, wasOnSlope: false, slopeAngle: Math.fround(Math.PI / 4) * 57.295780181884766 });
+  assert.ok(p.rotation > 0, `${p.rotation}`);
+});
+
+test("a reversal sets the ball rolling afresh and a turned gameplay starts a resting cube", () => {
+  // `doReversePlayer` win 0x3985fc-0x39863c
+  const ball = freshPlayer(0, 0);
+  ball.mode = "ball";
+  runBallRotation2(ball);
+  reverseRotation(ball);
+  assert.equal(ball.rotRate, 600);
+  assert.equal(ball.rotating2, false);
+  // `rotateGameplay` win 0x399fee, 0x39a01b-0x39a0b1
+  const cube = freshPlayer(0, 0);
+  cube.rotGround = true;
+  handOffRotation(cube);
+  near(cube.rotRate!, 180 / 0.4333333373069763);
+  assert.equal(cube.rotGround, false);
+  cube.rotRate = 7;
+  handOffRotation(cube);
+  assert.equal(cube.rotRate, 7);
+});
+
+test("a ball flipped off the block it rolled under keeps rolling, the other way", () => {
+  // the block is now over its head: stopped under it, `hitGround`'s rotation
+  // part runs (win 0x392fd3 / 0x392fdd) and the switch spin gives way to the roll
+  const blocks = Array.from({ length: 40 }, (_, i) => obj(1, 15 + 30 * i, 105));
+  const world = worldOf([...blocks, obj(10, 300, 60)]);
+  const s = createSim(0, 311.58);
+  setGamemode(s.player, "ball");
+  s.player.gravityFlipped = true;
+  s.player.y = 75;
+  let flippedAt = -1;
+  for (let i = 0; i < 300 && flippedAt < 0; i++) {
+    simStep(s, world, STEP, false);
+    if (i === 20) assert.equal(s.player.rotRate, -600);
+    if (!s.player.gravityFlipped) flippedAt = i;
+  }
+  assert.ok(flippedAt > 20, "the portal turned gravity back");
+  assert.equal(s.player.rotRate, 600);
+});
+
+test("a pad met after the portal that makes a ball sets that ball rolling", () => {
+  // the toggle ends on `stopRotation` (win 0x39b6af-0x39b6bf); the pad's
+  // `propellPlayer` (0x39f922-0x39f964) comes later in the pass
+  // both reached on the same step: their near edges line up
+  const hw = (id: number) => worldOf([obj(id, 200, 15)]).interactives[0].hw;
+  const world = worldOf([obj(47, 200, 15), obj(35, 200 - hw(47) + hw(35), 2)]);
+  const s = createSim(0, 311.58);
+  for (let i = 0; i < 300 && s.player.mode !== "ball"; i++) simStep(s, world, STEP, false);
+  assert.equal(s.player.mode, "ball");
+  assert.ok(s.player.yVel > 0, "the pad launched it");
+  assert.equal(s.player.rotRate, 600);
 });

@@ -14,7 +14,7 @@ import {
   type CubeState,
 } from "./physics.ts";
 import { DEFAULT_CAMERA_Y_CENTER } from "./camera.ts";
-import { runBallRotation, spinPlayer, stopRotation } from "./playerRotation.ts";
+import { runBallRotation, spinPlayer, stopRotation, type RotationStep } from "./playerRotation.ts";
 
 export type Gamemode =
   | "cube" | "ship" | "ball" | "ufo" | "wave" | "robot" | "spider" | "swing";
@@ -99,9 +99,11 @@ export interface PlayerState extends CubeState {
   /** a jump, ring or pad launched the player this step: a landing in the same step does not stop its spin */
   rotLaunched?: boolean;
   rotSlopeApplied?: boolean;
+  /** the node's last turn: where it turned from, and what `updateRotation` was given */
+  rotStep?: { from: number; dt: number; st: RotationStep };
   dashSpinTime?: number;
-  /** `flipGravity` turned the ball's spin this step */
-  rotFlip?: boolean;
+  /** a solid met head-first stopped the player under it this step */
+  rotBumped?: boolean;
   /** `hitGround` ran this step */
   rotLanded?: boolean;
   /** `m_playerSpeed` (+0x9f4): 0.7, 0.9, 1.1, 1.3 or 1.6 */
@@ -323,7 +325,7 @@ export function setGamemode(p: PlayerState, mode: Gamemode, speed = 311.58) {
     // leaving a flier or the spider puts the cube back, spinning (win 0x39b2e0,
     // from 0x39a7f1, 0x39aae1, 0x39ad60, 0x39b27f and 0x39bdd7); a spider that
     // becomes a ball leaves rolling (Dash f2009)
-    if ((mode === "cube" && (flier(p.mode) || p.mode === "spider")) || (mode === "ball" && p.mode === "spider")) {
+    if ((mode === "cube" && (flier(p.mode) || p.mode === "spider"))) {
       p.mode = mode;
       spinPlayer(p, 1, false);
     }
@@ -849,7 +851,6 @@ function stepBall(p: PlayerState, dt: number, speed: number, input: StepInput): 
     p.boosted = true;
     applySlopeBoost(p, gravitySign(p));
     flipGravity(p, !p.gravityFlipped);
-    p.rotFlip = false;
     p.yVel *= 0.6;
     p.onGround = false;
     p.queuedHold = false;

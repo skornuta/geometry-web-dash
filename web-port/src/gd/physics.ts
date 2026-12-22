@@ -310,7 +310,7 @@ export function flipGravity(s: CubeState, flipped: boolean) {
   // `m_lastFlipTime` (+0x7c8), read by `isSafeFlip` — see sim.ts's floor rule
   s.flipAge = 0;
   // the ball spins the other way after a switch (win 0x39a3d4-0x39a409)
-  if ((s as { mode?: string }).mode === "ball") { stopRotation(s as PlayerState); runBallRotation2(s as PlayerState); (s as PlayerState).rotFlip = true; }
+  if ((s as { mode?: string }).mode === "ball") { stopRotation(s as PlayerState); runBallRotation2(s as PlayerState); }
   // `flipGravity` (m1 0x37b4e8): on (or just off) a slope, the stored slope's
   // `m_slopeFlipGravityRelated` (+0x684) toggles — it decides which way the
   // ride-end launch is tested (Hexagon Force f4700: a ball flipping as it

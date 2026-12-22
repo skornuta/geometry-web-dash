@@ -82,6 +82,24 @@ export function boostRotation(p: PlayerState) {
   p.rotating = true;
 }
 
+/** `doReversePlayer` win 0x3985fc-0x39863c: the ball takes its roll afresh, whichever way it now faces */
+export function reverseRotation(p: PlayerState) {
+  if (p.mode !== "ball" || p.dash) return;
+  stopRotation(p);
+  runBallRotation(p, 1);
+}
+
+/**
+ * `rotateGameplay` handing the travel to the gravity axis (win 0x399fee,
+ * 0x39a01b-0x39a0b1): off the ground, and a cube not yet turning starts.
+ */
+export function handOffRotation(p: PlayerState) {
+  p.rotGround = false;
+  if (p.mode !== "cube" || p.rotating || p.dash) return;
+  stopRotation(p);
+  runRotateAction(p, 1);
+}
+
 /**
  * `hitGround`'s rotation part (win 0x39c438-0x39c584): a landing stops the
  * cube's spin, and the ball takes up its roll.
@@ -106,8 +124,8 @@ function closestRotation(p: PlayerState, target: number): number {
   if ((p.mode !== "cube" && p.mode !== "ball") || p.dash) return target;
   const r = Math.trunc(p.rotation) % 360;
   let prev = target, next = target;
-  if (next > r) while (next > r) { prev = next; next -= 90; }
-  else while (r > next) { prev = next; next += 90; }
+  if (next > r) while (next > r) { prev = next; next = f(next - 90); }
+  else while (r > next) { prev = next; next = f(next + 90); }
   return Math.abs(r - prev) > Math.abs(r - next) ? next : prev;
 }
 
@@ -131,7 +149,8 @@ function easeRotation(p: PlayerState, dt: number, target: number, grounded: bool
   if (p.dash) return;
   const flier = p.mode === "ship" || p.mode === "ufo" || p.mode === "wave" || p.mode === "swing";
   let k = f(f(p.rotSpeed ?? 0.9) * f(0.17499999701976776));
-  if (flier && p.mode !== "ufo") k = f(k * 0.5);
+  // win 0x3912ae-0x3912dd, 0x391378-0x3913e0: the ship alone is halved
+  if (p.mode === "ship") k = f(k * 0.5);
   else if (!flier && p.mode !== "ball" && grounded && !sloped) k = f(k * 3);
   const t = Math.min(dt, f(k * dt));
   p.rotation = f(slerpAngle(f(p.rotation * RAD), f(target * RAD), t) * DEG);
@@ -168,7 +187,8 @@ export function updateRotation(p: PlayerState, dt: number, st: RotationStep) {
   if (p.mode !== "ball") {
     const flier = p.mode === "ship" || p.mode === "ufo" || p.mode === "wave" || p.mode === "swing";
     if (st.onSlope) {
-      easeRotation(p, dt, closestRotation(p, p.reversed ? -st.slopeAngle : st.slopeAngle), grounded, sloped);
+      // win 0x391069-0x391079: the angle is rounded to a float before the quarter turns
+      easeRotation(p, dt, closestRotation(p, f(p.reversed ? -st.slopeAngle : st.slopeAngle)), grounded, sloped);
     } else if (flier) {
       updateShipRotation(p, dt, st);
     } else if (grounded && (p.rotLanded || !(p.gravityFlipped ? p.yVel > 13.5 : p.yVel < -13.5)) && !st.wasOnSlope) {

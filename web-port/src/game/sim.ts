@@ -27,7 +27,7 @@ import {
 } from "../gd/physics.ts";
 import { bandEdges, bandFor, bandReach, cameraCenterForDualBall, holdsCameraY, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
-import { landRotation, rotationPerTick, spinPlayer, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
+import { handOffRotation, landRotation, reverseRotation, spinPlayer, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
 import {
   applyPortal, activateOrb, activatePad, spiderTeleport, spiderOrbJump, SPIDER_SIZE, GAMEMODE_PORTALS, type RunState, objectFacing } from "../gd/interactives.ts";
@@ -1375,6 +1375,7 @@ function applyQueuedReverse(p: PlayerState) {
     p.syncOffset = owed + 2 * Math.fround((p.sideways ? at.y - p.y : at.x - p.x) - Math.fround(owed));
   }
   p.reversed = !p.reversed;
+  reverseRotation(p);
 }
 
 /** the owed offset is paid at up to 2% of the step (win 0x3894fe, 0x389624-0x389667) */
@@ -1391,10 +1392,20 @@ const JUMP_RINGS = new Set([36, 84, 141, 1022, 1330, 1333]);
 
 function rotateGameplay(s: SimState, r: RotateRequest) {
   const p = s.player;
+  // the game turns in the step that reached the trigger, before that step's
+  // `updateRotation` (win 0x23866d): the node's last turn is made again
+  const last = p.rotStep;
+  const returnNode = () => {
+    if (!last || s.dead) return;
+    p.rotation = last.from;
+    updateRotation(p, last.dt, last.st);
+  };
   if (r.reverse) {
     p.reversed = !p.reversed;
+    reverseRotation(p);
     // a remembered moving platform was in the old frame
     s.ground = null;
+    returnNode();
     return;
   }
   const wasSideways = p.sideways;
@@ -1410,14 +1421,10 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
     if (p.sideways === wasSideways) p.yVel /= 2;
   }
   p.gravityFlipped = flipped;
-  if (p.sideways !== wasSideways && !p.dash) {
-    const dt = 0.25 * Math.min(1, s.triggers?.rt.timeWarp ?? 1);
-    const before = rotationPerTick(p, dt);
-    if (p.mode === "ball" && p.rotating) runBallRotation(p, p.rotMult);
-    if (p.mode === "cube" && p.onGround && !r.noLaunch) spinPlayer(p);
-    p.rotation = Math.fround(p.rotation + (rotationPerTick(p, dt) - before));
-  }
+  // win 0x399e21: `doReversePlayer` runs whether or not the direction changes
+  reverseRotation(p);
   if (p.sideways !== wasSideways) {
+    handOffRotation(p);
     // win 0x399f37-0x399f87: the override is read only under edit velocity
     p.yVel = !r.edit ? xVel : r.override ? r.modY * 54 : xVel * r.modY;
     // win 0x399faa, 0x399fe0: the hand-off is a launch and raises the boosted
@@ -1434,6 +1441,7 @@ function rotateGameplay(s: SimState, r: RotateRequest) {
   p.onGround = false;
   // a remembered moving platform was in the old frame
   s.ground = null;
+  returnNode();
 }
 
 /**
@@ -1643,8 +1651,7 @@ function stepOneCore(
     if (player.mode === "ball" && !player.dash) { stopRotation(player); runBallRotation(player, 1); }
   }
   const w = { x: player.x, y: player.y };
-  const rested = player.rotLanded;
-  player.rotFlip = false;
+  player.rotBumped = false;
   player.rotLanded = false;
   player.rotLaunched = false;
   player.rotSlopeApplied = false;
@@ -1669,12 +1676,20 @@ function stepOneCore(
     // a portal met while the ball rests on a block comes before that block in
     // the game's pass, so `hitGround` has the last word on the roll; a gravity
     // portal turns the resting ball before the block it rested on is met
-    if ((player.rotLanded || (rested && player.rotFlip && !player.rotLaunched)) && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
-    updateRotation(player, dt * 60, {
-      dx: player.x - w.x, dy: player.y - w.y, movingGround: !!s.ground,
-      onSlope: !!player.ns?.isOnSlope, wasOnSlope: !!player.ns?.wasOnSlope,
-      slopeAngle: (player.ns?.slopeRotation ?? 0) * 57.295780181884766,
-    });
+    if (player.rotLanded && player.mode === "ball") landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
+    else if (player.rotBumped && !player.rotLaunched && player.mode === "ball") {
+      const onGround2 = player.rotGround;
+      landRotation(player, !!player.ns?.isOnSlope, !!player.ns?.wasOnSlope);
+      player.rotGround = onGround2;
+    }
+    player.rotStep = {
+      from: player.rotation, dt: dt * 60, st: {
+        dx: player.x - w.x, dy: player.y - w.y, movingGround: !!s.ground,
+        onSlope: !!player.ns?.isOnSlope, wasOnSlope: !!player.ns?.wasOnSlope,
+        slopeAngle: (player.ns?.slopeRotation ?? 0) * 57.295780181884766,
+      },
+    };
+    updateRotation(player, player.rotStep.dt, player.rotStep.st);
   }
 }
 
@@ -2076,6 +2091,8 @@ function stepCore(
   const padsRefused = new Set<number>();
   /** the first portal of the walk that turned gravity over */
   let flippedAt = Infinity;
+  /** the pad whose launch started this step's spin (`propellPlayer` win 0x39f922-0x39f964) */
+  let padSpun = -1;
   const padBox: Box = player.mode === "wave" ? ib : b;
   for (const it of world.nearInteractives(padBox, s.triggers?.rt, true)) {
     if (root.steps === 1 && it.id === 747 && !s.usedPortals.has(it.index) &&
@@ -2086,6 +2103,7 @@ function stepCore(
     if (!s.touching.has(it.index) && !padSpent(s, it)) {
       const wasFlipped = player.gravityFlipped;
       firePad(s, root, it, player, wasFlipped, world);
+      if (it.id !== 67 && it.id !== 3005) padSpun = it.obj;
       spendPad(s, it);
       note(s, `pad ${it.id}`);
       root.effects.push({ kind: "pad", player: s === root ? 0 : 1, obj: it.obj, id: it.id, index: it.index, ...toWorld(player, it.x, it.y) });
@@ -2279,6 +2297,7 @@ function stepCore(
     const before = player.y;
     const anchor = player.cameraYCenter;
     const wasFlipped = player.gravityFlipped;
+    const mode0 = player.mode;
     // every mode toggle that changes state calls `setRotation(0)` (win
     // 0x39a56f, 0x39a8b6, 0x39aba2, 0x39b012, 0x39b7aa, 0x39bb4a), which marks
     // the rect when the rotation is not already that (0x197e16-0x197e2d); a
@@ -2288,6 +2307,9 @@ function stepCore(
     if (GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== player.mode
       && (player.reversed || player.sideways || Math.abs(player.rotation) > 1e-6)) rectMarked = true;
     applyPortal(it.id, it.props, player, run, onDual, undefined, false);
+    // a mode toggle ends on `stopRotation` (the ball's: win 0x39b6af-0x39b6bf),
+    // so a pad the game's pass tests after this portal spins the mode it leaves
+    if (padSpun >= 0 && player.mode !== mode0 && testedBefore(s, it.obj, padSpun)) spinPlayer(player);
     // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
     if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
     if (startedWave && passBox === pb0 && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
@@ -2507,6 +2529,7 @@ function stepCore(
         // a push from a block that caught a falling player up leaves its fall
         // speed alone (Deadlocked f21527: freed, it is at the cap at once)
         if (player.yVel * g > 0) { player.yVel = 0; zeroedBy = c; }
+        player.rotBumped = true;
         b.y = player.y;
         // remember a trigger-moved ceiling a flier is pressed against
         if ((player.mode === "ship" || player.mode === "ufo") && world.isDynamic(c.index)) {
