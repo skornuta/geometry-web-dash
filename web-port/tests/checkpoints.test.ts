@@ -331,3 +331,31 @@ test("restoring a teleport restores its one-step movement and camera flags", () 
   resetSim(s, 0, SPEEDS[1]);
   assert.ok(!s.teleportedStep && !s.camSnap);
 });
+
+test("a checkpoint respawn fires game event 64", async () => {
+  // `PlayLayer::resetLevel` win 0x3b979f-0x3b97ac: `gameEventTriggered(64, 0, 0)`
+  const { CollisionWorld } = await import("../src/game/collision.ts");
+  const { simStep, STEP } = await import("../src/game/sim.ts");
+  const { groupState } = await import("../src/gd/triggers.ts");
+  const obj = (id: number, x: number, props: Record<number, string>) =>
+    ({ id, x, y: 15, props: new Map(Object.entries(props).map(([k, v]) => [Number(k), v])) });
+  const level = {
+    colors: new Map(), bgColorChannel: 0, groundColorChannel: 0, lineColorChannel: 0, rawHeader: "",
+    objects: [
+      obj(3604, 30, { 51: "5", 430: "64" }),
+      obj(1049, 30, { 57: "5", 62: "1", 87: "1", 51: "98", 56: "0" }),
+      obj(1, 9000, { 57: "98" }),
+    ],
+  } as never;
+  const world = new CollisionWorld(level, () => null);
+  const s = createSim(0, SPEEDS[1], level);
+  for (let i = 0; i < 60; i++) simStep(s, world, STEP, false);
+  const cps = new CheckpointStack();
+  cps.place(s, 0, true);
+  for (let i = 0; i < 60; i++) simStep(s, world, STEP, false);
+  assert.equal(groupState(s.triggers!.rt, 98).enabled, true, "nothing has fired it yet");
+  s.dead = true;
+  assert.ok(cps.restore(s));
+  simStep(s, world, STEP, false);
+  assert.equal(groupState(s.triggers!.rt, 98).enabled, false, "the listener's group ran");
+});

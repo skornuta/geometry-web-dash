@@ -35,6 +35,7 @@
 
 import { cloneSim, restoreSim, type SimState } from "../game/sim.ts";
 import type { Gamemode } from "./gamemodes.ts";
+import { gameEvent } from "./triggers.ts";
 
 /** `[0x3e8]` counts between automatic checkpoints (win 0x3a3476), and with Quick Checkpoints (0x3a347b) */
 export const AUTO_GAP = 500;
@@ -200,6 +201,8 @@ export class CheckpointStack {
     const cp = this.last;
     if (!cp) return undefined;
     restoreSim(sim, cp.snap);
+    // `resetLevel` with a checkpoint: game event 64 (win 0x3b979f-0x3b97ac)
+    if (sim.triggers) gameEvent(sim.triggers.rt, 64);
     // the step counter is part of what a checkpoint restores (`[0x3e8]`), so
     // the gap is measured from the checkpoint again
     this.tick = cp.tick;
