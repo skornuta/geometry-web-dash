@@ -105,26 +105,30 @@ test("x removes the most recent checkpoint only", () => {
 // Checkpoints (0x3a347b).
 const steps = (cps: CheckpointStack, s: ReturnType<typeof simAt>, n: number) => { for (let i = 0; i < n; i++) cps.step(s, 0); };
 
+// a jump leaves the ground rising (`[0x7e3]`, win 0x38be17); a landing stops it
+const jump = (s: ReturnType<typeof simAt>) => { s.player.onGround = false; s.player.yVel = s.player.gravityFlipped ? -600 : 600; };
+const land = (s: ReturnType<typeof simAt>) => { s.player.onGround = true; s.player.yVel = 0; };
+
 test("a ground mode gets an automatic checkpoint on a landing, then not again for 250 steps", () => {
   const cps = new CheckpointStack();
   const s = simAt(0, 15, "cube", true);
   steps(cps, s, 5);            // standing at the start is not a landing
   assert.equal(cps.length, 0);
 
-  s.player.onGround = false; steps(cps, s, 30);
+  jump(s); steps(cps, s, 30);
   assert.equal(cps.length, 0, "nothing is placed while airborne");
-  s.player.x = 600; s.player.onGround = true; steps(cps, s, 1);
+  s.player.x = 600; land(s); steps(cps, s, 1);
   assert.equal(cps.length, 1, "the first landing places one, right there");
   assert.equal(cps.last?.x, 600);
 
   // a landing 250 steps later is inside the gap
-  s.player.onGround = false; steps(cps, s, 249);
-  s.player.x = 900; s.player.onGround = true; steps(cps, s, 1);
+  jump(s); steps(cps, s, 249);
+  s.player.x = 900; land(s); steps(cps, s, 1);
   assert.equal(cps.length, 1, "250 steps after the last one: skipped");
 
   // one more step after it is not
-  s.player.onGround = false; steps(cps, s, 1);
-  s.player.x = 1300; s.player.onGround = true; steps(cps, s, 1);
+  jump(s); steps(cps, s, 1);
+  s.player.x = 1300; land(s); steps(cps, s, 1);
   assert.equal(cps.length, 2, "252 steps after the last one: placed");
 });
 
@@ -133,11 +137,44 @@ test("Quick Checkpoints shortens the gap to 50 steps", () => {
   cps.quick = true;
   const s = simAt(0, 15, "cube", true);
   steps(cps, s, 2);
-  s.player.onGround = false; steps(cps, s, 5); s.player.onGround = true; steps(cps, s, 1);
-  s.player.onGround = false; steps(cps, s, 49); s.player.onGround = true; steps(cps, s, 1);
+  jump(s); steps(cps, s, 5); land(s); steps(cps, s, 1);
+  jump(s); steps(cps, s, 49); land(s); steps(cps, s, 1);
   assert.equal(cps.length, 1, "50 steps after the last one: skipped");
-  s.player.onGround = false; steps(cps, s, 1); s.player.x = 500; s.player.onGround = true; steps(cps, s, 1);
+  jump(s); steps(cps, s, 1); s.player.x = 500; land(s); steps(cps, s, 1);
   assert.equal(cps.length, 2);
+});
+
+test("only a landing that ends a launch places one: walking off a ledge does not", () => {
+  // `hitGround` 0x39c5d2-0x39c62b raises `[0x979]` only when `[0x7e3]` is up;
+  // a jump (0x38be17), a flip (0x39a3aa) and a pad (0x39f883) raise that
+  const cps = new CheckpointStack();
+  const s = simAt(0, 15, "cube", true);
+  steps(cps, s, 2);
+  s.player.onGround = false; s.player.yVel = 0; steps(cps, s, 1);
+  s.player.yVel = -300; steps(cps, s, 20);
+  land(s); steps(cps, s, 1);
+  assert.equal(cps.length, 0, "fell off an edge and landed: nothing");
+
+  // a pad in mid-fall
+  s.player.onGround = false; s.player.yVel = -300; steps(cps, s, 3);
+  s.onPad = true; s.player.yVel = 800; steps(cps, s, 1); s.onPad = false;
+  steps(cps, s, 20); land(s); steps(cps, s, 1);
+  assert.equal(cps.length, 1, "a pad's launch counts");
+
+  // a gravity flip while falling, 251 steps later
+  s.player.onGround = false; s.player.yVel = -100; steps(cps, s, 240);
+  s.player.gravityFlipped = true; steps(cps, s, 10);
+  land(s); steps(cps, s, 1);
+  assert.equal(cps.length, 2, "so does a gravity flip");
+
+  // changing into and out of a flying mode drops the launch (0x39a583)
+  const c = new CheckpointStack();
+  const t = simAt(0, 15, "cube", true);
+  steps(c, t, 2); jump(t); steps(c, t, 5);
+  t.player.mode = "ship"; steps(c, t, 5);
+  t.player.mode = "cube"; t.player.yVel = -100; steps(c, t, 5);
+  land(t); steps(c, t, 1);
+  assert.equal(c.length, 0);
 });
 
 test("a flying mode stores the spot it was at 250 steps ago, and only if it survived that long", () => {
@@ -193,12 +230,12 @@ test("turning auto off stops automatic placement but keeps manual placement", ()
 test("clear drops every checkpoint and re-arms auto placement", () => {
   const cps = new CheckpointStack();
   const s = simAt(0, 15, "cube", true);
-  const land = () => { cps.step(s, 0); s.player.onGround = false; cps.step(s, 0); s.player.onGround = true; cps.step(s, 0); };
-  land();
+  const hop = () => { cps.step(s, 0); jump(s); cps.step(s, 0); land(s); cps.step(s, 0); };
+  hop();
   assert.equal(cps.length, 1);
   cps.clear();
   assert.equal(cps.length, 0);
-  land();
+  hop();
   assert.equal(cps.length, 1, "the gap is measured afresh after a clear");
 });
 

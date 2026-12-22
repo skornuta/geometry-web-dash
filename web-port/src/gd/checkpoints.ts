@@ -12,9 +12,15 @@
  *   Time is counted on `[0x3e8]`, which a physics step advances by 2
  *   (0x239d14-0x239d26); the gap is 500 of it, or 100 with Quick Checkpoints
  *   (variable 0068, `[0x5fd]`): 250 steps, or 50.
- *   - cube, ball, robot, spider: on a landing (`hitGround` raises `[0x979]`,
- *     0x39c624), if there is no checkpoint yet or the newest is more than the
- *     gap old (0x3a3402-0x3a348c), one is placed right there.
+ *   - cube, ball, robot, spider: on a landing that ends a launch. `[0x7e3]` is
+ *     raised by a jump (0x38be17), a gravity flip (0x39a3aa), a pad
+ *     (`propellPlayer`, 0x39f883) and the boost routine (0x39ff03); `hitGround`
+ *     raises `[0x979]` only if it finds it up, and drops it either way
+ *     (0x39c5d2-0x39c62b). The layer asks when `[0x979]` is up (0x238af5): if
+ *     there is no checkpoint yet or the newest is more than the gap old
+ *     (0x3a3402-0x3a348c), one is placed right there. Walking off a ledge and
+ *     landing places none. The four flying toggles drop `[0x7e3]` (0x39a583,
+ *     0x39a8ca, 0x39abb6, 0x39b024).
  *   - ship, UFO, wave, swing: every 20th step (0x238b3a-0x238b5a). With nothing
  *     pending, and no checkpoint or the newest older than the gap, the state is
  *     captured but **held back** (`[0x890]`, 0x3a3776); it is stored only once
@@ -40,6 +46,17 @@ const FLY_EVERY = 20;
 /** `storeCheckpoint` keeps 50 (win 0x3b74dd) */
 export const MAX_CHECKPOINTS = 50;
 
+/**
+ * Did this step raise `[0x7e3]`? The port's player does not carry the flag, so
+ * it is read off the step's outcome: off the ground rising against gravity
+ * (jump, pad, boost), gravity turned over, or on a pad.
+ */
+function launched(sim: SimState, wasGround: boolean, wasFlipped: boolean): boolean {
+  const p = sim.player;
+  const rise = p.gravityFlipped ? -p.yVel : p.yVel;
+  return (wasGround && rise > 0) || p.gravityFlipped !== wasFlipped || sim.onPad;
+}
+
 /** modes that land on surfaces, and so key their checkpoints off a landing */
 const GROUND_MODES: ReadonlySet<Gamemode> = new Set<Gamemode>([
   "cube", "ball", "robot", "spider",
@@ -57,6 +74,8 @@ export interface Checkpoint {
   manual: boolean;
   /** `[0x3e8]` when it was made */
   tick: number;
+  /** `[0x7e3]` when it was made (saved at win 0x3a1bee, loaded at 0x3a245e) */
+  armed: boolean;
 }
 
 export class CheckpointStack {
@@ -71,6 +90,9 @@ export class CheckpointStack {
   private tick = 0;
   /** was the player on the ground at the end of last step? */
   private wasGround = false;
+  private wasFlipped = false;
+  /** `[0x7e3]`: a launch is under way, so the next landing asks for a checkpoint */
+  private armed = false;
   /** the first step only seeds `wasGround`: standing at the start is not a landing */
   private primed = false;
   /** a flying mode's captured-but-not-yet-stored checkpoint */
@@ -90,6 +112,8 @@ export class CheckpointStack {
     this.list.length = 0;
     this.tick = 0;
     this.wasGround = false;
+    this.wasFlipped = false;
+    this.armed = false;
     this.primed = false;
     this.pending = undefined;
     this.flyCount = 0;
@@ -97,7 +121,7 @@ export class CheckpointStack {
   }
 
   private make(sim: SimState, camY: number, manual: boolean): Checkpoint {
-    return { snap: cloneSim(sim), x: sim.player.x, y: sim.player.y, camY, manual, tick: this.tick };
+    return { snap: cloneSim(sim), x: sim.player.x, y: sim.player.y, camY, manual, tick: this.tick, armed: this.armed };
   }
 
   private store(cp: Checkpoint) {
@@ -133,25 +157,36 @@ export class CheckpointStack {
   step(sim: SimState, camY: number) {
     const p = sim.player;
     this.tick += TICKS_PER_STEP;
+    const ground = GROUND_MODES.has(p.mode);
     if (!this.auto || sim.dead || p.mode !== this.lastMode) this.pending = undefined;
+    if (this.lastMode && p.mode !== this.lastMode && !(ground && GROUND_MODES.has(this.lastMode))) this.armed = false;
     this.lastMode = p.mode;
-    if (!this.auto || sim.dead) {
-      this.wasGround = p.onGround;
+    // `hitGround` (win 0x39c5d2-0x39c62b): a landing with `[0x7e3]` up raises `[0x979]`
+    const landed = p.onGround && this.armed;
+    if (p.onGround) this.armed = false;
+    else if (this.primed && launched(sim, this.wasGround, this.wasFlipped)) this.armed = true;
+    this.wasGround = p.onGround;
+    this.wasFlipped = p.gravityFlipped;
+    this.primed = true;
+    if (!this.auto || sim.dead) return;
+    if (ground) {
+      // `[0x7e3]` is down again by the time it is stored (win 0x3a33b9)
+      if (landed && this.aged(this.last)) this.store(this.make(sim, camY, false));
       return;
     }
-    if (GROUND_MODES.has(p.mode)) {
-      const landed = p.onGround && !this.wasGround && this.primed;
-      if (landed && this.aged(this.last)) this.store(this.make(sim, camY, false));
-    } else if (++this.flyCount >= FLY_EVERY) {
-      this.flyCount = 0;
+    // a flier is asked on its `[0x979]` too (win 0x238af5), then every 20th step
+    const ask = () => {
       if (!this.pending && this.aged(this.last)) this.pending = this.make(sim, camY, false);
       if (this.pending && this.aged(this.pending)) {
         this.store(this.pending);
         this.pending = undefined;
       }
+    };
+    if (landed) ask();
+    if (++this.flyCount >= FLY_EVERY) {
+      this.flyCount = 0;
+      ask();
     }
-    this.wasGround = p.onGround;
-    this.primed = true;
   }
 
   /**
@@ -172,6 +207,8 @@ export class CheckpointStack {
     this.flyCount = 0;
     this.lastMode = sim.player.mode;
     this.wasGround = sim.player.onGround;
+    this.wasFlipped = sim.player.gravityFlipped;
+    this.armed = cp.armed;
     return cp;
   }
 }
