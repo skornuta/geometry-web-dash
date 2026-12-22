@@ -15,6 +15,17 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21n",
+    date: "21 Dec 2026",
+    title: "Corridors under zoom",
+    items: [
+      "The ship, ball, UFO, wave, spider and swing corridor now scales with camera zoom and moves with Offset Camera Y, as in the game. At zoom 0.6 a ship's ceiling used to be 110 units too low.",
+      "Teleporting skips the corridor floor as well as the ceiling for that step.",
+      "Landing on the level floor now depends on the launch latch, not on falling speed.",
+      "In dual mode, a ball or spider at the dual lines lands on them properly.",
+    ],
+  },
+  {
     id: "2026-12-21m",
     date: "21 Dec 2026",
     title: "Spider and spikes",
