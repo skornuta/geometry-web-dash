@@ -55,9 +55,13 @@ export function levelLength(lastX: number, screenRight = CLASSIC_SCREEN_RIGHT): 
   return Math.max(lastX + LEVEL_END_PAD, screenRight + LEVEL_END_SCREEN_PAD);
 }
 
-/** the player x at which `checkForEnd` locks the player and starts the ending */
-export function endTriggerX(length: number): number {
-  return length - END_TRIGGER_LEAD;
+/**
+ * The player x at which `checkForEnd` (win 0x3b4cf0) locks the player and
+ * starts the ending: `EndPortalObject::getSpawnPos` (win 0x1381a0) puts it
+ * 300 (0x62343c) over the camera zoom (layer +0x1a8, 0x14013821a) before the portal.
+ */
+export function endTriggerX(length: number, zoom = 1): number {
+  return length - END_TRIGGER_LEAD / zoom;
 }
 
 /**

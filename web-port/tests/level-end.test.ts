@@ -66,6 +66,21 @@ test("reaching the portal's spawn x ends the level and locks the player", () => 
   assert.equal(s.dead, false);
 });
 
+test("the spawn x is 300 over the camera zoom before the portal", () => {
+  // `EndPortalObject::getSpawnPos` win 0x140138212-0x14013822e
+  assert.equal(endTriggerX(4340, 2), 4190);
+  assert.equal(endTriggerX(4340, 0.5), 3740);
+  // a Zoom trigger (1913, key 371) at 2x: the lock comes 150 before the end, not 300
+  const level = levelOf([{ id: 1, x: 600, y: 300 }]);
+  level.objects.push({ id: 1913, x: 100, y: 15, props: new Map([[371, "2"]]) } as never);
+  const s = createSim(0, SPEEDS[1], level);
+  const world = worldOf(level);
+  let steps = 0;
+  while (!s.ended && steps < 10000) { simStep(s, world, STEP, false); steps++; }
+  assert.equal(s.triggers?.rt.zoom, 2);
+  assert.ok(s.player.x >= 790 && s.player.x < 795, `locked at ${s.player.x}`);
+});
+
 test("jumps count ground jumps and orb activations, not pads", () => {
   // a yellow pad at 200, and an orb at 700 that a plain run never touches
   const level = levelOf([

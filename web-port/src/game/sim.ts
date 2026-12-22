@@ -3154,9 +3154,10 @@ export function simStep(
       && !t.touch && !t.spawnTriggered && !t.groups.some((g) => !groupState(s.triggers!.rt, g).enabled)
       && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x));
   const endPassed = endHit || !!endTrig;
-  if (!s.dead && (s.player.x >= endTriggerX(s.levelLength) || endPassed)) {
+  const endX = endTriggerX(s.levelLength, s.triggers?.rt.zoom);
+  if (!s.dead && (s.player.x >= endX || endPassed)) {
     s.ended = true;
-    if (endPassed && s.player.x < endTriggerX(s.levelLength)) {
+    if (endPassed && s.player.x < endX) {
       s.endByTrigger = true;
       if (endTrig && s.triggers) s.endAt = endTriggerInfo(s.triggers.rt, endTrig);
     }
