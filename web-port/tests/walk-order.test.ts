@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CollisionWorld } from "../src/game/collision.ts";
-import { createSim, simStep, STEP } from "../src/game/sim.ts";
+import { createSim, simPress, simStep, STEP } from "../src/game/sim.ts";
 import type { Level } from "../src/gd/level.ts";
 import { SPEEDS } from "../src/gd/physics.ts";
 
@@ -55,4 +55,37 @@ test("an object in an earlier column is met first whatever its place in the leve
   const s = createSim(99, SPEEDS[1]);
   simStep(s, worldOf([pad, portal]), STEP, false);
   assert.ok(s.player.yVel < 0, `the pad fired on a flipped player: ${s.player.yVel}`);
+});
+
+test("a buffered press reaches a toggle orb met after the jump ring it fired", () => {
+  // `ringJump` reads the step's copy of the press (+0x98a), which the jump
+  // ring does not clear; each kind of ring has its own latch
+  const s = createSim(149, SPEEDS[1]);
+  s.player.y = 100; s.player.yVel = -100; s.player.onGround = false;
+  simPress(s);
+  simStep(s, worldOf([{ id: 36, x: 150, y: 100 }, { id: 1594, x: 150, y: 100 }]), STEP, true);
+  assert.ok(s.player.yVel > 0, "the jump ring fired");
+  assert.equal(s.usedOrbs.size, 2, "and the toggle orb after it");
+});
+
+test("a Claim Touch ring waits for a press made on it and then holds the button", () => {
+  const world = worldOf([{ id: 36, x: 150, y: 100, props: new Map([[445, "1"]]) }, { id: 36, x: 150, y: 100 }]);
+  const s = createSim(149, SPEEDS[1]);
+  s.player.y = 100; s.player.yVel = -100; s.player.onGround = false;
+  simStep(s, world, STEP, false);
+  assert.equal(s.usedOrbs.size, 0);
+  simPress(s);
+  simStep(s, world, STEP, true);
+  // (win 0x3980bf-0x398193: it fires alone, and +0x985 is cleared)
+  assert.equal(s.usedOrbs.size, 1, "the ring listed with it is left");
+  assert.equal(s.player.holdSpent, true);
+  assert.ok(s.player.yVel > 0);
+});
+
+test("a Claim Touch ring is not fired by a press buffered before it is reached", () => {
+  const s = createSim(149, SPEEDS[1]);
+  s.player.y = 100; s.player.yVel = -100; s.player.onGround = false;
+  simPress(s);
+  simStep(s, worldOf([{ id: 36, x: 150, y: 100, props: new Map([[445, "1"]]) }]), STEP, true);
+  assert.equal(s.usedOrbs.size, 0);
 });

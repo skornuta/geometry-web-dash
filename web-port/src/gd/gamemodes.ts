@@ -165,6 +165,8 @@ export interface PlayerState extends CubeState {
   modeAge?: number;
   /** the teleport orb's own once-per-press latch (win +0x98d) */
   usedTeleportRing?: boolean;
+  /** the jump rings' once-per-press latch (win +0x98b) */
+  usedJumpRing?: boolean;
   /** `m_lastGroundObject` (+0x838) and `m_snapDifference` (+0x800) — see snapjump.ts */
   snapObject: number;
   snapObjectX: number;

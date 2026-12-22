@@ -891,6 +891,7 @@ export function simPress(s: SimState, world?: CollisionWorld, partner = false, r
   // toggle orb
   s.player.usedCustomRing = false;
   s.player.usedTeleportRing = false;
+  s.player.usedJumpRing = false;
   // **The spider teleports inside `pushButton`, the moment the press arrives**
   // — not at the next step, as a cube's jump starts. Fingerdash f8321 and
   // every other spider flip in the native runs: the recorded position already
@@ -1156,10 +1157,14 @@ function linkDualGravity(s: SimState, root: SimState, player: PlayerState, wasFl
 
 function fireTouchedOrb(
   s: SimState, holding: boolean, root: SimState, world?: WorldView,
-  slot: 0 | 1 = s === root ? 0 : 1, it = s.touchedOrb,
+  slot: 0 | 1 = s === root ? 0 : 1, it = s.touchedOrb, press = s.player.queuedHold,
 ): boolean {
   const { player } = s;
-  if (!it || !holding || !player.queuedHold || s.usedOrbs.has(it.index)) return false;
+  // the gate is the copy of the buffered press (+0x98a, win 0x398d27) taken
+  // by `pushButton` (0x397fe5) and by each step after its jump (0x389f18),
+  // not the live buffer a ring before this one may have dropped; a dashing
+  // player takes no ring (0x398d34)
+  if (!it || !holding || !press || player.dash !== 0 || s.usedOrbs.has(it.index)) return false;
   // **Ship, UFO, wave and swing take an orb only with a press made on it.**
   // The collision pass that touches a ring calls `ringJump` with the held,
   // queued click only when `m_isShip`, `m_isBird`, `m_isDart` and `m_isSwing`
@@ -1223,7 +1228,8 @@ function fireTouchedOrb(
   // 2.2's spider orb (3004, `GameObjectType` SpiderOrb) flips the player to
   // the surface along its gravity, as the spider's own jump does
   const wasFlipped = player.gravityFlipped;
-  if (!ORB_IDS_FIRING.has(it.id)) return false;
+  // one jump ring a press (+0x98b, win 0x398d4e, latched at 0x398e26)
+  if (!ORB_IDS_FIRING.has(it.id) || player.usedJumpRing) return false;
   reverseBy(s, it, player);
   if (it.id === 3004 && world) {
     const fromY = player.y;
@@ -1234,6 +1240,7 @@ function fireTouchedOrb(
   // the spider orb turns its own player only: the player's `flipGravity` (win
   // 0x399035) and `spiderTestJump` (0x39903d), never the layer's
   if (it.id !== 3004) linkDualGravity(s, root, player, wasFlipped);
+  player.usedJumpRing = true;
   player.queuedHold = false;
   // the click went to the ring: a UFO does not flap on it as well. Under a
   // gravity ring the flap pointed the other way and undid the ring's launch,
@@ -1706,8 +1713,16 @@ function stepCore(
   let consumedByOrb = false;
   const custom = (it: Interactive) => it.id === 1594 || it.id === 3643;
   const rings = s.touchedRings?.length ? s.touchedRings : s.touchedOrb ? [s.touchedOrb] : [];
-  for (const it of [...rings.filter(custom), ...rings.filter((it) => !custom(it))]) {
-    if (fireTouchedOrb(s, holding || player.queuedHold, root, world, undefined, it)) consumedByOrb = true;
+  const pressed = player.queuedHold;
+  // a ring with Claim Touch (key 445, +0x740) takes the press alone, and the
+  // button counts as released after it (0x3980bf, 0x398185-0x398193)
+  const claim = player.freshPress ? rings.find((it) => propBool(it.props, 445)) : undefined;
+  if (claim) {
+    if (fireTouchedOrb(s, holding || pressed, root, world, undefined, claim, pressed)) consumedByOrb = true;
+    player.holdSpent = true;
+  } else for (const it of [...rings.filter(custom), ...rings.filter((it) => !custom(it))]) {
+    if (propBool(it.props, 445)) continue;
+    if (fireTouchedOrb(s, holding || pressed, root, world, undefined, it, pressed)) consumedByOrb = true;
   }
   // releasing the button drops the buffered press (GD `releaseButton`)
   if (!holding) { player.queuedHold = false; player.justHeld = false; }
@@ -1745,6 +1760,10 @@ function stepCore(
   const wasOnGround = player.onGround;
   const preY = player.y;
   const acted = stepPlayer(player, dt, run.speed, input);
+  // the step copies the buffered press for its rings once its jump has run,
+  // and clears their latches (`PlayerObject::update`, win 0x389f09-0x389f27)
+  const pressCopy = player.queuedHold;
+  player.usedCustomRing = player.usedTeleportRing = player.usedJumpRing = false;
   consumed = acted || consumed;
   // the jump's event (`updateJump`, win 0x38bf52 / 0x38c88d / 0x38c954): cube
   // 12, robot boost start 13, ball switch 19, UFO jump 15, swing switch 20
@@ -2109,12 +2128,11 @@ function stepCore(
   // or swing (0x217ef7-0x217f2d), lowest object first, before the solids.
   const ringMode = player.mode === "cube" || player.mode === "ball" || player.mode === "robot" || player.mode === "spider";
   const walkRing = (it: Interactive) => {
-    if (!player.queuedHold || s.dead || !ringMode || s.usedOrbs.has(it.index)) return;
+    // (not a Claim Touch ring, which only a press made on it fires: win 0x217f1b)
+    if (!pressCopy || s.dead || !ringMode || s.usedOrbs.has(it.index) || propBool(it.props, 445)) return;
     const sh = 15 * SPIDER_SIZE * sizeScale;
     if (!touchesRect(player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : b, it)) return;
-    s.touchedOrb = it;
-    fireTouchedOrb(s, true, root, world);
-    s.touchedOrb = null;
+    fireTouchedOrb(s, true, root, world, undefined, it, pressCopy);
     g = gravitySign(player);
     b.x = ib.x = player.x; b.y = ib.y = player.y;
   };
