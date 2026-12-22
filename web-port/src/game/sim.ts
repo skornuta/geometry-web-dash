@@ -1898,9 +1898,12 @@ function stepCore(
       player.yVel = 0;
       return;
     }
-  } else if (!turned && player.y - floorHalf <= 0 && player.yVel <= 0) {
+  } else if (!turned && player.y - floorHalf <= 0 && (banded || g < 0 ? player.yVel <= 0 : !player.boosted)) {
+    // right way up the floor asks only that the player is not boosted, and
+    // lands it by `hitGround`'s rule: in faster than 5.0 it is stopped, not
+    // grounded (0x213bab-0x213bf7, 0x39bfc0)
     // a banded wave slides along the floor; the other flipped modes are held
-    if (g < 0 && player.mode !== "wave") {
+    if ((g < 0 && player.mode !== "wave") || player.yVel > 5 * RAW_VELOCITY) {
       player.y = floorHalf;
       player.yVel = 0;
     } else {

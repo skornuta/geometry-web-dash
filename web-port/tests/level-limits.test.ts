@@ -257,3 +257,19 @@ test("a teleport's step skips the whole band, the floor as the ceiling (0x213c2f
   simStep(s, world, STEP, false);
   assert.equal(s.player.teleported, false);
 });
+
+test("right way up the level floor has no velocity test, only the boosted latch (0x213bab)", () => {
+  const level = far(), world = worldOf(level);
+  const under = (yVel: number, boosted: boolean) => {
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.y = 5; s.player.yVel = yVel; s.player.boosted = boosted; s.player.onGround = false;
+    simStep(s, world, STEP, false);
+    return s.player;
+  };
+  const slow = under(200, false);
+  assert.deepEqual([slow.y, slow.yVel, slow.onGround], [15, 0, true], "rising at 200 <= 270: landed");
+  const fast = under(400, false);
+  assert.deepEqual([fast.y, fast.yVel, fast.onGround], [15, 0, false], "rising at 400: stopped on the line, not grounded");
+  const boosted = under(400, true);
+  assert.ok(boosted.y < 15 && boosted.yVel > 0, "a boosted player is left alone");
+});
