@@ -14,7 +14,7 @@ import {
   bannerScale, circleWaveAt, clampCameraLeft, endPortalY, endTimeline,
   endTriggerX, endWallSquares, lastObjectX, levelLength, pullPose,
 } from "../src/gd/levelEnd.ts";
-import { LEVEL_TIMESTAMP, progressPercent } from "../src/gd/levelEnd.ts";
+import { LEVEL_TIMESTAMP, levelTimestamp, progressPercent } from "../src/gd/levelEnd.ts";
 import { EndSequence } from "../src/gd/endSequence.ts";
 
 const close = (a: number, b: number, eps = 1e-6) =>
@@ -281,4 +281,14 @@ test("an End trigger's options: Instant skips the flight, No Effects the show, N
   // all three: the text comes with the completion itself
   const bare = new EndSequence({ ...base, trigger: { noEffects: true, noSFX: true, instant: true } });
   assert.deepEqual(bare.update(1 / 60), ["complete", "text"]);
+});
+
+test("a level without a timestamp of its own takes the header's kA44", () => {
+  // `loadLevelSettings` win 0x23adcc-0x23adea; kA44 -> settings +0x1b8 (0x2edd78-0x2edd9f)
+  const level = levelOf([{ id: 1, x: 600, y: 15 }]);
+  assert.equal(levelTimestamp(level), 0);
+  (level as { rawHeader: string }).rawHeader = "kA13,0,kA44,4800,kA43,1";
+  assert.equal(levelTimestamp(level), 4800);
+  assert.equal(levelTimestamp(level, 21940), 21940, "its own wins");
+  assert.equal(progressPercent(0, 940, 1200, levelTimestamp(level)), 25);
 });

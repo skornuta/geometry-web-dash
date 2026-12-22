@@ -403,6 +403,17 @@ export function endWallSquares(viewH: number): number[] {
  */
 export const LEVEL_TIMESTAMP: ReadonlyMap<number, number> = new Map([[22, 21940]]);
 
+/**
+ * A level's timestamp: its own (`GJGameLevel` +0x4c8), else the header's kA44
+ * (`LevelSettingsObject` +0x1b8, read at win 0x2edd78-0x2edd9f), which
+ * `loadLevelSettings` copies in when the level has none (0x23adcc-0x23adea).
+ */
+export function levelTimestamp(level: Level, own = 0): number {
+  if (own > 0) return own;
+  const m = /(?:^|,)kA44,(-?\d+)(?:,|$)/.exec(level.rawHeader ?? "");
+  return m ? Math.max(0, parseInt(m[1], 10)) : 0;
+}
+
 /** the progress percentage: by time when the level has a timestamp, else by x */
 export function progressPercent(playerX: number, length: number, steps: number, timestamp = 0): number {
   const p = timestamp > 0 ? (steps / timestamp) * 100 : length > 0 ? (playerX / length) * 100 : 0;

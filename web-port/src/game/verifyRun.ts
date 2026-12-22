@@ -11,7 +11,7 @@
 // the page that recorded it.
 
 import type { Level } from "../gd/level.ts";
-import { LEVEL_TIMESTAMP, progressPercent } from "../gd/levelEnd.ts";
+import { LEVEL_TIMESTAMP, levelTimestamp, progressPercent } from "../gd/levelEnd.ts";
 import { SPEEDS } from "../gd/physics.ts";
 import type { CollisionWorld } from "./collision.ts";
 import { createSim, simPress, simStep, STEP } from "./sim.ts";
@@ -43,7 +43,7 @@ export function replayRun(level: Level, world: CollisionWorld, events: readonly 
   const s = createSim(0, SPEEDS[1], level);
   if (seed !== undefined && s.triggers) s.triggers.rt.rng = seed | 0;
   const length = s.levelLength;
-  const timestamp = LEVEL_TIMESTAMP.get(mainLevel) ?? 0;
+  const timestamp = levelTimestamp(level, LEVEL_TIMESTAMP.get(mainLevel));
   let holding = false, at = 0, best = 0;
   while (s.steps < steps && !s.dead && !s.ended) {
     // the inputs made on this step, before it runs — as the game applies them

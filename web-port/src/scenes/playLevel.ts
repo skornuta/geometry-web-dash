@@ -37,7 +37,7 @@ import {
   NEW_BEST_FRAME, NEW_BEST_LABEL_SCALE, NEW_BEST_LABEL_Y, NEW_BEST_Y,
   deathPercent, newBestLabel, newBestScale, shouldShowNewBest,
 } from "../gd/newBest.ts";
-import { circleWaveAt, LEVEL_TIMESTAMP, progressPercent, respawnWait, type CircleWaveSpec } from "../gd/levelEnd.ts";
+import { circleWaveAt, LEVEL_TIMESTAMP, levelTimestamp, progressPercent, respawnWait, type CircleWaveSpec } from "../gd/levelEnd.ts";
 import { OBJECT_DEFS } from "../gd/objects.ts";
 import { onlineProgress, recordOnlineProgress } from "../gd/onlineProgress.ts";
 import { awardOrbs, mainLevelOrbs, onlineLevelOrbs } from "../gd/currency.ts";
@@ -803,12 +803,12 @@ export async function startPlayLevel(renderer: Renderer, levelNum: number, custo
   let retryRequested = false;
   /**
    * The x the percentage reads: the player's own, or — for a level with a
-   * timestamp (Dash) — the elapsed level time's share of it, put on the same
+   * timestamp (Dash, or a header with kA44) — the elapsed level time's share of it, put on the same
    * scale (`progressPercent`), so the bar, label, best and save all follow it.
    * The steps are the sim's (`m_currentProgress`), which checkpoints restore
    * along with the rest of the game state.
    */
-  const timestamp = custom ? 0 : (LEVEL_TIMESTAMP.get(levelNum) ?? 0);
+  const timestamp = levelTimestamp(scene.level, custom ? 0 : LEVEL_TIMESTAMP.get(levelNum));
   const progX = (x: number) => timestamp > 0
     ? (progressPercent(x, L, sim.steps, timestamp) / 100) * L
     : x;
