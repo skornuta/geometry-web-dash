@@ -15,6 +15,18 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21o",
+    date: "21 Dec 2026",
+    title: "Respawn, checkpoints and the end of a level",
+    items: [
+      "Respawn takes 1 second as in the game (it was 0.8), and at least 1.4 seconds after a new best.",
+      "Practice auto-checkpoints are placed twice as often, matching the game, and on the ground only after a jump, a gravity flip or a pad.",
+      "A level that starts in dual mode puts the second player exactly on the first.",
+      "The level ends 300 units before the end divided by camera zoom, as in the game.",
+      "Custom levels that carry a time stamp show their percentage by time.",
+    ],
+  },
+  {
     id: "2026-12-21n",
     date: "21 Dec 2026",
     title: "Corridors under zoom",
