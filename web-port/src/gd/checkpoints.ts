@@ -9,8 +9,9 @@
  *   drops the oldest.
  * - **Auto-checkpoints** (game variable 0027; `PlayerObject::tryPlaceCheckpoint`,
  *   0x3a32d0, called from the layer's step at 0x238ae1-0x238b5a, player 1 only).
- *   Time is counted in physics steps (`[0x3e8]`, +1 a step, 0x239d14); the gap
- *   is 500 steps, or 100 with Quick Checkpoints (variable 0068, `[0x5fd]`).
+ *   Time is counted on `[0x3e8]`, which a physics step advances by 2
+ *   (0x239d14-0x239d26); the gap is 500 of it, or 100 with Quick Checkpoints
+ *   (variable 0068, `[0x5fd]`): 250 steps, or 50.
  *   - cube, ball, robot, spider: on a landing (`hitGround` raises `[0x979]`,
  *     0x39c624), if there is no checkpoint yet or the newest is more than the
  *     gap old (0x3a3402-0x3a348c), one is placed right there.
@@ -29,9 +30,11 @@
 import { cloneSim, restoreSim, type SimState } from "../game/sim.ts";
 import type { Gamemode } from "./gamemodes.ts";
 
-/** steps between automatic checkpoints (win 0x3a3476), and with Quick Checkpoints (0x3a347b) */
+/** `[0x3e8]` counts between automatic checkpoints (win 0x3a3476), and with Quick Checkpoints (0x3a347b) */
 export const AUTO_GAP = 500;
 export const AUTO_GAP_QUICK = 100;
+/** `[0x3e8]` goes up by 2 a step (win 0x239d23) */
+const TICKS_PER_STEP = 2;
 /** a flying mode asks every 20th step (win 0x238b48) */
 const FLY_EVERY = 20;
 /** `storeCheckpoint` keeps 50 (win 0x3b74dd) */
@@ -52,7 +55,7 @@ export interface Checkpoint {
   camY: number;
   /** true if the player placed this one by hand (Z) */
   manual: boolean;
-  /** the step it was made on */
+  /** `[0x3e8]` when it was made */
   tick: number;
 }
 
@@ -60,11 +63,11 @@ export class CheckpointStack {
   readonly list: Checkpoint[] = [];
   /** Auto-Checkpoints (game variable 0027) */
   auto = true;
-  /** Quick Checkpoints (game variable 0068): a gap of 100 steps instead of 500 */
+  /** Quick Checkpoints (game variable 0068): a gap of 100 counts instead of 500 */
   quick = false;
   /** a mod-menu bypass of the 50-checkpoint limit */
   unlimited = false;
-  /** physics steps counted by `step`; a checkpoint remembers the one it was made on */
+  /** `[0x3e8]`, advanced by `step`; a checkpoint remembers its value when it was made */
   private tick = 0;
   /** was the player on the ground at the end of last step? */
   private wasGround = false;
@@ -129,7 +132,7 @@ export class CheckpointStack {
    */
   step(sim: SimState, camY: number) {
     const p = sim.player;
-    this.tick++;
+    this.tick += TICKS_PER_STEP;
     if (!this.auto || sim.dead || p.mode !== this.lastMode) this.pending = undefined;
     this.lastMode = p.mode;
     if (!this.auto || sim.dead) {
