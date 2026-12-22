@@ -37,7 +37,7 @@ import { LocalWorld, boxToWorld, isIdentity, toLocal, toWorld, viewFor, type Wor
 import {
   buildTriggers, buildCollisionBlocks, cloneRuntime, createRuntime, resetRuntime,
   restoreRuntime, updateTriggers, fireTouchTriggers, fireOnDeath, groupState,
-  pairKey, pairA, pairB, collectPickup, endTriggerInfo, type EndTriggerInfo, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
+  pairKey, pairA, pairB, collectPickup, endTriggerInfo, endTriggerReached, type EndTriggerInfo, parseGroups, playerButton, PLAYER1_BLOCK, PLAYER2_BLOCK,
   handleBlockCollision, activateCustomRing, groupAnchor, gameEvent, groupIndex,
   type CollisionBlock, type RotateRequest, type Trigger, type TriggerRuntime,
 } from "../gd/triggers.ts";
@@ -3145,14 +3145,6 @@ export function timeWarpSteps(s: SimState): number {
   return Math.max(1, s.triggers?.rt.timeWarp ?? 1);
 }
 
-/** a level's End triggers (3600); walking every trigger each step was a cost on 50 000-trigger levels */
-const endTriggerCache = new WeakMap<Trigger[], Trigger[]>();
-function endTriggersOf(list: Trigger[]): Trigger[] {
-  let e = endTriggerCache.get(list);
-  if (!e) endTriggerCache.set(list, e = list.filter((t) => t.id === 3600));
-  return e;
-}
-
 export function simStep(
   s: SimState, world: CollisionWorld, dt: number, holding: boolean,
   onDual?: () => void,
@@ -3248,10 +3240,9 @@ export function simStep(
   const endHit = !!s.triggers?.rt.endHit;
   const endTrig = !s.triggers ? undefined
     : endHit ? (s.triggers.rt.endBy !== undefined ? s.triggers.list[s.triggers.rt.endBy] : undefined)
-    : s.player.sideways ? undefined
-    : endTriggersOf(s.triggers.list).find((t) => t.channel === s.triggers!.rt.channel
-      && !t.touch && !t.spawnTriggered && !t.groups.some((g) => !groupState(s.triggers!.rt, g).enabled)
-      && (s.player.reversed ? s.player.x <= t.x : s.player.x >= t.x));
+    // the game's own test of a position trigger: the player's reverse state
+    // is no part of it (`checkSpawnObjects` win 0x21aa47-0x21aac6)
+    : endTriggerReached(s.triggers.rt, s.triggers.list, s.player.x, s.player.y, s.player.sideways);
   const endPassed = endHit || !!endTrig;
   const endX = endTriggerX(s.levelLength, s.triggers?.rt.zoom);
   if (!s.dead && (s.player.x >= endX || endPassed)) {

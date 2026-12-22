@@ -4460,6 +4460,29 @@ function inDisabledGroup(rt: TriggerRuntime, t: Trigger): boolean {
   return false;
 }
 
+/** has the player at float32 (px, py) passed `t`, as channel `ch` tests it (win 0x21a9f1-0x21aac6)? */
+function hasPassed(rt: TriggerRuntime, ch: number, t: Trigger, px: number, py: number, sideways: boolean): boolean {
+  const at = Math.fround(sideways ? t.y : t.x), p = sideways ? py : px;
+  return rt.flipped.has(ch) ? at >= p : p >= at;
+}
+
+/**
+ * The End trigger (3600) the walk of the active channel reaches with the
+ * player here, if any: for the sim, which ends the level on the step the
+ * player passes one rather than on the next step's update.
+ */
+export function endTriggerReached(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number, sideways: boolean): Trigger | undefined {
+  const ch = rt.channel, px = Math.fround(playerX), py = Math.fround(playerY);
+  const list = ch === 0 ? triggers : channelList(triggers, ch);
+  for (let i = ch === 0 ? rt.next : rt.cursors.get(ch) ?? 0; i < list.length; i++) {
+    const t = list[i];
+    if (t.spawnTriggered || t.touch || t.channel !== ch) continue;
+    if (!hasPassed(rt, ch, t, px, py, sideways)) return undefined;
+    if (t.id === 3600 && !inDisabledGroup(rt, t)) return t;
+  }
+  return undefined;
+}
+
 function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, playerY: number) {
   const px = Math.fround(playerX), py = Math.fround(playerY);
   let sideways = !!rt.playerSideways;
@@ -4469,8 +4492,7 @@ function firePassed(rt: TriggerRuntime, triggers: Trigger[], playerX: number, pl
     // channel 0's cursor runs over the whole list, past what is not in its x list
     if (ch === 0) while (cur < list.length && (list[cur].spawnTriggered || list[cur].touch || list[cur].channel !== 0)) cur++;
     const t = list[cur];
-    const at = t && Math.fround(sideways ? t.y : t.x), p = sideways ? py : px;
-    const hit = t && (rt.flipped.has(ch) ? at >= p : p >= at);
+    const hit = t && hasPassed(rt, ch, t, px, py, sideways);
     if (ch === 0) rt.next = hit ? cur + 1 : cur; else if (hit) rt.cursors.set(ch, cur + 1);
     if (!hit) return;
     // one in a group that is off is passed over, not fired (`[0x28e]`, 0x21aad8)

@@ -63,3 +63,16 @@ test("the ending is told where to send the player and which options are set", as
   const touched = await run("1,3600,2,300,3,15,11,1,461,1;", 900);
   assert.deepEqual(touched.endAt, { x: 300, y: 15, noEffects: false, noSFX: true, instant: false });
 });
+
+// `checkSpawnObjects` (win 0x21a8f0) never reads the player's reverse state: a
+// position trigger is passed once x >= its own, unless the channel's own flag
+// turns the test round (0x21aa8d-0x21aac6)
+test("a reversed player does not end the level at an End trigger still ahead on the right", async () => {
+  const level = await parseLevelString("kS38,|;1,3600,2,300,3,15;1,1,2,6000,3,-1000;");
+  const world = new CollisionWorld(level, () => ({ w: 30, h: 30 }), movableGroups(buildTriggers(level)));
+  const s = createSim(150, SPEEDS[1], level);
+  s.player.reversed = true;
+  for (let i = 0; i < 30; i++) simStep(s, world, STEP, false);
+  assert.ok(s.player.x < 150, `moving left, x ${s.player.x}`);
+  assert.equal(s.ended, false);
+});
