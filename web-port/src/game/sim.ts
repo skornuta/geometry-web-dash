@@ -366,7 +366,8 @@ function forceBlocksOf(level: Level): ForceBlock[] {
 
 function killHeightFor(level?: Level): number {
   let top = 0;
-  const dynamic = !!level && /(?:^|,)kA37,1(?:,|$)/.test(level.rawHeader);
+  // kA37 (settings +0x1cd), or a platformer level, kA22 (+0x155) (win 0x23aed9-0x23aee2)
+  const dynamic = !!level && /(?:^|,)kA(?:37|22),1(?:,|$)/.test(level.rawHeader);
   if (dynamic) for (const o of level.objects) if (o.y > top) top = o.y;
   return maxGameplayY(dynamic, top + GD_Y_OFFSET) - GD_Y_OFFSET;
 }

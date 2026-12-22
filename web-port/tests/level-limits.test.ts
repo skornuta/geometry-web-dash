@@ -18,6 +18,7 @@ test("the kill height is the max gameplay y: 2790 flat, or from the highest obje
   assert.equal(createSim(0, SPEEDS[1], levelOf([{ id: 1, x: 300, y: 3000 }])).killHeight, 2700, "flat without kA37");
   assert.equal(createSim(0, SPEEDS[1], levelOf([{ id: 1, x: 300, y: 3000 }], "kA37,1")).killHeight, 3000 + 90 + 300);
   assert.equal(createSim(0, SPEEDS[1], levelOf([{ id: 1, x: 300, y: 15 }], "kA37,1")).killHeight, 1200 + 300, "never under 1200 + 390");
+  assert.equal(createSim(0, SPEEDS[1], levelOf([{ id: 1, x: 300, y: 3000 }], "kA22,1")).killHeight, 3000 + 90 + 300, "a platformer level's is dynamic too (0x23aed9)");
 });
 
 test("a mini player dies 6 higher than a full-size one (0x213bfe)", () => {
