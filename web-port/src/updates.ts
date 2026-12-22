@@ -15,6 +15,16 @@ export interface UpdateEntry {
 
 export const CHANGELOG: readonly UpdateEntry[] = [
   {
+    id: "2026-12-21m",
+    date: "21 Dec 2026",
+    title: "Spider and spikes",
+    items: [
+      "The spider's jump now checks saws as circles and tilted spikes as tilted boxes, so it no longer lands in a hazard whose corner only brushes its path.",
+      "A spider orb no longer flips the other player in dual mode; the game flips only the one that touched it.",
+      "In free mode the spider's jump reaches 3000 units, as in the game.",
+    ],
+  },
+  {
     id: "2026-12-21l",
     date: "21 Dec 2026",
     title: "The level floor in free mode",
