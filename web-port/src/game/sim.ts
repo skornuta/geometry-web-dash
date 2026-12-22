@@ -2293,9 +2293,8 @@ function stepCore(
   const wh = 5 * sizeScale, sh = 15 * SPIDER_SIZE * sizeScale;
   const pb0: Box = player.mode === "wave" ? { x: b.x, y: b.y, hw: wh, hh: wh }
     : player.mode === "spider" ? { x: b.x, y: b.y, hw: sh, hh: sh } : { ...b };
-  /** the pass box — a wave that turns into another mode mid-pass meets the rest of the pass with its new, larger box */
-  let passBox: Box = pb0;
-  const startedWave = player.mode === "wave";
+  /** the player's oriented box, once a tilted object has asked for it */
+  let turnedBox: Box | null = null;
   /** a mode toggle turned the player, which marks its rect (see `refreshBox`) */
   let rectMarked = false;
   const firePortal = (it: Interactive) => {
@@ -2325,10 +2324,7 @@ function stepCore(
     // a pad the walk meets after this portal spins the mode it leaves)
     // the portal's event (win 0x212fcd and the per-portal sites after 0x214cfa)
     if (s.triggers?.rt.eventListeners.size && OBJECT_EVENT[it.id]) gameEvent(s.triggers.rt, OBJECT_EVENT[it.id]);
-    if (startedWave && passBox === pb0 && GAMEMODE_PORTALS[it.id] && GAMEMODE_PORTALS[it.id] !== "wave") {
-      const half = 15 * (player.mini ? MINI_SCALE : 1) * (player.mode === "spider" ? SPIDER_SIZE : 1);
-      passBox = { x: b.x, y: b.y, hw: half, hh: half };
-    }
+    if (rectMarked) turnedBox = null;
     // **A dual keeps the pair on opposite gravity.** `GJBaseGameLayer::
     // flipGravity` (m1 0xfd41c): when the flip changes the player and the
     // two are in the same mode (and the level is not two-player, kA10),
@@ -2383,8 +2379,20 @@ function stepCore(
       + (Math.abs(player.y - before) > 1 ? ` y${before.toFixed(0)}->${player.y.toFixed(0)}` : ""));
   };
   const walkPortal = (it: Interactive) => {
-    const cur = it.kind === "speed" ? pb0 : passBox;
-    if (!(it.obb && !turned ? touchesTilted(cur, it) : touchesRect(cur, it))) return;
+    // **A tilted object is met with the player's oriented box as well**
+    // (win 0x214b67-0x214bc8), which has its own mark (+0x369, set with the
+    // rect's at 0x197e2d and 0x39c676) and is worked out when it is next
+    // asked for (`updateOrientedBox`, 0x1a1570: width x scale as they are
+    // then). So a wave turned UFO meets the tilted portal after that one with
+    // the UFO's box inside the rect it began with (Geometrical Dominator f19315).
+    if (it.obb && !turned) {
+      if (Math.abs(pb0.x - it.x) > pb0.hw + it.hw || Math.abs(pb0.y - it.y) > pb0.hh + it.hh) return;
+      if (!turnedBox) {
+        const h = (player.mode === "wave" ? 5 : 15 * (player.mode === "spider" ? SPIDER_SIZE : 1)) * (player.mini ? MINI_SCALE : 1);
+        turnedBox = { x: b.x, y: b.y, hw: h, hh: h };
+      }
+      if (!obbTouches(turnedBox, -player.rotation * Math.PI / 180, it)) return;
+    } else if (!touchesRect(pb0, it)) return;
     firePortal(it);
     if (gravitySign(player) !== g) flippedAt = Math.min(flippedAt, it.index);
   };
@@ -2407,12 +2415,12 @@ function stepCore(
       if (walkSlope) { if (walkSlope(w.c)) return; }
       else if (!legacyDone) { legacyDone = true; if (legacySlopes()) return; }
       pb0.x = b.x; pb0.y = b.y;
-      if (passBox !== pb0) { passBox.x = b.x; passBox.y = b.y; }
+      turnedBox = null;
     } else if (w.it!.kind === "pad") walkPad(w.it!);
     else if (w.it!.kind === "orb") {
       walkRing(w.it!);
       pb0.x = b.x; pb0.y = b.y;
-      if (passBox !== pb0) { passBox.x = b.x; passBox.y = b.y; }
+      turnedBox = null;
     } else walkPortal(w.it!);
   }
   slopesDone();
@@ -2819,7 +2827,6 @@ function stepCore(
   // `toggleDartMode` note below; querying with the inner box never fetched the
   // objects only that rect reaches: Deadlocked f18783, ship portal #178)
   const pb: Box = { x: b.x, y: b.y, hw: pb0.hw, hh: pb0.hh };
-  if (passBox !== pb0) passBox = { x: b.x, y: b.y, hw: passBox.hw, hh: passBox.hh };
   let anyPad = false;
   let anyOrb = false;
   /** rebuilt from scratch each step, so leaving an interactive re-arms it */
@@ -2846,7 +2853,7 @@ function stepCore(
     // directions are in the runs: Geometrical Dominator f19315 (a wave's rect
     // meets the UFO and mini portals in one pass) and Dash f20236 (a cube's
     // box meets the wave portal and the size portal just past it).
-    let cur = it.kind === "speed" || passBox === pb0 ? pb : passBox;
+    const cur = pb;
     // **The wave meets portals, orbs and pads with a 10 x 10 rect**, scaled
     // by the player's scale: `toggleDartMode` (m1 0x38cf84) sets the wave's
     // `m_width = m_height = 10` (+0x2fc/+0x300), and `collisionCheckObjects`
