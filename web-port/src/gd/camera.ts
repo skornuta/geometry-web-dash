@@ -159,10 +159,15 @@ export function groundPair(mode: Gamemode, centre: number, zoom = 1): { floor: n
   return { floor: Math.max(0, centre - edge), ceiling: centre + edge };
 }
 
-export function cameraCenterForPortal(mode: Gamemode, portalY: number): number | null {
+/**
+ * `free` is the portal's key 370 (object +0x6f0, the layer's +0x312): the
+ * floor line is not put on the 30-grid (win 0x213415-0x213446).
+ */
+export function cameraCenterForPortal(mode: Gamemode, portalY: number, free = false): number | null {
   const half = BAND_EDGE[mode];
   if (half === undefined) return null;
-  return half + Math.max(90, Math.floor((portalY + GD_Y_OFFSET - half) / 30) * 30) - GD_Y_OFFSET;
+  const under = portalY + GD_Y_OFFSET - half;
+  return half + Math.max(90, free ? under : Math.floor(under / 30) * 30) - GD_Y_OFFSET;
 }
 
 /**

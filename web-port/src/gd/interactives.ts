@@ -66,7 +66,7 @@ export function applyPortal(
     }
     setGamemode(p, mode, run.speed);
     // the portal's own y decides where the camera anchors from here on
-    const centre = cameraCenterForPortal(mode, propFloat(props, P.Y, p.y));
+    const centre = cameraCenterForPortal(mode, propFloat(props, P.Y, p.y), propBool(props, 370));
     if (centre !== null) p.cameraYCenter = centre;
     p.bandless = false;
     // Property 111 on a gamemode portal is 2.2's **free mode** camera:

@@ -45,6 +45,10 @@ test("a portal's centre is H/2 over the 30-line under y - H/2, the floor never u
   assert.equal(native("spider", 200) - 135, 90);
   assert.deepEqual(bandFor("spider", false), { below: 121.5, above: 121.5 });
   assert.deepEqual(groundPair("spider", native("spider", 300) - 90), { floor: 60, ceiling: 330 });
+  // key 370 (the layer's +0x312) leaves the floor line off the 30-grid
+  assert.equal(cameraCenterForPortal("ship", 317 - 90, true)! + 90, 317);
+  assert.equal(cameraCenterForPortal("ship", 317 - 90)! + 90, 300);
+  assert.equal(cameraCenterForPortal("ship", 200 - 90, true)! + 90, 240, "never under the level's floor");
   assert.equal(cameraCenterForPortal("cube", 300), null);
   assert.equal(cameraCenterForPortal("robot", 300), null);
 });
