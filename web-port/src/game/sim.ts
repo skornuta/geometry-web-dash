@@ -25,7 +25,7 @@ import {
 import {
   PLAYER_SIZE, MINI_SCALE, gravitySign, flipGravity,
 } from "../gd/physics.ts";
-import { bandFor, cameraCenterForDualBall, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
+import { bandEdges, bandFor, bandReach, cameraCenterForDualBall, holdsCameraY, cameraCenterForPortal, dualAnchor, GD_Y_OFFSET, maxGameplayY } from "../gd/camera.ts";
 import { hitboxScale, speedConstants, SPEED_PHYSICS, SPEEDS, RAW_VELOCITY, advanceX, advanceY } from "../gd/physics.ts";
 import { landRotation, rotationPerTick, spinPlayer, runBallRotation, stopRotation, updateRotation } from "../gd/playerRotation.ts";
 import { freshPlayer, stepPlayer, stopDash, type Gamemode, type PlayerState, type StepInput } from "../gd/gamemodes.ts";
@@ -1837,30 +1837,56 @@ function stepCore(
   // and a teleport's step skips the whole band, its floor too (0x213c2f)
   const teleported = player.teleported === true;
   player.teleported = false;
+  /** the floor and ceiling surfaces touched this step, for the squeeze test */
+  let floorAt: number | undefined, ceilAt: number | undefined;
+  /** the band's ceiling a step ago (the layer's +0x764, written at 0x23880e) */
+  const topBefore = player.bandTop;
+  player.bandTop = undefined;
   if (band && !teleported) {
-    const hi = player.cameraYCenter + band.above;
+    const edges = bandEdges(player.mode, player.cameraYCenter, rt?.zoom ?? 1, rt?.camOffset.y ?? 0,
+      holdsCameraY(rt?.viewStatic) || holdsCameraY(rt?.viewStaticOther))!;
+    const short = bandReach(player.mode, player.mini);
+    const hi = edges.ceiling - short, lo = edges.floor + short;
+    // how far the ceiling moved since (0x213c4f): a zoom or a camera offset
+    const moved = edges.ceiling - (topBefore ?? edges.ceiling);
+    player.bandTop = edges.ceiling;
+    const shipHeld = player.mode === "ship" && holding; // 0x213c58-0x213c6e
+    // a ship or wave with a press buffered does not keep its velocity (0x213e02, 0x2140ac)
+    const pressed = (player.mode === "ship" || player.mode === "wave") && player.queuedHold;
+    const v0 = player.yVel;
     const hitGround = () => {
       if (player.yVel * g <= 5 * RAW_VELOCITY) player.onGround = true;
       player.yVel = 0;
     };
-    if (player.y > hi + reach && rode) over = "ceiling";
-    else if (player.y > hi) {
-      player.y = hi;
-      if (player.yVel > 0) {
-        hitGround();
-        if (player.gravityFlipped) landRotation(player, false, false);
+    if (player.y > hi) {
+      if (player.y > hi + reach && rode) over = "ceiling";
+      else {
+        player.y = hi;
+        if (player.yVel > 0) {
+          hitGround();
+          if (player.gravityFlipped) landRotation(player, false, false);
+        }
+        // the line touched is kept for the squeeze test (`0x393ff0`, 0x213e67)
+        if (g < 0) floorAt = hi + half; else ceilAt = hi + half;
+        // on a moving line the landing keeps its velocity, as a held ship
+        // does under a ceiling that rises (0x213e6c-0x213ed4)
+        if (g < 0 && !pressed && moved !== 0 ? v0 > player.yVel : g > 0 && shipHeld && moved > 0) player.yVel = v0;
+        endRide();
       }
-      endRide();
-    }
-    const lo = player.cameraYCenter - band.below;
-    if (player.y < lo - reach && rode) over = "ceiling-floor";
-    else if (player.y < lo) {
-      player.y = lo;
-      if (player.mode === "ship" || player.mode === "swing" || player.yVel < 0) {
-        hitGround();
-        if (!player.gravityFlipped) landRotation(player, false, false);
+    } else if (player.y < lo) {
+      if (player.y < lo - reach && rode) over = "ceiling-floor";
+      else {
+        // 1.0 over the floor while the zoom is on its way (0x21400a-0x21403a)
+        player.y = lo + (pressed && rt!.tweens.some((w) => w.kind === "zoom" && w.to !== rt!.zoom) ? 1 : 0);
+        if (player.mode === "ship" || player.mode === "swing" || player.yVel < 0) {
+          hitGround();
+          if (!player.gravityFlipped) landRotation(player, false, false);
+        }
+        if (g > 0) floorAt = player.y - half; else ceilAt = player.y - half; // 0x214120
+        // 0x214125-0x214156
+        if (g > 0 && !pressed && moved !== 0 ? player.yVel > v0 : g < 0 && shipHeld && moved < 0) player.yVel = v0;
+        endRide();
       }
-      endRide();
     }
   }
 
@@ -1911,6 +1937,7 @@ function stepCore(
       player.yVel = 0;
       grounded = true;
       onPlane = true;
+      floorAt = player.y - half; // 0x213bf7
     }
   }
 
@@ -1960,8 +1987,6 @@ function stepCore(
   const landed: Collider[] = [];
   /** the solid the landing branch placed the player on this step */
   let landedOn = null as Collider | null;
-  /** the floor and ceiling surfaces touched this step, for the squeeze test */
-  let floorAt: number | undefined, ceilAt: number | undefined;
   const b: Box = { x: player.x, y: player.y, hw: half, hh: half };
   // Touch triggers (key 11) fire from the collision pass, against the player's
   // full rect — `collisionCheckObjects` +1508 -> `playerTouchedTrigger`.

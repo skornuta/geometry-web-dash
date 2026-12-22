@@ -144,6 +144,8 @@ export interface PlayerState extends CubeState {
   /** the native slope fields (`NATIVE_SLOPES`, see src/game/nativeSlope.ts) */
   /** a teleport moved the player this step (the band ceiling skips the next) */
   teleported?: boolean;
+  /** the band's ceiling at this player's last step (the layer's +0x764) */
+  bandTop?: number;
   ns?: import("../game/nativeSlope.ts").NativeSlopeState;
   /**
    * `[0x93c]`: a toggle orb (`CustomRing`) has already fired during this press.

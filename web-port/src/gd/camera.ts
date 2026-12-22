@@ -122,6 +122,36 @@ export function bandFor(mode: Gamemode, mini: boolean, zoom = 1): { below: numbe
   return { below: reach, above: reach };
 }
 
+/**
+ * The band's floor and ceiling lines (win 0x213727-0x213764, 0x2137c7-0x2137e0):
+ * floor = max(90, centre - (H/2)/zoom + offsetY) and ceiling = floor + H/zoom,
+ * on the layer's live camera zoom (+0x1a8) and camera offset y (+0x1b4) - the
+ * height is not put on the 30-grid, and a floor held at the level's carries
+ * the ceiling with it. The player's centre stops `bandReach` short of either.
+ *
+ * While a camera static holds the view's y (+0x23c set, +0x2a0 clear) the
+ * game reads the lines off the drawn grounds instead (0x2136b4-0x21371b,
+ * 0x213794-0x2137c1); `drawn` keeps the port's 30-grid lines for that case.
+ */
+export function bandEdges(
+  mode: Gamemode, centre: number, zoom = 1, offsetY = 0, drawn = false,
+): { floor: number; ceiling: number } | null {
+  const base = BAND_EDGE[mode];
+  if (base === undefined) return null;
+  if (drawn) {
+    const edge = scaledBandEdge(base, zoom);
+    return { floor: centre - edge, ceiling: centre + edge };
+  }
+  const h = zoom > 0 ? (2 * base) / zoom : 2 * base;
+  const floor = Math.max(0, centre - h / 2 + offsetY);
+  return { floor, ceiling: floor + h };
+}
+
+/** how far short of a band line the player's centre stops (0x213c72-0x213c84) */
+export function bandReach(mode: Gamemode, mini: boolean): number {
+  return bandHalf(mode, mini);
+}
+
 export function groundPair(mode: Gamemode, centre: number, zoom = 1): { floor: number; ceiling: number } | null {
   const base = BAND_EDGE[mode];
   if (base === undefined) return null;

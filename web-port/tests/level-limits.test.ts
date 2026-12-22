@@ -273,3 +273,67 @@ test("right way up the level floor has no velocity test, only the boosted latch 
   const boosted = under(400, true);
   assert.ok(boosted.y < 15 && boosted.yVel > 0, "a boosted player is left alone");
 });
+
+test("the band is H / zoom high and rides the camera offset; a floor held at the level's carries the ceiling (0x213727, 0x2137c7)", async () => {
+  const { bandEdges } = await import("../src/gd/camera.ts");
+  assert.deepEqual(bandEdges("ship", 300), { floor: 150, ceiling: 450 });
+  assert.deepEqual(bandEdges("ship", 400, 0.6), { floor: 150, ceiling: 650 }, "500 high, not 480");
+  assert.deepEqual(bandEdges("ship", 300, 1, 40), { floor: 190, ceiling: 490 });
+  assert.deepEqual(bandEdges("ship", 150, 1, -40), { floor: 0, ceiling: 300 });
+  assert.deepEqual(bandEdges("ball", 300, 2), { floor: 240, ceiling: 360 });
+  assert.deepEqual(bandEdges("ship", 400, 0.6, 0, true), { floor: 160, ceiling: 640 }, "under a camera static: the 30-grid lines");
+  assert.equal(bandEdges("cube", 300), null);
+  const level = far(), world = worldOf(level);
+  const rest = (y: number, set: (s: ReturnType<typeof createSim>) => void) => {
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.mode = "ufo"; s.player.cameraYCenter = 400; s.player.y = y; s.player.yVel = 0; s.player.onGround = false;
+    set(s);
+    simStep(s, world, STEP, false);
+    return s.player.y;
+  };
+  assert.equal(rest(0, (s) => { s.triggers!.rt.zoom = 0.6; }), 165);
+  assert.equal(rest(900, (s) => { s.triggers!.rt.zoom = 0.6; }), 635);
+  assert.equal(rest(0, (s) => { s.triggers!.rt.camOffset.y = 40; }), 305);
+  assert.equal(rest(900, (s) => { s.triggers!.rt.camOffset.y = 40; }), 575);
+});
+
+test("on a moving band line a landing keeps its velocity, and a pressed ship rests 1.0 over a zooming floor (0x213e6c, 0x21400a, 0x214125)", () => {
+  const level = far(), world = worldOf(level);
+  const land = (zooming: boolean, mode: "ufo" | "ship", press: boolean) => {
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.mode = mode; s.player.cameraYCenter = 300; s.player.y = 300; s.player.onGround = false;
+    simStep(s, world, STEP, false);
+    if (zooming) s.triggers!.rt.tweens.push({ kind: "zoom", group: -1, from: 1, to: 0.5, t: 0, dur: 1, ease: 0, rate: 2, timeMod: 1 } as never);
+    // (a tween moves from its second step on)
+    s.player.y = 300; simStep(s, world, STEP, false);
+    s.player.y = 300; simStep(s, world, STEP, false);
+    if (press) simPress(s, world);
+    s.player.y = 0; s.player.yVel = -200;
+    simStep(s, world, STEP, press);
+    return s;
+  };
+  const still = land(false, "ufo", false).player;
+  assert.deepEqual([still.y, still.yVel, still.onGround], [165, 0, true]);
+  const moving = land(true, "ufo", false);
+  const floor = Math.max(0, 300 - 150 / moving.triggers!.rt.zoom);
+  assert.ok(moving.triggers!.rt.zoom < 1, "the zoom is on its way");
+  assert.equal(moving.player.y, floor + 15);
+  assert.ok(moving.player.yVel <= -200, "landed on a line that moved: the velocity is put back");
+  const ship = land(true, "ship", true);
+  assert.equal(ship.player.y, Math.max(0, 300 - 150 / ship.triggers!.rt.zoom) + 15 + 1);
+  assert.equal(land(false, "ship", true).player.y, 165);
+});
+
+test("a band line is a collision surface: a block pressing a ship onto the band's floor squeezes it (0x393ff0 at 0x214120)", () => {
+  const press = (blockY: number, header: string) => {
+    const level = levelOf([{ id: 1, x: 15, y: blockY }, { id: 1, x: 45, y: blockY }], header);
+    const s = createSim(0, SPEEDS[1], level);
+    s.player.mode = "ship"; s.player.cameraYCenter = 300; s.player.x = 0; s.player.y = 150; s.player.yVel = 0; s.player.onGround = false;
+    simStep(s, worldOf(level), STEP, false);
+    return s;
+  };
+  // the floor line is at 150: a block's underside 15 over it leaves half a ship
+  assert.equal(press(180, "kA31,1").deathCause?.reason, "squeeze");
+  assert.equal(press(188, "kA31,1").dead, false, "23 of 30 left: over 0.7");
+  assert.equal(press(180, "").dead, false, "only with the level's squeeze option");
+});
